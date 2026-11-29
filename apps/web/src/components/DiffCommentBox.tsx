@@ -6,6 +6,47 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
+  org: string; repo: string; number: number; rootId: number; resolved: boolean;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/${org}/${repo}/pulls/${number}/threads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rootId, resolved: !resolved }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {error && <span className="text-[11px] text-[var(--red)]">{error}</span>}
+      <button
+        className="btn px-2 py-0.5 text-[10px]"
+        disabled={busy}
+        title={resolved ? "Reopen conversation" : "Resolve conversation"}
+        onClick={() => void toggle()}
+      >
+        {busy ? "…" : resolved ? "Reopen" : "Resolve"}
+      </button>
+    </span>
+  );
+}
+
 export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo, onDone }: {
   org: string; repo: string; number: number;
   path?: string; line?: number; side?: "old" | "new";

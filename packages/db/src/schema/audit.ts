@@ -63,4 +63,6 @@ export type AuditAction =
   | "intent.edit"
   | "intent.status_update"
   | "release.create"
-  | "branch.delete";
+  | "branch.delete"
+  | "review_thread.resolve"
+  | "review_thread.unresolve";

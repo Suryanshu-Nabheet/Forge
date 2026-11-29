@@ -1106,3 +1106,54 @@ describe("duplicate issue detection", () => {
     expect(row.description).toContain(`#${seedIssue.number}`);
   });
 });
+
+describe("review thread resolution", () => {
+  it("resolves and reopens an inline thread via the threads API", async () => {
+    // Reuse the codeowners PR (has an inline root comment on g.txt line 1).
+    const prs = (await db.query(`SELECT id, number FROM pull_requests WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND title = 'Comment target'`)).rows[0] as { id: number; number: number };
+    expect(prs).toBeDefined();
+    const root = (await db.query(
+      `SELECT id FROM review_comments WHERE pr_id = $1 AND in_reply_to IS NULL AND kind = 'human' AND path IS NOT NULL LIMIT 1`,
+      [prs.id],
+    )).rows[0] as { id: number };
+    expect(root).toBeDefined();
+
+    // Resolve.
+    const res = await sfetch(`/api/corp/grep-repo/pulls/${prs.number}/threads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rootId: root.id, resolved: true }),
+    });
+    expect(res.ok).toBe(true);
+    const row = (await db.query(`SELECT resolved_at, resolved_by FROM review_comments WHERE id = $1`, [root.id])).rows[0] as { resolved_at: Date; resolved_by: number };
+    expect(row.resolved_at).not.toBeNull();
+    expect(row.resolved_by).not.toBeNull();
+
+    // Rendered as resolved on the page.
+    const page = await fetch(`${BASE}/corp/grep-repo/pulls/${prs.number}`);
+    expect(await page.text()).toContain("✓ resolved");
+
+    // Reopen.
+    const unres = await sfetch(`/api/corp/grep-repo/pulls/${prs.number}/threads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rootId: root.id, resolved: false }),
+    });
+    expect(unres.ok).toBe(true);
+    const row2 = (await db.query(`SELECT resolved_at FROM review_comments WHERE id = $1`, [root.id])).rows[0] as { resolved_at: Date | null };
+    expect(row2.resolved_at).toBeNull();
+
+    // Replies cannot be resolved directly; AI findings are refused.
+    const reply = (await db.query(`SELECT id FROM review_comments WHERE pr_id = $1 AND in_reply_to IS NOT NULL LIMIT 1`, [prs.id])).rows[0] as { id: number };
+    if (reply) {
+      const bad = await sfetch(`/api/corp/grep-repo/pulls/${prs.number}/threads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rootId: reply.id, resolved: true }),
+      });
+      expect(bad.status).toBe(400);
+    }
+    const audit = await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'review_thread.resolve'`);
+    expect((audit.rows[0] as { n: number }).n).toBeGreaterThan(0);
+  });
+});

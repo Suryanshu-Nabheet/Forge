@@ -85,6 +85,10 @@ export const reviewComments = pgTable(
     intentId: integer("intent_id")
       .references(() => intents.id, { onDelete: "cascade" }),
     inReplyTo: integer("in_reply_to").references((): AnyPgColumn => reviewComments.id, { onDelete: "cascade" }),
+    // Review threads: the thread ROOT carries resolvedAt/resolvedBy; replies
+    // (path/line null on general threads) inherit resolution from the root.
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: integer("resolved_by").references(() => users.id, { onDelete: "set null" }),
     commitSha: text("commit_sha"),
     path: text("path"),
     line: integer("line"),

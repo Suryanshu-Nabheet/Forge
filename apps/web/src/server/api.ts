@@ -184,6 +184,8 @@ export async function prComments(prId: number) {
       authorId: reviewComments.authorId,
       authorHandle: users.handle,
       authorName: users.name,
+      resolvedAt: reviewComments.resolvedAt,
+      resolvedBy: reviewComments.resolvedBy,
       createdAt: reviewComments.createdAt,
     })
     .from(reviewComments)

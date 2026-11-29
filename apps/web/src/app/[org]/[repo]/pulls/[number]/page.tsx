@@ -7,7 +7,7 @@ import { prRiskColor, riskLabel } from "@/components/risk";
 import { PrActions } from "@/components/PrActions";
 import { Markdown } from "@/components/Markdown";
 import { LiveLogs } from "@/components/LiveLogs";
-import { DiffCommentBox } from "@/components/DiffCommentBox";
+import { DiffCommentBox, ThreadResolveButton } from "@/components/DiffCommentBox";
 
 export const dynamic = "force-dynamic";
 
@@ -221,13 +221,21 @@ function HunkBlock({ hunk, fileComments, org, repo, number, filePath }: {
               )}
               {lineComments.map((c) => (
                 <div key={c.id} className={`my-1.5 p-2.5 rounded text-[12px] mono border ${
+                  c.resolvedAt ? "border-[var(--border-strong)] opacity-60" :
                   c.severity === "critical" ? "border-[var(--red)] bg-[color-mix(in_srgb,var(--red)_6%,transparent)]" :
                   c.severity === "warning" ? "border-[var(--yellow)] bg-[color-mix(in_srgb,var(--yellow)_6%,transparent)]" :
                   "border-[var(--border-strong)]"
                 }`}>
-                  <div className="text-[10px] uppercase tracking-wide text-[var(--text-faint)] mb-1">
+                  <div className="text-[10px] uppercase tracking-wide text-[var(--text-faint)] mb-1 flex items-center gap-2">
+                    <span>
                     {c.kind === "ai_review" ? "🤖 autonomous reviewer" : "human"}
                     {c.authorHandle ? ` · ${c.authorHandle}` : ""} {c.severity ? `· ${c.severity}` : ""}
+                    {c.resolvedAt ? " · ✓ resolved" : ""}
+                    </span>
+                    <span className="flex-1" />
+                    {c.kind !== "ai_review" && (
+                      <ThreadResolveButton org={org} repo={repo} number={number} rootId={c.id} resolved={c.resolvedAt !== null} />
+                    )}
                   </div>
                   <Markdown text={c.body} className="text-[13px] leading-relaxed" />
                   <div className="mt-1.5">
@@ -264,6 +272,7 @@ interface CommentRow {
   severity: string | null;
   inReplyTo: number | null;
   authorHandle: string | null;
+  resolvedAt: Date | null;
 }
 
 function repliesFor(comments: CommentRow[], parentId: number): CommentRow[] {
