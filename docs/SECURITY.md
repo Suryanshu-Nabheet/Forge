@@ -1,0 +1,79 @@
+# Security model
+
+Forge's security posture is designed for self-hosting: your data, your
+network, one process you can audit. This document is the operator-facing
+map of what is enforced and where.
+
+## Authentication
+
+| Factor | Storage | Notes |
+|---|---|---|
+| Password | scrypt, versioned params (`scrypt:N:r:p:salt:hash`), N=2^15 | params recorded in the hash for future upgrades |
+| Session cookie | sha256 of token at rest, httpOnly, sameSite=lax, 30d | a DB leak does not yield usable sessions |
+| PAT (git/API) | sha256 at rest, optional expiry, soft revocation | shown once at creation |
+| SSH key | public key blob + fingerprint; byte-match + signature verify | key auth only — no password SSH |
+| TOTP 2FA | AES-256-GCM encrypted secret (`FORGE_SECRET`-derived key) | RFC 6238, ±1 period skew, last-counter replay guard; 8 single-use recovery codes (sha256 at rest) |
+
+**Brute-force limiting**: 5 failed logins per email per minute → 429 with
+`Retry-After`. Covers password and 2FA-code stages. In-memory by default;
+**Redis-shared across replicas when `REDIS_URL` is set**.
+
+## Authorization
+
+One module (`apps/web/src/server/authz.ts`) defines every policy and is
+used by pages, API routes, both git transports, and SSE:
+
+- Read: public repos → everyone; private → org members and the org owner.
+- Write: org members/owner. Owner-only: settings, member management, repo deletion.
+- Git push additionally requires org membership on **all** repos (HTTP and SSH parity).
+- SSE channels resolve their subject to a repo and apply the read policy.
+
+## Git transport hardening
+
+- URL suffixes whitelisted (`info/refs`, `git-upload-pack`, `git-receive-pack`, dumb-HTTP object paths) before `git http-backend` spawns — percent-encoded traversal cannot reach `PATH_INFO`.
+- Branch protection enforced in a `pre-receive` hook (protected list synced into git config): rejects direct updates, non-fast-forwards, deletions; only the merge route's controlled push may cross, via a marker scrubbed from both transports' environments.
+- Every `git` invocation goes through typed, argv-array wrappers with a 30-second timeout.
+- `grep`/blame input is dash-rejected and passed after `-e`/`--` separators; CODEOWNERS patterns are escaped-then-translated (no attacker regex interpolation).
+
+## Webhook delivery
+
+- HMAC-SHA256 (`X-Forge-Signature`) per hook secret.
+- Egress policy: `public` (default) / `private-allow` / `allowlist` + `FORGE_WEBHOOK_PRIVATE_CIDRS`.
+- DNS resolved and **pinned per request** (rebinding-safe), no redirects, 10s timeout, 64KB response cap.
+- Failures are logged per delivery; manual redelivery is audited.
+
+## Content serving
+
+- Raw files: HTML is forced to `text/plain`; **every** raw response carries
+  `Content-Security-Policy: …; sandbox` (opaque origin — no script, no
+  same-origin access). Filenames are quote-escaped in `Content-Disposition`.
+- All user text renders through the hand-rolled Markdown component:
+  no HTML passthrough, `https?://`-only links with `rel="noopener noreferrer"`.
+
+## Audit log
+
+Append-only `audit_log` rows for ~20 sensitive actions (logins and
+failures, lockouts, PAT/SSH-key lifecycle, repo create/delete, org
+membership changes, merges, approvals, settings and webhook changes, 2FA
+enable/disable, review-thread resolution, releases, branch deletions).
+`GET /api/audit` returns the caller's own events (SQL-scoped). Retention:
+append-only by design; the janitor prunes other tables but never audit rows.
+
+## Incident checklist
+
+1. **Compromised PAT/session**: revoke in Settings (immediate effect);
+   sessions can be bulk-purged via SQL `DELETE FROM sessions WHERE user_id = …`.
+2. **Lost FORGE_SECRET**: 2FA users must re-enroll (recovery codes still work;
+   the disable path detects undecryptable secrets and resets with an audit row).
+3. **Hostile repo content**: raw serving is sandboxed; preview builds run
+   containers with `--network none`, dropped capabilities, read-only source;
+   the process adapter never executes repo code.
+4. **Suspected injection**: search audit_log by actor/target; every
+   authorization-relevant event is recorded with IP annotation.
+
+## Reporting
+
+Open an issue labeled `security` (or contact the maintainer directly for
+sensitive reports). The repo's history of fixed findings is in
+ARCHITECTURE.md §11c — reports are triaged with the same autonomous
+labeling the product uses.

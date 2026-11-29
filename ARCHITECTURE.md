@@ -152,6 +152,11 @@ pgvector is not available on this machine (Homebrew Postgres 17 without the exte
 
 ## 5. AI layer (`packages/ai`)
 
+Autonomous features beyond review:
+- **Issue triage**: deterministic keyword rules label new issues (security > bug > performance > feature > docs > ui > git > ai > infrastructure, capped at 3, priority-ordered) when no labels are supplied.
+- **Duplicate detection**: new issues are embedded and compared against the repo's open intents; hits ≥0.42 cosine are appended to the description as `_Possible duplicates_` links.
+- **PR title drafting**: auto-opened PRs title themselves from the branch slug (`i12-fix-login-timeout` → "Fix login timeout (i12)").
+
 `client.ts` feature-detects `ANTHROPIC_API_KEY`:
 
 - **Claude mode** (SDK wired, activates when a key is present): full-diff analysis via the Claude SDK with structured JSON output (findings, riskScore, summary, suggested patches), and RAG-style Q&A with citations.
@@ -253,6 +258,15 @@ Throughput scales near-linearly to 100 concurrent connections — the
 20-conn pg pool is not the bottleneck at page-shaped loads. Dev-mode
 (`next dev` on-demand compilation) measures ~32 rps; always benchmark
 the production build.
+
+## 11c. Adversarial audit history
+
+Three independent adversarial review rounds; 33 findings total (4 critical),
+all fixed and pinned by regression tests:
+
+- **Round 1** (core): dash-incompatible hook escaping, multi-branch protection matching bug, org-create race escalation, SSE channel-key mismatch, job_runs columns never written.
+- **Round 2** (security): raw-route stored XSS (html now text/plain + sandbox CSP everywhere), git grep flag-injection DoS (`-e` backstop + dash rejection + 30s exec timeout), CODEOWNERS regex backtracking (escape-then-translate), createTag flag injection (sha-named/branch-colliding tags rejected).
+- **Round 3** (regressions from the final live check): empty-base AI review and merge crashes (first-push-of-empty-repo path), migration journal adoption lying about ALTERed columns (ALTERs never adopt; multi-table baselines fail loudly).
 
 ## 12. Testing & verification
 

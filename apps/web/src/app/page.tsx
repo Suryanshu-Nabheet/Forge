@@ -15,8 +15,11 @@ export default async function Dashboard() {
           <a href="/new" className="btn btn-primary">New repository</a>
         </div>
         {repos.length === 0 ? (
-          <div className="card p-8 text-center text-[var(--text-dim)]">
-            No repositories yet. Create one, then <code className="mono">git push</code> to it.
+          <div className="card empty-state">
+            <div className="glyph">⬡</div>
+            <h3>No repositories yet</h3>
+            <p>Create your first repository, then <code className="mono">git push</code> to it — the autonomous pipeline takes over from there.</p>
+            <div className="mt-4"><a href="/new" className="btn btn-primary">New repository</a></div>
           </div>
         ) : (
           <div className="card divide-y">
@@ -46,7 +49,7 @@ export default async function Dashboard() {
         <h2 className="text-lg font-semibold mb-4">Activity</h2>
         <div className="card divide-y">
           {activity.length === 0 ? (
-            <div className="p-4 text-[var(--text-dim)] text-[13px]">Nothing yet — push some code.</div>
+            <div className="p-4 text-[var(--text-dim)] text-[13px] text-center">Quiet for now — pushes, PRs, and releases will appear here.</div>
           ) : (
             activity.map((a) => (
               <div key={a.id} className="px-4 py-2.5 text-[13px]">

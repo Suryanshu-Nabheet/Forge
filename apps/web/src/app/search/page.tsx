@@ -114,13 +114,17 @@ export default function SearchPage() {
       {error && <div className="text-[13px] text-[var(--red)] mb-3">{error}</div>}
 
       {results !== null && results.length === 0 && matches === null && (
-        <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">
-          No matches. Repos need a push to be indexed.
+        <div className="empty-state card">
+          <div className="glyph">⌕</div>
+          <h3>No matches</h3>
+          <p>Repos need a push to be indexed — try a different phrasing, or switch to literal search.</p>
         </div>
       )}
       {matches !== null && matches.length === 0 && (
-        <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">
-          No matches on the current branch.
+        <div className="empty-state card">
+          <div className="glyph">⌕</div>
+          <h3>No matches on the current branch</h3>
+          <p>Check the pattern, or widen the search to other branches.</p>
         </div>
       )}
 

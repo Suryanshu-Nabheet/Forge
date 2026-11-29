@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "turbo run dev --parallel",
+    "dev": "bash scripts/dev.sh",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
@@ -15,7 +15,9 @@
     "db:migrate": "pnpm --filter @forge/web exec tsx ../../packages/db/src/migrate.ts",
     "seed": "pnpm --filter @forge/web exec tsx scripts/seed.ts",
     "worker": "pnpm --filter @forge/worker dev",
-    "db:generate": "pnpm --filter @forge/web exec drizzle-kit generate"
+    "db:generate": "pnpm --filter @forge/web exec drizzle-kit generate",
+    "check": "bash scripts/check.sh",
+    "backup": "bash scripts/backup.sh"
   },
   "devDependencies": {
     "turbo": "^2.5.8",

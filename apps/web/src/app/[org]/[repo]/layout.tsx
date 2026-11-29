@@ -69,7 +69,7 @@ export default async function RepoLayout({
 function RepoTab({ org, repo, tab, children }: { org: string; repo: string; tab: string; children: React.ReactNode }) {
   const href = tab ? `/${org}/${repo}/${tab}` : `/${org}/${repo}`;
   return (
-    <a href={href} className="px-3 py-1.5 rounded-md text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors">
+    <a href={href} className="px-3 py-1.5 rounded-md text-[13px] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors border-b-2 border-transparent hover:border-[var(--border-strong)]">
       {children}
     </a>
   );

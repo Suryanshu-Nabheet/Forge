@@ -60,7 +60,10 @@ export default function LoginPage() {
       <h1 className="text-lg font-semibold mb-4">
         {totpStage ? "Two-factor code" : mode === "login" ? "Sign in" : "Create account"}
       </h1>
-      <div className="card p-5 space-y-4">
+      <p className="text-[12px] text-[var(--text-faint)] mb-4 text-center">
+        Press <span className="kbd">⌘K</span> anywhere to navigate
+      </p>
+      <div className="card p-5 space-y-4 fade-in">
         {totpStage ? (
           <>
             <div>

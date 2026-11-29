@@ -109,10 +109,21 @@ export default function NotificationsPage() {
         </div>
       )}
       <div className="card divide-y">
-        {!loaded && <div className="px-4 py-8 text-center text-[13px] text-[var(--text-dim)]">loading…</div>}
-        {loaded && notifications.length === 0 && (
-          <div className="px-4 py-8 text-center text-[13px] text-[var(--text-dim)]">
-            Nothing here yet. Activity from your organizations will show up in this feed.
+        {!loaded && (
+          <div className="p-4 space-y-3">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-2">
+                <div className="skeleton h-3.5 w-2/3" />
+                <div className="skeleton h-3 w-1/3" />
+              </div>
+            ))}
+          </div>
+        )}
+        {loaded && notifications.length === 0 && needsReview.length === 0 && (
+          <div className="empty-state">
+            <div className="glyph">◈</div>
+            <h3>All caught up</h3>
+            <p>Activity from your organizations and review requests will land here.</p>
           </div>
         )}
         {notifications.map((n) => (
