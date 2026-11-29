@@ -1157,3 +1157,62 @@ describe("review thread resolution", () => {
     expect((audit.rows[0] as { n: number }).n).toBeGreaterThan(0);
   });
 });
+
+describe("issue assignees", () => {
+  it("assigns org members, renders chips, rejects strangers and unknowns", async () => {
+    const create = await sfetch(`/api/corp/grep-repo/issues`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Assignable issue", description: "for sam" }),
+    });
+    const issue = (await create.json()) as { number: number };
+    expect(create.ok).toBe(true);
+
+    // Assign sam (corp member).
+    const assign = await sfetch(`/api/corp/grep-repo/issues/${issue.number}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assignees: ["sam"] }),
+    });
+    expect(assign.ok).toBe(true);
+
+    const rows = (await db.query(`
+      SELECT u.handle FROM intent_assignees ia
+      JOIN users u ON u.id = ia.user_id
+      WHERE ia.intent_id = (SELECT id FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo'))
+    `, [issue.number])).rows as Array<{ handle: string }>;
+    expect(rows.map((r) => r.handle)).toEqual(["sam"]);
+
+    // Rendered on the page.
+    const page = await fetch(`${BASE}/corp/grep-repo/issues/${issue.number}`);
+    const html = await page.text();
+    expect(html).toContain("assigned to");
+    expect(html).toMatch(/sam/);
+
+    // Stranger (non-member) rejected.
+    const stranger = await sfetch(`/api/corp/grep-repo/issues/${issue.number}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assignees: ["zed"] }),
+    });
+    expect(stranger.status).toBe(400);
+
+    // Unknown handle rejected.
+    const ghost = await sfetch(`/api/corp/grep-repo/issues/${issue.number}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assignees: ["nobody-here"] }),
+    });
+    expect(ghost.status).toBe(400);
+
+    // Clearing works (empty array).
+    const clear = await sfetch(`/api/corp/grep-repo/issues/${issue.number}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assignees: [] }),
+    });
+    expect(clear.ok).toBe(true);
+    const count = (await db.query(`SELECT count(*)::int AS n FROM intent_assignees`)).rows[0] as { n: number };
+    expect(count.n).toBe(0);
+  });
+});

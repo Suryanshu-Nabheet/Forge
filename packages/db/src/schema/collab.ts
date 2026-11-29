@@ -173,3 +173,24 @@ export const prReviewRequests = pgTable(
     index("pr_review_requests_pr_idx").on(t.prId),
   ],
 );
+
+// ---------- issue assignees ----------
+
+/** Assignees per intent; triage and CODEOWNERS-style routing land here. */
+export const intentAssignees = pgTable(
+  "intent_assignees",
+  {
+    id: serial("id").primaryKey(),
+    intentId: integer("intent_id")
+      .notNull()
+      .references(() => intents.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("intent_assignees_idx").on(t.intentId, t.userId),
+    index("intent_assignees_user_idx").on(t.userId),
+  ],
+);

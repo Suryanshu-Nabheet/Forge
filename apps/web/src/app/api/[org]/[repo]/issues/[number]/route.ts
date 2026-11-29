@@ -2,8 +2,8 @@
 // open/close, and set labels on an intent. Write-gated.
 
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
-import { db, intents, activities, recordAudit } from "@forge/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { db, intents, activities, intentAssignees, users, organizations, orgMembers, recordAudit } from "@forge/db";
 import { requireWritableRepo } from "@/server/authz";
 
 const MAX_TITLE = 200;
@@ -22,6 +22,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ org: s
     description?: string;
     status?: string;
     labels?: string[];
+    assignees?: string[]; // handles
   };
 
   const intentRows = await db
@@ -67,6 +68,42 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ org: s
     const labels = [...new Set(body.labels.map((l) => String(l).trim()).filter(Boolean))];
     if (labels.length > MAX_LABELS) return NextResponse.json({ error: `max ${MAX_LABELS} labels` }, { status: 400 });
     update.labels = labels;
+  }
+
+  if (body.assignees !== undefined) {
+    if (!Array.isArray(body.assignees)) return NextResponse.json({ error: "assignees must be an array of handles" }, { status: 400 });
+    const handles = [...new Set(body.assignees.map((a) => String(a).trim().toLowerCase()).filter(Boolean))];
+    if (handles.length > 10) return NextResponse.json({ error: "max 10 assignees" }, { status: 400 });
+    // All assignees must exist and be org members (strangers would never
+    // see the issue in their scoped feeds).
+    const resolved = handles.length
+      ? await db.select({ id: users.id, handle: users.handle }).from(users).where(inArray(users.handle, handles))
+      : [];
+    if (resolved.length !== handles.length) {
+      return NextResponse.json({ error: "unknown user handle(s)" }, { status: 400 });
+    }
+    for (const u of resolved) {
+      const member = (await db
+        .select({ id: orgMembers.id })
+        .from(orgMembers)
+        .where(and(eq(orgMembers.orgId, r.orgId), eq(orgMembers.userId, u.id)))
+        .limit(1))[0];
+      const isOwner = (await db
+        .select({ ownerId: organizations.ownerId })
+        .from(organizations)
+        .where(eq(organizations.id, r.orgId))
+        .limit(1))[0]?.ownerId === u.id;
+      if (!member && !isOwner) {
+        return NextResponse.json({ error: `@${u.handle} is not a member of this organization` }, { status: 400 });
+      }
+    }
+    // Replace the assignment set atomically-ish: delete then insert.
+    await db.delete(intentAssignees).where(eq(intentAssignees.intentId, intent.id));
+    if (resolved.length) {
+      await db.insert(intentAssignees)
+        .values(resolved.map((u) => ({ intentId: intent.id, userId: u.id })))
+        .onConflictDoNothing();
+    }
   }
 
   await db.update(intents).set(update).where(eq(intents.id, intent.id));

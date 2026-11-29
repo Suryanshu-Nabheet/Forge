@@ -1,7 +1,7 @@
 import { findVisibleRepo, canWriteRepo } from "@/server/authz";
 import { currentUser } from "@/server/session";
 import { getIntent, intentLinksFor } from "@/server/api";
-import { db, pullRequests, reviewComments, users } from "@forge/db";
+import { db, pullRequests, reviewComments, users, intentAssignees } from "@forge/db";
 import { eq } from "drizzle-orm";
 import { PlanActionsClient } from "@/components/PlanActionsClient";
 import { IntentSidebar } from "@/components/IntentSidebar";
@@ -19,6 +19,13 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
   const links = await intentLinksFor(intent.id);
   const user = await currentUser();
   const canEdit = user ? await canWriteRepo(info.orgId, user.id) : false;
+  const assigneeRows = await db
+    .select({ handle: users.handle })
+    .from(intentAssignees)
+    .innerJoin(users, eq(users.id, intentAssignees.userId))
+    .where(eq(intentAssignees.intentId, intent.id));
+  const assigneeHandles = assigneeRows.map((a) => a.handle);
+
   const commentRows = await db
     .select({
       id: reviewComments.id,
@@ -47,6 +54,13 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
         <h1 className="text-lg font-semibold">{intent.title}</h1>
         <span className="text-[var(--text-faint)]">#{intent.number}</span>
       </div>
+      {assigneeHandles.length > 0 && (
+        <div className="text-[12px] text-[var(--text-faint)] mb-1">
+          assigned to {assigneeHandles.map((h) => (
+            <a key={h} href={`/u/${h}`} className="text-[var(--accent)] hover:underline">{h}</a>
+          )).reduce<React.ReactNode[]>((acc, el, i) => [...acc, i > 0 ? ", " : "", el], [])}
+        </div>
+      )}
       <div className="text-[13px] text-[var(--text-dim)] mb-4">
         {intent.status} · {intent.kind} · branch {intent.branchName ?? "—"}
         {linkedPrRow && (
@@ -129,6 +143,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
             labels={intent.labels}
             title={intent.title}
             description={intent.description ?? ""}
+            assignees={assigneeHandles}
           />
         </aside>
       )}

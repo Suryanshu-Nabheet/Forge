@@ -6,14 +6,16 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function IntentSidebar({ org, repo, number, status, labels, title, description }: {
+export function IntentSidebar({ org, repo, number, status, labels, title, description, assignees }: {
   org: string; repo: string; number: number;
   status: string; labels: string[]; title: string; description: string;
+  assignees: string[];
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState("");
+  const [assigneeDraft, setAssigneeDraft] = useState("");
   const [editing, setEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
   const [descDraft, setDescDraft] = useState(description);
@@ -94,6 +96,43 @@ export function IntentSidebar({ org, repo, number, status, labels, title, descri
               setLabelDraft("");
             }}
           >Add</button>
+        </div>
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <div className="text-xs uppercase tracking-wide text-[var(--text-faint)]">Assignees</div>
+        <div className="flex flex-wrap gap-1.5">
+          {assignees.length === 0 && <span className="text-[12px] text-[var(--text-faint)]">nobody</span>}
+          {assignees.map((a) => (
+            <button key={a} title="Remove assignee"
+              className="text-[10px] border border-[var(--border-strong)] rounded-full px-2 py-px text-[var(--text-dim)] hover:border-[var(--red)] hover:text-[var(--red)]"
+              disabled={busy !== null}
+              onClick={() => void patch({ assignees: assignees.filter((x) => x !== a) }, `assignee-${a}`)}>
+              {a} ×
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <input
+            className="input text-[12px]"
+            placeholder="handle…"
+            value={assigneeDraft}
+            onChange={(e) => setAssigneeDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && assigneeDraft.trim()) {
+                void patch({ assignees: [...assignees, assigneeDraft.trim().toLowerCase()] }, "assignee-add");
+                setAssigneeDraft("");
+              }
+            }}
+          />
+          <button
+            className="btn text-xs"
+            disabled={busy !== null || !assigneeDraft.trim()}
+            onClick={() => {
+              void patch({ assignees: [...assignees, assigneeDraft.trim().toLowerCase()] }, "assignee-add");
+              setAssigneeDraft("");
+            }}
+          >Assign</button>
         </div>
       </div>
 
