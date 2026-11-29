@@ -48,19 +48,22 @@ export async function runMigrations(): Promise<void> {
   // database push-synced mid-release must not have later migrations marked
   // applied while their tables/columns are missing.
   if (baseline) {
-    const hashes: Array<{ hash: string; when: number; probe: string | null }> = journal.entries.map((e) => {
+    const hashes: Array<{ hash: string; when: number; probe: string | null; tag: string }> = journal.entries.map((e) => {
       const content = readFileSync(path.join(dir, `${e.tag}.sql`), "utf8");
+      const created = allCreatedTables(content);
       return {
         hash: createHash("sha256").update(content).digest("hex"),
         // The migrator gates on created_at (milliseconds, "folderMillis")
         // — adopt with the exact same value it would have written.
         when: e.when,
-        // First CREATE TABLE/INDEX/ALTER object named in the SQL — the
-        // existence probe for this entry.
-        probe: firstObject(content),
+        // Multi-probe: a marker table that must exist for adoption; null
+        // when the migration creates nothing (adopt is then safe only if
+        // it ALTERs nothing either — the isAlterOnly rule refuses those).
+        probe: created.length === 1 ? created[0]! : null,
+        tag: e.tag,
       };
     });
-    const adopted = await adoptPreMigrationDatabase(hashes);
+    const adopted = await adoptPreMigrationDatabase(hashes, dir);
     if (adopted) {
       console.log(`[db] adopted pre-migration schema entries (journal was empty; objects verified per entry)`);
     }
@@ -76,17 +79,22 @@ export async function runMigrations(): Promise<void> {
  * computes, so it skips them. Returns true if adopted.
  */
 /**
- * First schema object name in a migration's SQL (CREATE TABLE "x" /
- * CREATE INDEX "x" / ALTER TABLE "x"). Used as the per-entry existence
- * probe during adoption.
+ * ALL CREATE TABLE object names in a migration's SQL — adoption probes
+ * every one (a push-era DB can have some tables but lack columns another
+ * table gained mid-release; column-level drift inside a table is caught
+ * by the ALTER-only rule, table-level drift by this multi-probe).
  */
-function firstObject(sqlText: string): string | null {
-  const m = /(?:CREATE TABLE|CREATE INDEX|CREATE UNIQUE INDEX|ALTER TABLE)\s+(?:IF NOT EXISTS\s+)?(?:public\.)?"([a-z_]+)"/i.exec(sqlText);
-  return m ? m[1]! : null;
+function allCreatedTables(sqlText: string): string[] {
+  const out: string[] = [];
+  const re = /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?"([a-z_]+)"/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(sqlText))) out.push(m[1]!);
+  return out;
 }
 
 async function adoptPreMigrationDatabase(
-  entries: Array<{ hash: string; when: number; probe: string | null }>,
+  entries: Array<{ hash: string; when: number; probe: string | null; tag: string }>,
+  dir: string,
 ): Promise<boolean> {
   const journalExists = await db.execute(sql`SELECT to_regclass(${JOURNAL}) AS t`);
   const hasJournal = Boolean((journalExists.rows[0] as { t: string | null } | undefined)?.t);
@@ -101,13 +109,45 @@ async function adoptPreMigrationDatabase(
   `);
   if ((userTables.rows[0] as { n: number }).n === 0) return false; // empty DB — run real migrations
 
-  // Verify each entry's defining object before marking it applied. An
-  // entry whose object is missing is left UNADOPTED so the migrator runs
-  // it for real — that is the safe outcome for push-synced DBs from
-  // mid-release deployments.
+  // Verify each entry before marking it applied. CREATE TABLE/INDEX
+  // entries probe their named object; ALTER TABLE entries CANNOT be
+  // probed by table existence (the table always exists — the migration
+  // adds columns), so ALTER-only entries are never adopted and run for
+  // real (the push-era schema lacks their columns by construction).
   let adoptedCount = 0;
   for (const [i, e] of entries.entries()) {
-    if (e.probe === null) continue; // unprobeable (e.g. pure-function SQL): adopt
+    const content = readFileSync(path.join(dir, `${e.tag}.sql`), "utf8");
+    const isAlterOnly = /^ALTER TABLE/is.test(content.trim()) && !/CREATE (TABLE|INDEX)/is.test(content);
+    const created = allCreatedTables(content);
+    if (isAlterOnly) {
+      console.log(`[db] ${e.tag} alters existing tables — running for real (columns verified only by execution)`);
+      continue;
+    }
+    if (created.length === 0) {
+      continue; // function-only SQL: adopt
+    }
+    if (created.length > 1) {
+      // Baseline-style: multi-table. Adoption is only safe if EVERY
+      // table it creates already exists; then the migration is a no-op
+      // *for tables* — but its columns can still drift from a push-era
+      // schema. Refuse loudly rather than guess: this database predates
+      // versioned migrations and must be rebuilt (drop + migrate) or
+      // re-push-synced by an operator who accepts the drift.
+      const missing = [];
+      for (const t of created) {
+        const ex = await db.execute(sql`SELECT to_regclass(${`public.${t}`}) AS t`);
+        if (!Boolean((ex.rows[0] as { t: string | null } | undefined)?.t)) missing.push(t);
+      }
+      if (missing.length > 0) {
+        console.log(`[db] ${e.tag} missing tables [${missing.join(", ")}] — running for real`);
+        continue;
+      }
+      throw new Error(
+        `database predates versioned migrations and every ${e.tag} table exists, but column drift cannot be ruled out — ` +
+        `rebuild the database (drop schema, then boot to re-migrate) or reconcile with drizzle-kit push.`,
+      );
+    }
+    if (e.probe === null) continue;
     const exists = await db.execute(sql`SELECT to_regclass(${`public.${e.probe}`}) AS t`);
     if (Boolean((exists.rows[0] as { t: string | null } | undefined)?.t)) {
       await db.execute(sql`

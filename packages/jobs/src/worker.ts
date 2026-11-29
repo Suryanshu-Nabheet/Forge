@@ -295,8 +295,13 @@ async function runPrReviewInner(payload: { repoId: number; prId: number }, runId
   await logEvent(runId, "info", `Reviewing PR #${pr.number}: ${pr.title}`, { id: pr.id, number: pr.number, org: repo.slug, repo: repo.name });
   const baseSha = pr.baseSha ?? (await revParse(gitDir, pr.baseBranch));
   const headSha = pr.headSha;
-  if (!baseSha || !headSha) throw new Error("cannot resolve base/head shas");
-  const diff: DiffFile[] = await diffCommits(gitDir, baseSha, headSha);
+  if (!headSha) throw new Error("cannot resolve head sha");
+  // First-branch-of-empty-repo: the base branch may not exist yet (the PR
+  // was opened by the branch's very first push). Diff the whole branch as
+  // new code — diffRevs' two-dot form accepts the empty-tree SHA as base.
+  const diff: DiffFile[] = baseSha
+    ? await diffCommits(gitDir, baseSha, headSha)
+    : await (await import("@forge/git")).diffFromEmpty(gitDir, headSha);
 
   const analysis = await analyzeDiffForReview(diff);
   await logEvent(runId, "info", `Analysis complete: ${analysis.findings.length} findings, risk ${analysis.riskScore}/100 (${analysis.mode} mode)`, { id: pr.id, number: pr.number, org: repo.slug, repo: repo.name });

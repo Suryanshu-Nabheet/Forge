@@ -1216,3 +1216,92 @@ describe("issue assignees", () => {
     expect(count.n).toBe(0);
   });
 });
+
+describe("empty-repo first-PR flows (final-check regressions)", () => {
+  it("reviews and merges a PR whose base branch does not exist yet", async () => {
+    // Fresh repo, first-ever push straight to an i1-* branch: no main.
+    const mk = await sfetch(`/api/repos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgSlug: "corp", name: "empty-base", visibility: "public" }),
+    });
+    expect(mk.ok).toBe(true);
+    const pat = await sfetch(`/api/pats`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "eb", scopes: ["repo:read", "repo:write"] }),
+    });
+    const patBody = (await pat.json()) as { token: string };
+    const pushUrl = `http://eva:${patBody.token}@localhost:${PORT}/git/corp/empty-base.git`;
+
+    await git(["clone", pushUrl, work + "-eb"]);
+    await git(["-C", work + "-eb", "config", "user.name", "Eva"]);
+    await git(["-C", work + "-eb", "config", "user.email", "eva@corp.dev"]);
+    await exec("bash", ["-c", `cd ${work}-eb && printf 'first\\n' > a.txt && git add . && git commit --quiet -m first`]);
+    await git(["-C", work + "-eb", "push", "--quiet", pushUrl, "HEAD:refs/heads/i1-bootstrap"]);
+
+    // Intent #1 exists → auto-PR opens with NULL base sha (no main yet).
+    const issue = await sfetch(`/api/corp/empty-base/issues`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Bootstrap", description: "first code" }),
+    });
+    const issueBody = (await issue.json()) as { number: number };
+    expect(issue.ok).toBe(true);
+
+    // Second commit on the branch fires the hook and opens the PR.
+    await exec("bash", ["-c", `cd ${work}-eb && printf 'second\\n' >> a.txt && git commit --all --quiet -m second`]);
+    await git(["-C", work + "-eb", "push", "--quiet", pushUrl, "HEAD:refs/heads/i1-bootstrap"]);
+
+    const deadline = Date.now() + 20_000;
+    let prNum: number | undefined;
+    while (Date.now() < deadline) {
+      const r = await db.query(`SELECT number FROM pull_requests WHERE repo_id = (SELECT id FROM repositories WHERE name = 'empty-base') AND status = 'open' LIMIT 1`);
+      const row = r.rows[0] as { number: number } | undefined;
+      if (row) { prNum = row.number; break; }
+      await new Promise((r2) => setTimeout(r2, 400));
+    }
+    expect(prNum).toBeDefined();
+
+    // AI review runs against the empty base (whole branch = new code).
+    const reviewDeadline = Date.now() + 30_000;
+    let reviewed = false;
+    while (Date.now() < reviewDeadline) {
+      const r = await db.query(`SELECT status FROM job_queue WHERE queue = 'pr_review' ORDER BY id DESC LIMIT 1`);
+      const row = r.rows[0] as { status: string } | undefined;
+      if (row && (row.status === "done" || row.status === "failed")) {
+        expect(row.status).toBe("done");
+        reviewed = true;
+        break;
+      }
+      await new Promise((r2) => setTimeout(r2, 400));
+    }
+    expect(reviewed).toBe(true);
+
+    // Approve (sam) and merge: main is CREATED by the merge.
+    const samLogin = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "sam@corp.dev", password: "longpassword1" }),
+    });
+    const samCookie = (samLogin.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const approve = await fetch(`${BASE}/api/corp/empty-base/pulls/${prNum}/approvals`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: samCookie },
+      body: JSON.stringify({ state: "approved" }),
+    });
+    expect(approve.ok).toBe(true);
+
+    const merge = await sfetch(`/corp/empty-base/pulls/${prNum}/merge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strategy: "squash" }),
+    });
+    const mergeBody = (await merge.json()) as { ok?: boolean; error?: string };
+    expect(merge.ok).toBe(true);
+    expect(mergeBody.ok).toBe(true);
+
+    const mainSha = await git(["--git-dir", path.join(DATA, "repos", "corp", "empty-base.git"), "rev-parse", "main"]);
+    expect(mainSha.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+  });
+});

@@ -64,11 +64,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   try {
     await exec("git", ["clone", "--quiet", gitDir, work]);
     await exec("git", ["-C", work, "fetch", "--quiet", gitDir, `refs/heads/${pr.headBranch}:refs/heads/${pr.headBranch}`]);
+    // First PR of an empty repo: the base branch may not exist yet —
+    // create it from the head (the merge IS the base's first commits).
+    const headSha = pr.headSha ?? (await revParse(gitDir, pr.headBranch));
+    const baseExists = Boolean(await exec("git", ["--git-dir", gitDir, "rev-parse", "--verify", "--quiet", `refs/heads/${pr.baseBranch}`]).then(() => true).catch(() => false));
+    if (!baseExists) {
+      await exec("git", ["-C", work, "branch", pr.baseBranch, pr.headBranch]);
+    }
     await exec("git", ["-C", work, "checkout", "--quiet", pr.baseBranch]);
 
     const author = ["-c", "user.name=forge-bot", "-c", "user.email=bot@forge.dev"];
     let mergeSha: string;
-    if (strategy === "squash") {
+    if (!baseExists) {
+      // Missing-base merge: main was just created from the head — the
+      // "merge" is the branch itself; nothing to combine or commit.
+      mergeSha = headSha!;
+    } else if (strategy === "squash") {
       await exec("git", ["-C", work, ...author, "merge", "--squash", `refs/heads/${pr.headBranch}`]);
       await exec("git", ["-C", work, ...author, "commit", "--quiet", "-m", `${pr.title} (#${pr.number})`]);
     } else if (strategy === "rebase") {

@@ -154,3 +154,13 @@ export function parseUnifiedDiff(out: string): DiffFile[] {
   pushFile();
   return files;
 }
+/** Diff of a root/initial branch against nothing (first push of an empty
+ * repo): the empty-tree SHA is a tree, so the symmetric `a...b` form is
+ * unusable — the two-dot form accepts tree-vs-commit.
+ */
+export async function diffFromEmpty(gitDir: string, headRev: string): Promise<DiffFile[]> {
+  const out = await gitIn(gitDir, [
+    "diff", "--find-renames", "--no-color", `4b825dc642cb6eb9a060e54bf8d69288fbee4904..${headRev}`,
+  ]);
+  return parseUnifiedDiff(out);
+}
