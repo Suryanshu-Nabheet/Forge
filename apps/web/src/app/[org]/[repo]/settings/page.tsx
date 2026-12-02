@@ -7,6 +7,9 @@ import { WebhooksPanel } from "@/components/WebhooksPanel";
 interface Settings {
   protectedBranches: string[];
   visibility: "public" | "private";
+  authenticated: boolean;
+  canManageProtection: boolean;
+  canManageWebhooks: boolean;
 }
 
 export default function RepoSettingsPage() {
@@ -15,18 +18,18 @@ export default function RepoSettingsPage() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [loaded, setLoaded] = useState(false);
 
   async function load() {
-    const res = await fetch(`/api/${orgSlug}/${repoName}/settings`);
-    if (res.ok) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/${orgSlug}/${repoName}/settings`);
+      if (!res.ok) throw new Error(`Could not load repository settings (${res.status}).`);
       const data = (await res.json()) as Settings;
       setSettings(data);
       setDraft(data.protectedBranches.join(", "));
-    } else {
-      setError("cannot load settings");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load repository settings.");
     }
-    setLoaded(true);
   }
   useEffect(() => { void load(); }, [orgSlug, repoName]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -50,7 +53,12 @@ export default function RepoSettingsPage() {
   }
 
   if (!settings) {
-    return <div className="text-[var(--text-dim)] text-[13px]">{error ?? "loading…"}</div>;
+    return error ? (
+      <div className="max-w-xl card p-5 space-y-3">
+        <p className="text-[13px] text-[var(--red)]" role="alert">{error}</p>
+        <button className="btn" onClick={() => void load()}>Try again</button>
+      </div>
+    ) : <div className="text-[var(--text-dim)] text-[13px]">Loading repository settings…</div>;
   }
 
   async function deleteRepo() {
@@ -74,23 +82,31 @@ export default function RepoSettingsPage() {
           Protected branches reject force-pushes and deletions. Merging into a protected branch
           requires at least one approving review. Owner only. Comma-separated list.
         </p>
-        <div className="card p-4 space-y-3">
-          <input
-            className="input mono"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="main, release"
-          />
-          {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
-          <div className="flex items-center gap-3">
-            <button className="btn btn-primary" disabled={busy} onClick={save}>
-              {busy ? "Saving…" : "Save protection rules"}
-            </button>
-            <span className="text-xs text-[var(--text-faint)]">
-              {settings.protectedBranches.length} protected
-            </span>
+        {settings.canManageProtection ? (
+          <div className="card p-4 space-y-3">
+            <label htmlFor="protected-branches" className="text-[13px] text-[var(--text-dim)]">Protected branch names, separated by commas</label>
+            <input
+              id="protected-branches"
+              className="input mono"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="main, release"
+            />
+            <div className="flex items-center gap-3">
+              <button className="btn btn-primary" disabled={busy} onClick={save}>
+                {busy ? "Saving…" : "Save protection rules"}
+              </button>
+              <span className="text-xs text-[var(--text-faint)]">
+                {settings.protectedBranches.length} protected
+              </span>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="card p-4 text-[13px] text-[var(--text-dim)]">
+            <p>Protected branches: <span className="mono">{settings.protectedBranches.join(", ") || "none"}</span></p>
+            <p className="mt-2">Only organization owners can change branch protection.</p>
+          </div>
+        )}
       </section>
 
       <section>
@@ -99,18 +115,28 @@ export default function RepoSettingsPage() {
           Deliver signed event payloads (push, pull_request, pr_merged, ping) to your endpoints.
           Each delivery is HMAC-SHA256 signed with a per-hook secret (<code className="mono">X-Forge-Signature</code>).
         </p>
-        <WebhooksPanel org={orgSlug} repo={repoName} />
+        {settings.canManageWebhooks ? (
+          <WebhooksPanel org={orgSlug} repo={repoName} />
+        ) : (
+          <div className="card p-4 text-[13px] text-[var(--text-dim)]">
+            <p>{settings.authenticated ? "Only organization members can manage webhooks for this repository." : "Sign in as an organization member to manage webhooks for this repository."}</p>
+            {!settings.authenticated && <a className="btn mt-3" href={`/login?next=${encodeURIComponent(`/${orgSlug}/${repoName}/settings`)}`}>Sign in</a>}
+          </div>
+        )}
       </section>
 
-      <section>
-        <h2 className="text-lg font-semibold mb-1" style={{ color: "var(--red)" }}>Danger zone</h2>
-        <p className="text-[13px] text-[var(--text-dim)] mb-3">
-          Deleting a repository erases its git history, pull requests, intents, and index. This cannot be undone.
-        </p>
-        <button className="btn" style={{ borderColor: "var(--red)", color: "var(--red)" }} disabled={busy} onClick={deleteRepo}>
-          Delete this repository
-        </button>
-      </section>
+      {settings.canManageProtection && (
+        <section>
+          <h2 className="text-lg font-semibold mb-1" style={{ color: "var(--red)" }}>Danger zone</h2>
+          <p className="text-[13px] text-[var(--text-dim)] mb-3">
+            Deleting a repository erases its git history, pull requests, intents, and index. This cannot be undone.
+          </p>
+          <button className="btn" style={{ borderColor: "var(--red)", color: "var(--red)" }} disabled={busy} onClick={deleteRepo}>
+            Delete this repository
+          </button>
+        </section>
+      )}
+      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
     </div>
   );
 }

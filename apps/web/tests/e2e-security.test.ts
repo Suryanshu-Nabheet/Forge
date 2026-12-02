@@ -120,6 +120,18 @@ describe("authorization perimeter", () => {
     expect(text).not.toMatch(/file tree|branch switcher/i);
   });
 
+  it("shows sign-in prompts instead of account and repository controls when signed out", async () => {
+    const settings = await fetch(`${BASE}/settings`);
+    const settingsHtml = await settings.text();
+    expect(settingsHtml).toContain("Sign in to manage SSH keys");
+    expect(settingsHtml).not.toContain("Add SSH key");
+
+    const createRepo = await fetch(`${BASE}/new`);
+    const createRepoHtml = await createRepo.text();
+    expect(createRepoHtml).toContain("Sign in to create a repository");
+    expect(createRepoHtml).not.toContain("Create repository</button>");
+  });
+
   it("non-member (logged in) cannot view a private repo page", async () => {
     const res = await jarFetch(mallory)("/secorg/secret");
     const text = await res.text();
@@ -354,9 +366,23 @@ describe("branch protection", () => {
       body: JSON.stringify({ protectedBranches: ["main", "release"] }),
     });
     expect(put.ok).toBe(true);
-    const get = await fetch(`${BASE}/api/bporg/protected/settings`);
-    const data = (await get.json()) as { protectedBranches: string[] };
+    const get = await f("/api/bporg/protected/settings");
+    const data = (await get.json()) as { protectedBranches: string[]; authenticated: boolean; canManageProtection: boolean; canManageWebhooks: boolean };
     expect(data.protectedBranches).toContain("release");
+    expect(data.authenticated).toBe(true);
+    expect(data.canManageProtection).toBe(true);
+    expect(data.canManageWebhooks).toBe(true);
+
+    const anonymous = await fetch(`${BASE}/api/bporg/protected/settings`);
+    const anonymousData = (await anonymous.json()) as { authenticated: boolean; canManageProtection: boolean; canManageWebhooks: boolean };
+    expect(anonymousData).toEqual({
+      protectedBranches: ["main", "release"],
+      visibility: "public",
+      authenticated: false,
+      canManageProtection: false,
+      canManageWebhooks: false,
+    });
+
   });
 });
 

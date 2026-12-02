@@ -113,7 +113,7 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
 
   return (
     <div className="space-y-4">
-      {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
+      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
 
       {newSecret && (
         <div className="card p-3 border-[var(--accent)]">
@@ -130,7 +130,9 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
 
       <div className="card p-4 space-y-3">
         <div className="flex gap-3 flex-wrap">
+          <label htmlFor="webhook-url" className="sr-only">Webhook URL</label>
           <input
+            id="webhook-url"
             className="input mono flex-1"
             style={{ minWidth: "260px" }}
             placeholder="https://ci.example.com/hooks/forge"

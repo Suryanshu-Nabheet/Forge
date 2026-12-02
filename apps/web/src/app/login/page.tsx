@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { safePostLoginPath } from "@/client/auth-redirect";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -37,7 +38,8 @@ export default function LoginPage() {
         body: JSON.stringify(payload),
       });
       if (res.ok) {
-        router.push("/");
+        const next = new URLSearchParams(window.location.search).get("next");
+        router.push(safePostLoginPath(next, window.location.origin));
         router.refresh();
         return;
       }

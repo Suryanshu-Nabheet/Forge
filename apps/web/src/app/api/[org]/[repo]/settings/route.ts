@@ -20,7 +20,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ org: st
     .from(repositories)
     .where(eq(repositories.id, r.repoId))
     .limit(1);
-  return NextResponse.json(rows[0] ?? { protectedBranches: [], visibility: r.visibility });
+  const user = await currentUser();
+  const role = user ? await roleInOrg(r.orgId, user.id) : "none";
+  return NextResponse.json({
+    ...(rows[0] ?? { protectedBranches: [], visibility: r.visibility }),
+    authenticated: Boolean(user),
+    canManageProtection: role === "owner",
+    canManageWebhooks: role !== "none",
+  });
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
