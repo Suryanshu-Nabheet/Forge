@@ -7,11 +7,12 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
+import { freePort } from "./free-port";
+import { stopTestServer } from "./server-process";
 
 const exec = promisify(execFile);
 
-const PORT = 3106;
-const SSH_PORT = 3224;
+const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB2 ?? "forge_test2";
 const ROOT = process.cwd();
@@ -74,7 +75,7 @@ beforeAll(async () => {
     env: {
       ...process.env,
       FORGE_PORT: String(PORT),
-      FORGE_SSH_PORT: String(SSH_PORT),
+      FORGE_SSH_PORT: "0",
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
     },
@@ -86,9 +87,7 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
-  if (server?.pid) {
-    try { process.kill(-server.pid, "SIGKILL"); } catch { server.kill("SIGKILL"); }
-  }
+  await stopTestServer(server);
   await db.end().catch(() => {});
   // Give the OS a beat to release DB connections, then drop.
   await new Promise((r) => setTimeout(r, 1500));

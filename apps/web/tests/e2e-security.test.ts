@@ -6,11 +6,12 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
+import { freePort } from "./free-port";
+import { stopTestServer } from "./server-process";
 
 const exec = promisify(execFile);
 
-const PORT = 3107;
-const SSH_PORT = 3225;
+const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB3 ?? "forge_test3";
 const ROOT = process.cwd();
@@ -66,7 +67,7 @@ beforeAll(async () => {
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
       FORGE_PORT: String(PORT),
-      FORGE_SSH_PORT: String(SSH_PORT),
+      FORGE_SSH_PORT: "0",
       FORGE_HOOK_TOKEN: "test-hook-token-123",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -79,9 +80,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.end().catch(() => {});
-  if (server?.pid) {
-    try { process.kill(-server.pid, "SIGKILL"); } catch { server.kill("SIGKILL"); }
-  }
+  await stopTestServer(server);
   await new Promise((r) => setTimeout(r, 300));
   await exec("rm", ["-rf", DATA]).catch(() => {});
 });

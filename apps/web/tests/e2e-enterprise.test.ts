@@ -11,11 +11,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
+import { freePort } from "./free-port";
+import { stopTestServer } from "./server-process";
 
 const exec = promisify(execFile);
 
-const PORT = 3109;
-const SSH_PORT = 3226;
+const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
 const TEST_DB = "forge_test5";
 const ROOT = process.cwd();
@@ -88,7 +89,7 @@ beforeAll(async () => {
       FORGE_PORT: String(PORT),
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
-      FORGE_SSH_PORT: String(SSH_PORT),
+      FORGE_SSH_PORT: "0",
       // The failure-path webhook test needs to register a localhost target.
       FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS: "1",
     },
@@ -103,9 +104,7 @@ beforeAll(async () => {
 }, 240_000);
 
 afterAll(async () => {
-  if (server?.pid) {
-    try { process.kill(-server.pid, "SIGKILL"); } catch { server.kill("SIGKILL"); }
-  }
+  await stopTestServer(server);
   if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
   await rm(DATA, { recursive: true, force: true }).catch(() => {});
   await db.end().catch(() => {});

@@ -12,12 +12,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
+import { freePort } from "./free-port";
+import { stopTestServer } from "./server-process";
 
 const exec = promisify(execFile);
 
-const PORT = 3108;
-const SSH_PORT = 3222;
-const HOOK_PORT = 9898;
+const PORT = await freePort();
+const SSH_PORT = await freePort();
+const HOOK_PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB4 ?? "forge_test4";
 const ROOT = process.cwd();
@@ -121,9 +123,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await db.end().catch(() => {});
   hookServer?.close();
-  if (server?.pid) {
-    try { process.kill(-server.pid, "SIGKILL"); } catch { server.kill("SIGKILL"); }
-  }
+  await stopTestServer(server);
   await new Promise((r) => setTimeout(r, 300));
   await exec("rm", ["-rf", DATA]).catch(() => {});
 });

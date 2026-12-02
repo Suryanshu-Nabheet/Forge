@@ -22,11 +22,5 @@
   "devDependencies": {
     "turbo": "^2.5.8",
     "typescript": "^5.9.3"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "sharp"
-    ]
   }
 }

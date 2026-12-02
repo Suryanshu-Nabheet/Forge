@@ -10,7 +10,21 @@
     },
     "lint": {},
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "FORGE_TEST_DATABASE_URL",
+        "PGHOST",
+        "PGPORT",
+        "PGUSER",
+        "PGPASSWORD",
+        "FORGE_TEST_DB",
+        "FORGE_TEST_DB2",
+        "FORGE_TEST_DB3",
+        "FORGE_TEST_DB4",
+        "FORGE_TEST_DB5"
+      ]
     },
     "dev": {
       "cache": false,
