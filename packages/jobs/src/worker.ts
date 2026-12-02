@@ -177,6 +177,7 @@ async function runJob(job: Job): Promise<void> {
   // The repo/PR may have been deleted between enqueue and run — the FK
   // would crash the job. Insert without them first when they're stale.
   let run: { id: number } | undefined;
+  const runStartedAt = new Date();
   try {
     [run] = await db.insert(jobRuns).values({
       jobQueueId: id,
@@ -185,6 +186,7 @@ async function runJob(job: Job): Promise<void> {
       prId,
       payload,
       status: "running",
+      startedAt: runStartedAt,
     }).returning({ id: jobRuns.id });
   } catch {
     [run] = await db.insert(jobRuns).values({
@@ -194,6 +196,7 @@ async function runJob(job: Job): Promise<void> {
       prId: null,
       payload,
       status: "running",
+      startedAt: runStartedAt,
     }).returning({ id: jobRuns.id });
   }
   if (!run) throw new Error("job run insert failed");
@@ -513,16 +516,18 @@ async function runPreviewBuild(payload: { repoId: number; prId: number; commitSh
   }).returning({ id: previews.id });
   if (!preview) throw new Error("preview insert failed");
 
+  let logWrites = Promise.resolve();
   const result = await runSandboxBuild({
     gitDir,
     commitSha: payload.commitSha,
     previewId: preview.id,
     onLog: (line) => {
-      void logEvent(runId, "info", line, prRef).catch(() => {});
+      logWrites = logWrites.then(() => logEvent(runId, "info", line, prRef)).catch(() => {});
     },
   });
+  await logWrites;
   await db.update(previews).set({
-    status: result.ok ? "running" : "failed",
+    status: result.ok ? "succeeded" : "failed",
     exitCode: result.exitCode ?? null,
     durationMs: result.durationMs,
     finishedAt: new Date(),

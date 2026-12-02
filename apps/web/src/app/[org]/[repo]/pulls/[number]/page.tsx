@@ -87,11 +87,11 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         </div>
       )}
 
-      {/* Preview card */}
+      {/* Build check card */}
       {latestPreview && (
         <div className="card p-4 mb-4">
           <div className="flex items-center gap-2 text-[13px]">
-            <span className="font-medium">Ephemeral preview</span>
+            <span className="font-medium">{latestPreview.url ? "Preview" : "Build check"}</span>
             <PreviewStatus status={latestPreview.status} adapter={latestPreview.adapter} />
             <span className="flex-1" />
             <span className="mono text-xs text-[var(--text-faint)]">{latestPreview.commitSha.slice(0, 7)}</span>
@@ -99,6 +99,11 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
               <span className="mono text-xs text-[var(--text-faint)]">{(latestPreview.durationMs / 1000).toFixed(1)}s</span>
             )}
           </div>
+          {latestPreview.url ? (
+            <a className="text-xs text-[var(--purple)]" href={latestPreview.url} target="_blank" rel="noreferrer">Open preview</a>
+          ) : (
+            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This runs the repository build. It does not start a live app preview.</p>
+          )}
           <LiveLogs org={org} repo={repo} prNumber={pr.number} initial={jobEvents.map((e) => ({ id: e.id, level: e.level, message: e.message }))} />
         </div>
       )}
@@ -148,12 +153,13 @@ function PreviewStatus({ status, adapter }: { status: string; adapter: string })
     queued: "text-[var(--text-faint)]",
     building: "text-[var(--yellow)]",
     running: "text-[var(--green)]",
+    succeeded: "text-[var(--green)]",
     failed: "text-[var(--red)]",
     exited: "text-[var(--text-faint)]",
   };
   return (
     <span className={`text-xs ${map[status] ?? ""}`}>
-      {status === "building" ? "⟳" : status === "running" ? "●" : status === "failed" ? "✕" : "○"} {status} ({adapter})
+      {status === "building" ? "⟳" : status === "running" ? "●" : status === "succeeded" ? "✓" : status === "failed" ? "✕" : "○"} {status} ({adapter})
     </span>
   );
 }

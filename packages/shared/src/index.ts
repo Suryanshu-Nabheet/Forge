@@ -7,7 +7,7 @@ export type IntentStatus = "open" | "in_progress" | "in_review" | "merge_ready" 
 export type IntentKind = "issue" | "spec" | "intent";
 export type JobType = "semantic_index" | "pr_review" | "qa_answer" | "intent_plan" | "preview_build";
 export type JobStatus = "queued" | "running" | "done" | "failed";
-export type PreviewStatus = "queued" | "building" | "running" | "failed" | "exited";
+export type PreviewStatus = "queued" | "building" | "running" | "succeeded" | "failed" | "exited";
 export type CommentKind = "ai_review" | "ai_plan" | "human";
 export type WebhookEventName = "push" | "pull_request" | "pr_merged" | "ping" | "release";
 

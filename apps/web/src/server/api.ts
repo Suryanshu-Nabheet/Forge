@@ -204,7 +204,11 @@ export async function listApprovals(prId: number): Promise<Array<{ state: string
 }
 
 export async function prPreviews(prId: number) {
-  return db.select().from(previews).where(eq(previews.prId, prId)).orderBy(desc(previews.id)).limit(5);
+  const rows = await db.select().from(previews).where(eq(previews.prId, prId)).orderBy(desc(previews.id)).limit(5);
+  // Older builds used "running" for a successful check without a live URL.
+  return rows.map((preview) => preview.status === "running" && !preview.url
+    ? { ...preview, status: "succeeded" as const }
+    : preview);
 }
 
 export async function prJobEvents(prId: number) {

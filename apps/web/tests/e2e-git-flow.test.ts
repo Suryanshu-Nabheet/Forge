@@ -180,8 +180,40 @@ describe("git over HTTP", () => {
     expect((rc.rows[0] as { n: number }).n).toBeGreaterThan(0);
 
     await waitJobCount("preview_build", 1);
-    const prev = await db.query(`SELECT count(*)::int AS n FROM previews`);
-    expect((prev.rows[0] as { n: number }).n).toBeGreaterThan(0);
+    const prev = await db.query<{ id: number; status: string; url: string | null }>(
+      `SELECT id, status, url FROM previews ORDER BY id DESC LIMIT 1`,
+    );
+    expect(prev.rows).toHaveLength(1);
+    const preview = prev.rows[0]!;
+    expect(preview.status).toBe("succeeded");
+    expect(preview.url).toBeNull();
+
+    const prRows = await db.query<{ id: number; number: number }>(
+      `SELECT id, number FROM pull_requests WHERE head_branch = 'i1-health'`,
+    );
+    expect(prRows.rows).toHaveLength(1);
+    const pr = prRows.rows[0]!;
+    const runRows = await db.query<{ repo_id: number | null; pr_id: number | null; started_at: Date | null }>(
+      `SELECT repo_id, pr_id, started_at FROM job_runs WHERE type = 'preview_build' AND pr_id = $1`,
+      [pr.id],
+    );
+    expect(runRows.rows).toHaveLength(1);
+    expect(runRows.rows[0]!.repo_id).not.toBeNull();
+    expect(runRows.rows[0]!.started_at).not.toBeNull();
+
+    const events = await db.query<{ message: string }>(
+      `SELECT je.message FROM job_events je JOIN job_runs jr ON jr.id = je.job_run_id WHERE jr.pr_id = $1 AND jr.type = 'preview_build' ORDER BY je.id`,
+      [pr.id],
+    );
+    expect(events.rows.length).toBeGreaterThan(0);
+
+    // A historical successful build can still be displayed as a completed check.
+    await db.query(`UPDATE previews SET status = 'running' WHERE id = $1`, [preview.id]);
+    const prPage = await fetch(`${BASE}/acme2/fresh/pulls/${pr.number}`);
+    const prHtml = await prPage.text();
+    expect(prHtml).toContain("Build check");
+    expect(prHtml).toContain("succeeded");
+    expect(prHtml).toContain("does not start a live app preview");
   });
 
   it("rejects pushes without credentials (no keychain replay)", async () => {
