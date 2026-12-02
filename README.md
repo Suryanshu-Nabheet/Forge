@@ -70,7 +70,7 @@ git add . && git commit -m "wip" && git push
 |---|---|
 | `pnpm dev` | boot everything (web, git HTTP+SSH, in-process worker) |
 | `pnpm check` | full quality gate: typecheck → build → audit → tests |
-| `pnpm test` | 130 tests: six E2E suites and four unit suites |
+| `pnpm test` | 131 tests: six E2E suites and four unit suites |
 | `pnpm typecheck` | tsc across all 14 workspace packages |
 | `pnpm db:generate` | create a migration from schema changes |
 | `pnpm db:migrate` | apply pending migrations |

@@ -20,6 +20,7 @@ const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB ?? "forge_test";
 const ROOT = process.cwd();
 const DATA = path.join(ROOT, "data-test");
+const HOOK_TOKEN = "git-flow-hook-token";
 
 let server: ReturnType<typeof spawn> | null = null;
 let work = "";
@@ -79,6 +80,7 @@ beforeAll(async () => {
       FORGE_SSH_PORT: "0",
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
+      FORGE_HOOK_TOKEN: HOOK_TOKEN,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -214,6 +216,56 @@ describe("git over HTTP", () => {
     expect(prHtml).toContain("Build check");
     expect(prHtml).toContain("succeeded");
     expect(prHtml).toContain("does not start a live app preview");
+  });
+
+  it("repairs intent links on a repeated hook without repeating checks", async () => {
+    const pr = await db.query<{ id: number; number: number }>(
+      `SELECT id, number FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
+    );
+    expect(pr.rows).toHaveLength(1);
+    const intent = await db.query<{ id: number; linked_pr_id: number | null; status: string }>(
+      `SELECT id, linked_pr_id, status FROM intents WHERE number = 1 AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    const branch = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    expect(intent.rows).toHaveLength(1);
+    expect(branch.rows).toHaveLength(1);
+
+    await db.query(`UPDATE intents SET linked_pr_id = NULL, status = 'open' WHERE id = $1`, [intent.rows[0]!.id]);
+    await db.query(`DELETE FROM intent_links WHERE intent_id = $1 AND kind = 'pr'`, [intent.rows[0]!.id]);
+    const jobsBefore = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM job_queue WHERE queue IN ('pr_review', 'preview_build', 'semantic_index')`,
+    );
+
+    const retry = await fetch(`${BASE}/internal/hooks/post-receive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
+      body: JSON.stringify({
+        org: "acme2",
+        repo: "fresh",
+        updates: [{ old: branch.rows[0]!.commit_sha, new: branch.rows[0]!.commit_sha, ref: "refs/heads/i1-health" }],
+      }),
+    });
+    expect(retry.status).toBe(200);
+
+    const repaired = await db.query<{ linked_pr_id: number | null; status: string }>(
+      `SELECT linked_pr_id, status FROM intents WHERE id = $1`, [intent.rows[0]!.id],
+    );
+    expect(repaired.rows[0]).toMatchObject({ linked_pr_id: pr.rows[0]!.id, status: "in_review" });
+    const prLink = await db.query<{ value: string }>(
+      `SELECT value FROM intent_links WHERE intent_id = $1 AND kind = 'pr'`, [intent.rows[0]!.id],
+    );
+    expect(prLink.rows).toEqual([{ value: String(pr.rows[0]!.number) }]);
+
+    const jobsAfter = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM job_queue WHERE queue IN ('pr_review', 'preview_build', 'semantic_index')`,
+    );
+    expect(jobsAfter.rows).toEqual(jobsBefore.rows);
+    const openPrs = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
+    );
+    expect(openPrs.rows[0]!.n).toBe(1);
   });
 
   it("rejects pushes without credentials (no keychain replay)", async () => {

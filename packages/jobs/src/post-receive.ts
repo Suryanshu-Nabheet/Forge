@@ -63,6 +63,7 @@ async function syncBranch(
     .where(and(eq(branches.repoId, repoId), eq(branches.name, branchName)))
     .limit(1))[0];
   const oldSha = prior?.commitSha ?? null;
+  const branchChanged = oldSha !== newSha;
 
   // 2. Upsert branch row (onConflict handles the concurrent-create race:
   // two pushes creating the same branch both land on the update path).
@@ -124,6 +125,7 @@ async function syncBranch(
         .limit(1);
       let prId: number;
       let prNumber: number;
+      let createdPr = false;
       if (openPr[0]) {
         prId = openPr[0]!.id;
         prNumber = openPr[0]!.number;
@@ -180,6 +182,7 @@ async function syncBranch(
         if (!pr) throw new Error("pr creation failed");
         prId = pr.id;
         prNumber = pr.number;
+        createdPr = true;
 
         // CODEOWNERS auto-assignment (best-effort; never fails the push).
         try {
@@ -201,8 +204,6 @@ async function syncBranch(
           console.error("[post-receive] codeowners assignment failed:", err);
         }
 
-        await db.update(intents).set({ linkedPrId: prId, status: "in_review" }).where(eq(intents.id, it.id));
-        await db.insert(intentLinks).values({ intentId: it.id, kind: "pr", value: String(prNumber) }).onConflictDoNothing();
         await db.insert(activities).values({
           repoId,
           userId: it.authorId,
@@ -222,20 +223,28 @@ async function syncBranch(
           .catch(() => {});
       }
 
+      // Repair intent links even if an earlier callback created the PR but
+      // failed before updating the intent. Keep these writes idempotent.
+      await db.update(intents).set({ linkedPrId: prId, status: "in_review" }).where(eq(intents.id, it.id));
+      await db.insert(intentLinks).values({ intentId: it.id, kind: "pr", value: String(prNumber) }).onConflictDoNothing();
+
       // link intent to the pushed commit (idempotent across re-pushes)
       await db
         .insert(intentLinks)
         .values({ intentId: it.id, kind: "commit", value: newSha })
         .onConflictDoNothing();
 
-      // 5. enqueue: AI PR review + preview build (semantic index queued below, once)
-      await enqueue("pr_review", { repoId, prId });
-      await enqueue("preview_build", { repoId, prId, commitSha: newSha, branch: branchName });
+      // Replayed callbacks still repair links, but don't repeat work when the
+      // branch SHA is unchanged. A newly created PR always needs its checks.
+      if (branchChanged || createdPr) {
+        await enqueue("pr_review", { repoId, prId });
+        await enqueue("preview_build", { repoId, prId, commitSha: newSha, branch: branchName });
+      }
     }
   }
 
-  // 6. always index the pushed branch (search freshness)
-  await enqueue("semantic_index", { repoId, branch: branchName, commitSha: newSha });
+  // 6. Index changed refs for search freshness; duplicate callbacks are no-ops.
+  if (branchChanged) await enqueue("semantic_index", { repoId, branch: branchName, commitSha: newSha });
 }
 
 export async function enqueue(queue: string, payload: Record<string, unknown>): Promise<number> {
