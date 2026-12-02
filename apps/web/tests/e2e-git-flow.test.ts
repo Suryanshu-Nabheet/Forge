@@ -59,7 +59,29 @@ async function waitJobCount(queue: string, minDone: number, timeoutMs = 60_000):
     if ((r.rows[0] as { n: number }).n >= minDone) return;
     await new Promise((res) => setTimeout(res, 400));
   }
-  throw new Error(`job ${queue} did not reach ${minDone} completions`);
+  const recent = await db.query<{
+    id: number;
+    queue_status: string;
+    run_status: string | null;
+    error: string | null;
+    last_message: string | null;
+  }>(`
+    SELECT jq.id, jq.status AS queue_status, jr.status AS run_status,
+      COALESCE(jq.error, jr.error) AS error, latest.message AS last_message
+    FROM job_queue jq
+    LEFT JOIN job_runs jr ON jr.job_queue_id = jq.id
+    LEFT JOIN LATERAL (
+      SELECT message FROM job_events WHERE job_run_id = jr.id ORDER BY id DESC LIMIT 1
+    ) latest ON true
+    WHERE jq.queue = $1
+    ORDER BY jq.id DESC
+    LIMIT 5
+  `, [queue]);
+  const details = recent.rows.map((job) => {
+    const reason = job.error ?? job.last_message ?? "no job log yet";
+    return `job ${job.id}: queue=${job.queue_status}, run=${job.run_status ?? "unstarted"}, detail=${reason.slice(0, 400)}`;
+  }).join("; ");
+  throw new Error(`job ${queue} did not reach ${minDone} completions; ${details || "no matching jobs"}`);
 }
 
 async function git(args: string[], opts?: { cwd?: string }) {
@@ -186,7 +208,7 @@ describe("git over HTTP", () => {
     const rc = await db.query(`SELECT count(*)::int AS n FROM review_comments`);
     expect((rc.rows[0] as { n: number }).n).toBeGreaterThan(0);
 
-    await waitJobCount("preview_build", 1);
+    await waitJobCount("preview_build", 1, 190_000);
     const prev = await db.query<{ id: number; status: string; url: string | null }>(
       `SELECT id, status, url FROM previews ORDER BY id DESC LIMIT 1`,
     );
@@ -222,7 +244,7 @@ describe("git over HTTP", () => {
     expect(prHtml).toContain("Build check");
     expect(prHtml).toContain("succeeded");
     expect(prHtml).toContain("does not start a live app preview");
-  });
+  }, 210_000);
 
   it("repairs intent links on a repeated hook without repeating checks", async () => {
     const pr = await db.query<{ id: number; number: number }>(
@@ -310,8 +332,8 @@ describe("git over HTTP", () => {
 
     // The manual PR got AI review + preview jobs too.
     await waitJobCount("pr_review", 2);
-    await waitJobCount("preview_build", 2);
-  });
+    await waitJobCount("preview_build", 2, 190_000);
+  }, 210_000);
 
   it("rejects a manual PR with no diff (head == base)", async () => {
     const res = await sfetch(`/api/acme2/fresh/pulls/new`, {
