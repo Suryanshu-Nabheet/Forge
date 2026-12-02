@@ -13,6 +13,14 @@ export interface GroupedSearchHit extends Omit<SearchHit, "branch"> {
   branches: string[];
 }
 
+/** Return the highest-scoring non-zero matches, capped for a readable result list. */
+export function rankSearchHits<T extends { score: number }>(hits: T[], limit = 20): T[] {
+  return hits
+    .filter((hit) => hit.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
 /** Merge identical code chunks indexed from multiple branches into one result. */
 export function groupSearchHits(hits: SearchHit[]): GroupedSearchHit[] {
   const grouped = new Map<string, GroupedSearchHit>();

@@ -70,7 +70,7 @@ git add . && git commit -m "wip" && git push
 |---|---|
 | `pnpm dev` | boot everything (web, git HTTP+SSH, in-process worker) |
 | `pnpm check` | full quality gate: typecheck → build → audit → tests |
-| `pnpm test` | 134 tests: six E2E suites and five unit suites |
+| `pnpm test` | 135 tests: six E2E suites and five unit suites |
 | `pnpm typecheck` | tsc across all 14 workspace packages |
 | `pnpm db:generate` | create a migration from schema changes |
 | `pnpm db:migrate` | apply pending migrations |
@@ -135,7 +135,7 @@ Deep dive: [ARCHITECTURE.md](./ARCHITECTURE.md) · Security audit history: three
 
 ## Verified behavior
 
-`pnpm test` runs 134 tests across 11 suites — units plus end-to-end flows that boot real servers and drive real `git`:
+`pnpm test` runs 135 tests across 11 suites — units plus end-to-end flows that boot real servers and drive real `git`:
 
 - clone → push → **auto-PR with self-drafted title** → AI review posts findings → preview build → squash merge
 - **empty-repo first push** → PR against a not-yet-existing base → merge creates `main`

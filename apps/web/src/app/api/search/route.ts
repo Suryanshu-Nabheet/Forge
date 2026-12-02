@@ -8,6 +8,7 @@ import { eq, inArray, or, and, desc } from "drizzle-orm";
 import { db, embeddings, repositories, organizations, orgMembers } from "@forge/db";
 import { embedLocal, cosine } from "@forge/ai";
 import { currentUser } from "@/server/session";
+import { rankSearchHits } from "@/server/search-results";
 
 const MAX_CANDIDATES = Number(process.env.FORGE_SEARCH_MAX_ROWS ?? 2000);
 const MAX_ANON_PER_MIN = Number(process.env.FORGE_SEARCH_ANON_PER_MIN ?? 10);
@@ -118,11 +119,12 @@ export async function POST(req: Request) {
     .where(body.repoId ? and(eq(embeddings.repoId, body.repoId), visFilter) : visFilter)
     .limit(MAX_CANDIDATES);
 
-  // Stage 2: score in JS (vectors are unit-normalized → dot product), keep top 20.
-  const top = candidates
-    .map((r) => ({ ...r, score: cosine(qv, r.embedding) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 20);
+  // Stage 2: score in JS (vectors are unit-normalized → dot product), keep
+  // the top 20 actual matches. Unrelated zero-score chunks add noise.
+  const top = rankSearchHits(
+    candidates.map((r) => ({ ...r, score: cosine(qv, r.embedding) })),
+    20,
+  );
 
   // Stage 3: fetch content ONLY for the winners.
   const ids = top.map((t) => t.id);
