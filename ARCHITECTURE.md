@@ -193,9 +193,9 @@ never throw into the caller — pushes and merges complete regardless.
 
 ## 7. Sandboxed PR build checks (`packages/sandbox`)
 
-Every PR push queues an isolated build check. It does not launch a live app preview. Build execution requires Docker, and the Docker runner has no outbound network, so repositories must build from vendored or offline dependencies. Adapters are feature-detected at runtime:
+Every PR push queues an isolated build check. It does not launch a live app preview. Build execution requires Docker. Adapters are feature-detected at runtime:
 
-- **Docker adapter** (when Docker is up): run builds from a `git archive` snapshot in a non-root container with dropped capabilities, no network, read-only root/source, bounded tmpfs, CPU/memory/PID limits, and lifecycle install scripts disabled. Repository Dockerfiles are rejected; they must not be passed to the host Docker daemon.
+- **Docker adapter** (when Docker is up): extract a `git archive` snapshot into a non-root container with a read-only root, read-only source, bounded tmpfs, CPU/memory/PID limits, and dropped capabilities. The runner supports npm with `package-lock.json`/`npm-shrinkwrap.json` (or version ranges when no lockfile exists); other package-manager lockfiles and unsupported dependency URLs are rejected. Safe local `file:` dependencies are allowed inside the checked-out repository. It checks package manifests and lockfile URLs, removes the repo's `.npmrc`, pins npm's registry setting to `registry.npmjs.org`, and disables lifecycle scripts while downloading dependencies. After downloads, it disconnects the container from Docker's network and verifies that no network remains before running `npm rebuild --offline` and the repository's build script. Logs stream to the PR page. Repository Dockerfiles are rejected; they must not be passed to the host Docker daemon.
 - **Process adapter**: does not execute repository-controlled code. It reports a build as unavailable when Docker is absent. This avoids treating a scrubbed child process as a security boundary. Logs stream → `job_events` → SSE → PR page.
 
 ## 8. Auth & sessions

@@ -1,25 +1,41 @@
 // Docker sandbox adapter — used when `docker info` responds.
-// Same interface as the process adapter. Build runs with cpus/memory caps,
-// tmpfs, non-root user, no network, lifecycle-script prescan, logs streamed,
-// stopped on timeout.
+// Dependencies are fetched with lifecycle scripts disabled. The same
+// container is disconnected from its network before repository build code runs.
 
 import { execFile, spawn } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { extractArchive, sandboxDirFor } from "@forge/git";
-import { scanPackageJson } from "./scanner";
+import { scanNpmInstallSources, scanPackageJson } from "./scanner";
 import { revParse, catFileText } from "@forge/git";
 import type { BuildSpec, BuildResult } from "./process";
 
-const TIMEOUT_MS = 120_000;
+const TIMEOUT_MS = 180_000;
 const CPUS = "1.0";
-const MEM = "512m";
-// Builds run with `--network none`: the container gets no outbound access at
-// all. That is a deliberate fail-closed choice — a bridge network would let
-// untrusted build code reach arbitrary hosts. The tradeoff (npm install of
-// external dependencies fails inside the sandbox) is surfaced per-build in
-// the log line below, and dependency-free or offline projects still build.
+const MEM = "1g";
+const WORK_SIZE = "512m";
+const INSTALL_STATUS_FILE = "/tmp/forge-install-status";
+const BUILD_START_FILE = "/tmp/forge-build-start";
+const MAX_CONCURRENT_DOCKER_BUILDS = 2;
+const NPM_REGISTRY = "https://registry.npmjs.org/";
 
+let activeDockerBuilds = 0;
+const dockerWaiters: Array<() => void> = [];
+
+async function acquireDockerSlot(): Promise<void> {
+  if (activeDockerBuilds < MAX_CONCURRENT_DOCKER_BUILDS) {
+    activeDockerBuilds++;
+    return;
+  }
+  await new Promise<void>((resolve) => dockerWaiters.push(resolve));
+  activeDockerBuilds++;
+}
+
+function releaseDockerSlot(): void {
+  activeDockerBuilds--;
+  dockerWaiters.shift()?.();
+}
 
 async function dockerAvailable(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -34,12 +50,15 @@ export async function dockerSandboxAvailable(): Promise<boolean> {
 }
 
 export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
+  await acquireDockerSlot();
   const startedAt = Date.now();
   const workDir = path.join(sandboxDirFor(spec.previewId ?? 0), `docker-${Date.now()}`);
-  await mkdir(path.dirname(workDir), { recursive: true });
-  const containerName = `forge-preview-${spec.previewId ?? "x"}-${Date.now()}`;
+  const unique = randomBytes(4).toString("hex");
+  const containerName = `forge-build-${spec.previewId ?? "x"}-${Date.now()}-${unique}`;
+  let containerStarted = false;
 
   try {
+    await mkdir(path.dirname(workDir), { recursive: true });
     spec.onLog(`[sandbox:docker] extracting ${spec.commitSha.slice(0, 7)}`);
     await extractArchive(spec.gitDir, spec.commitSha, workDir);
 
@@ -55,79 +74,257 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: "Dockerfile builds are disabled" };
     }
 
-    // Prescan lifecycle scripts from the committed package.json (same policy
-    // as the process adapter) before the container runs anything.
+    // Prescan repository scripts and dependency URLs before any package-manager
+    // process gets network access.
     const pkgRaw = await packageJsonAt(spec.gitDir, spec.commitSha);
+    if (!pkgRaw) {
+      spec.onLog("[sandbox:docker] BLOCKED: package.json is too large or could not be read");
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: "package.json could not be read safely" };
+    }
     const scan = scanPackageJson(pkgRaw);
     if (!scan.ok) {
       spec.onLog(`[sandbox:docker] BLOCKED: ${scan.reason}`);
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: scan.reason ?? "blocked" };
     }
 
-    const script = "cp -R /src/. /work/ && cd /work && npm install --no-audit --no-fund --ignore-scripts && npm run build --if-present";
+    const unsupportedLock = await unsupportedLockfileName(workDir);
+    if (unsupportedLock) {
+      const message = `build runner supports npm lockfiles only; found ${unsupportedLock}`;
+      spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
+    }
+    const lockName = await lockfileName(workDir);
+    const lockRaw = lockName ? await fileAtCommit(spec.gitDir, spec.commitSha, lockName, 10 * 1024 * 1024) : null;
+    if (lockName && !lockRaw) {
+      spec.onLog("[sandbox:docker] BLOCKED: npm lockfile is too large or could not be read");
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: "npm lockfile could not be read safely" };
+    }
+    const packageSources = await packageJsonSourcesIn(workDir);
+    if (!packageSources.ok) {
+      spec.onLog(`[sandbox:docker] BLOCKED: ${packageSources.reason}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: packageSources.reason };
+    }
+    const sourceScan = scanNpmInstallSources(pkgRaw, lockRaw, packageSources.sources);
+    if (!sourceScan.ok) {
+      spec.onLog(`[sandbox:docker] BLOCKED: ${sourceScan.reason}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: sourceScan.reason ?? "blocked" };
+    }
 
-    const args = [
+    if (!lockName) {
+      spec.onLog("[sandbox:docker] no npm lockfile found; resolving versions from package.json");
+    }
+
+    const npmInstall = lockName ? "npm ci" : "npm install --package-lock=false";
+    const installScript = [
+      "set +e",
+      "cp -R /src/. /work/",
+      "copy_status=$?",
+      "if [ \"$copy_status\" -ne 0 ]; then printf '%s\\n' \"$copy_status\" > /tmp/forge-install-status; exit \"$copy_status\"; fi",
+      "rm -f /work/.npmrc",
+      "cd /work",
+      `${npmInstall} --ignore-scripts --no-audit --no-fund --progress=false --registry=${NPM_REGISTRY} --cache=/tmp/npm-cache`,
+      "install_status=$?",
+      "printf '%s\\n' \"$install_status\" > /tmp/forge-install-status",
+      "if [ \"$install_status\" -ne 0 ]; then exit \"$install_status\"; fi",
+      "echo '[sandbox:docker] dependency download finished; waiting for network isolation'",
+      "while [ ! -f /tmp/forge-build-start ]; do sleep 0.2; done",
+      "exec env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy -u NODE_EXTRA_CA_CERTS sh -c 'cd /work && npm rebuild --offline --no-audit --no-fund && npm run build --if-present'",
+    ].join("; ");
+    const installArgs = [
       "run",
       "--rm",
       "--name", containerName,
       "--cpus", CPUS,
       "--memory", MEM,
-      "--network", "none",
+      "--network", "bridge",
       "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges",
       "--read-only",
       "--user", "1000:1000",
       "--pids-limit", "128",
-      "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
-      "--tmpfs", "/work:rw,nosuid,size=256m,uid=1000,gid=1000",
+      "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=1000,gid=1000",
+      "--tmpfs", `/work:rw,nosuid,nodev,size=${WORK_SIZE},uid=1000,gid=1000`,
       "-v", `${workDir}:/src:ro`,
       "-w", "/work",
+      "-e", "HOME=/tmp",
+      "-e", "npm_config_cache=/tmp/npm-cache",
+      ...(await proxyCertificateArgs()),
       "node:22-alpine",
-      "sh", "-c", script,
+      "sh", "-c", installScript,
     ];
-    spec.onLog("[sandbox:docker] network is disabled — `npm install` of external dependencies will fail; vendored/offline deps still build");
-    spec.onLog(`[sandbox:docker] docker ${args.slice(0, 6).join(" ")}…`);
+    spec.onLog("[sandbox:docker] installing npm dependencies with lifecycle scripts disabled");
+    spec.onLog("[sandbox:docker] repository source is read-only during package download; network package requests use registry.npmjs.org");
+    const containerRun = startStreamCommand(installArgs, containerName, spec.onLog);
+    containerStarted = true;
+    const installStatus = await waitForInstallStatus(containerName, containerRun);
+    if (installStatus === null || installStatus !== 0) {
+      return { ...(await containerRun.result), adapter: "docker" };
+    }
 
-    const result = await streamCommand(args, containerName, spec.onLog);
-    return { ...result, adapter: "docker" };
+    spec.onLog("[sandbox:docker] disconnecting the dependency installer from the network");
+    await dockerControl(["network", "disconnect", "bridge", containerName], 10_000);
+    const networkCount = await dockerControl(["inspect", "--format", "{{len .NetworkSettings.Networks}}", containerName], 5_000);
+    if (networkCount !== "0") {
+      throw new Error(`build container still has ${networkCount || "unknown"} network connections`);
+    }
+
+    spec.onLog("[sandbox:docker] dependency download finished; starting the repository build with networking disabled");
+    containerRun.resetTimeout(TIMEOUT_MS);
+    await dockerControl(["exec", "--user", "1000:1000", containerName, "touch", BUILD_START_FILE], 5_000);
+    return { ...(await containerRun.result), adapter: "docker" };
   } finally {
+    if (containerStarted) await dockerControl(["stop", containerName], 5000).catch(() => {});
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
-    execFile("docker", ["stop", containerName], () => {});
+    releaseDockerSlot();
   }
 }
 
-function streamCommand(args: string[], containerName: string, onLog: (l: string) => void): Promise<Omit<BuildResult, "adapter">> {
-  return new Promise((resolve) => {
-    const startedAt = Date.now();
-    const child = spawn("docker", args, { stdio: ["ignore", "pipe", "pipe"] });
-    let output = "";
-    let killed = false;
-    const timer = setTimeout(() => {
+async function waitForInstallStatus(containerName: string, command: StreamedDockerCommand): Promise<number | null> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const status = await dockerControl(["exec", containerName, "cat", INSTALL_STATUS_FILE], 2_000);
+      if (/^\d+$/.test(status)) {
+        const exitCode = Number(status);
+        if (Number.isSafeInteger(exitCode)) return exitCode;
+      }
+    } catch {
+      // The container may still be copying source or running npm ci.
+    }
+    if (command.isClosed()) return null;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("dependency installation timed out");
+}
+
+async function proxyCertificateArgs(): Promise<string[]> {
+  const certPath = process.env.CODEX_PROXY_CERT;
+  if (!certPath) return [];
+  if (!(await fileExists(certPath))) return [];
+  return [
+    "--mount", `type=bind,src=${path.resolve(certPath)},dst=/run/forge-proxy-ca.pem,readonly`,
+    "-e", "NODE_EXTRA_CA_CERTS=/run/forge-proxy-ca.pem",
+  ];
+}
+
+async function lockfileName(workDir: string): Promise<string | null> {
+  if (await fileExists(path.join(workDir, "npm-shrinkwrap.json"))) return "npm-shrinkwrap.json";
+  if (await fileExists(path.join(workDir, "package-lock.json"))) return "package-lock.json";
+  return null;
+}
+
+async function unsupportedLockfileName(workDir: string): Promise<string | null> {
+  for (const name of ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]) {
+    if (await fileExists(path.join(workDir, name))) return name;
+  }
+  return null;
+}
+
+async function packageJsonSourcesIn(root: string): Promise<{ ok: true; sources: Array<{ raw: string; relativeDepth: number }> } | { ok: false; reason: string }> {
+  const pending = [root];
+  const sources: Array<{ raw: string; relativeDepth: number }> = [];
+  let visitedDirectories = 0;
+  const rootManifest = path.join(root, "package.json");
+
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    visitedDirectories++;
+    if (visitedDirectories > 10_000) return { ok: false, reason: "repository contains too many directories to scan safely" };
+
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch {
+      return { ok: false, reason: "could not inspect repository package manifests safely" };
+    }
+
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name !== ".git" && entry.name !== "node_modules") pending.push(path.join(directory, entry.name));
+        continue;
+      }
+      if (!entry.isFile() || entry.name !== "package.json") continue;
+
+      const manifestPath = path.join(directory, entry.name);
+      if (manifestPath === rootManifest) continue;
+      try {
+        if ((await stat(manifestPath)).size > 256 * 1024) {
+          return { ok: false, reason: "a repository package.json is too large to scan safely" };
+        }
+        const relativeDirectory = path.relative(root, directory);
+        const relativeDepth = relativeDirectory ? relativeDirectory.split(path.sep).filter(Boolean).length : 0;
+        sources.push({ raw: (await readFile(manifestPath)).toString("utf8"), relativeDepth });
+      } catch {
+        return { ok: false, reason: "could not read a repository package.json safely" };
+      }
+      if (sources.length > 10_000) return { ok: false, reason: "repository contains too many package manifests to scan safely" };
+    }
+  }
+
+  return { ok: true, sources };
+}
+
+async function dockerControl(args: string[], timeout: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("docker", args, { timeout, maxBuffer: 64 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(stderr.trim() || err.message));
+      else resolve(stdout.trim());
+    });
+  });
+}
+
+interface StreamedDockerCommand {
+  result: Promise<Omit<BuildResult, "adapter">>;
+  isClosed: () => boolean;
+  resetTimeout: (ms: number) => void;
+}
+
+function startStreamCommand(args: string[], containerName: string, onLog: (l: string) => void): StreamedDockerCommand {
+  const startedAt = Date.now();
+  const child = spawn("docker", args, { stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  let killed = false;
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const resetTimeout = (ms: number) => {
+    if (timer) clearTimeout(timer);
+    if (closed) return;
+    timer = globalThis.setTimeout(() => {
       killed = true;
       onLog("[sandbox:docker] timeout — stopping container");
       execFile("docker", ["kill", containerName], () => {});
       child.kill("SIGKILL");
-    }, TIMEOUT_MS);
+    }, ms);
+  };
+  resetTimeout(TIMEOUT_MS);
+
+  const result = new Promise<Omit<BuildResult, "adapter">>((resolve) => {
     const append = (chunk: Buffer) => {
       const used = Buffer.byteLength(output);
       if (used < 2 * 1024 * 1024) {
         const accepted = chunk.subarray(0, 2 * 1024 * 1024 - used);
-        output += accepted.toString();
-        for (const line of accepted.toString().split("\n")) if (line.trim()) onLog(line.slice(0, 2000));
+        const text = accepted.toString();
+        output += text;
+        for (const line of text.split("\n")) if (line.trim()) onLog(line.slice(0, 2000));
       }
     };
     child.stdout.on("data", append);
     child.stderr.on("data", append);
     child.on("error", (err) => {
-      clearTimeout(timer);
+      closed = true;
+      if (timer) clearTimeout(timer);
       onLog(`[sandbox:docker] spawn error: ${err.message}`);
       resolve({ ok: false, exitCode: null, durationMs: Date.now() - startedAt, output });
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      closed = true;
+      if (timer) clearTimeout(timer);
       resolve({ ok: !killed && code === 0, exitCode: code, durationMs: Date.now() - startedAt, output });
     });
   });
+
+  return { result, isClosed: () => closed, resetTimeout };
 }
 
 async function fileExists(p: string): Promise<boolean> {
@@ -145,4 +342,11 @@ async function packageJsonAt(gitDir: string, sha: string): Promise<string | null
   const blobSha = await revParse(gitDir, `${sha}:package.json`);
   if (!blobSha) return null;
   return catFileText(gitDir, blobSha, 256 * 1024);
+}
+
+/** Read a package lockfile at the commit (validate before fetching packages). */
+async function fileAtCommit(gitDir: string, sha: string, name: string, maxBytes: number): Promise<string | null> {
+  const blobSha = await revParse(gitDir, `${sha}:${name}`);
+  if (!blobSha) return null;
+  return catFileText(gitDir, blobSha, maxBytes);
 }

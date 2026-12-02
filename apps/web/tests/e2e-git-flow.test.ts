@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
@@ -163,7 +163,12 @@ describe("git over HTTP", () => {
   it("pushes an intent branch and auto-opens a PR with review + preview", async () => {
     await git(["checkout", "-q", "-b", "i1-health"], { cwd: freshDir });
     await exec("bash", ["-c", `echo 'export const health = () => "ok";' > ${freshDir}/health.ts`]);
-    await exec("bash", ["-c", `printf '{"name":"fresh","version":"1.0.0","scripts":{"build":"echo built"}}' > ${freshDir}/package.json`]);
+    await writeFile(path.join(freshDir, "package.json"), JSON.stringify({
+      name: "fresh",
+      version: "1.0.0",
+      scripts: { build: `node -e 'if (!require("is-number")(7)) process.exit(1); console.log("built-with-dependency")'` },
+      dependencies: { "is-number": "7.0.0" },
+    }));
     await git(["add", "."], { cwd: freshDir });
     await git(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "feat: health"], { cwd: freshDir });
     await git(["push", "-q", `http://ada:${pat}@localhost:${PORT}/git/acme2/fresh.git`, "HEAD:i1-health"], { cwd: freshDir });
@@ -208,6 +213,7 @@ describe("git over HTTP", () => {
       [pr.id],
     );
     expect(events.rows.length).toBeGreaterThan(0);
+    expect(events.rows.some((event) => event.message.includes("built-with-dependency"))).toBe(true);
 
     // A historical successful build can still be displayed as a completed check.
     await db.query(`UPDATE previews SET status = 'running' WHERE id = $1`, [preview.id]);

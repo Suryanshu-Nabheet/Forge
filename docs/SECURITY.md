@@ -65,9 +65,11 @@ append-only by design; the janitor prunes other tables but never audit rows.
    sessions can be bulk-purged via SQL `DELETE FROM sessions WHERE user_id = …`.
 2. **Lost FORGE_SECRET**: 2FA users must re-enroll (recovery codes still work;
    the disable path detects undecryptable secrets and resets with an audit row).
-3. **Hostile repo content**: raw serving is sandboxed; preview builds run
-   containers with `--network none`, dropped capabilities, read-only source;
-   the process adapter never executes repo code.
+3. **Hostile repo content**: raw serving is sandboxed. PR build containers
+   fetch npm dependencies with lifecycle scripts disabled, then are disconnected
+   from the Docker network before repository build scripts run. They use dropped
+   capabilities, a read-only root, and read-only source mounts; the process
+   adapter never executes repo code.
 4. **Suspected injection**: search audit_log by actor/target; every
    authorization-relevant event is recorded with IP annotation.
 
