@@ -1,10 +1,10 @@
 # Forge — Architecture
 
-> An AI-native alternative to GitHub: intent-first version control, autonomous PR review, zero-config ephemeral previews, semantic code search, and keyboard-first issue tracking.
+> An AI-native alternative to GitHub: intent-first version control, autonomous PR review, isolated PR build checks, semantic code search, and keyboard-first issue tracking.
 
 ## 1. Guiding principles
 
-1. **Works out-of-the-box.** Jobs run on a Postgres-backed queue (`FOR UPDATE SKIP LOCKED`, 500ms polling, stale-`active` reaper). If Docker is absent, previews run in a locked-down child process. If no `ANTHROPIC_API_KEY` is set, the AI layer runs a deterministic heuristic engine behind the same interface. Zero-dependency local dev is a hard requirement, not a nice-to-have.
+1. **Works out-of-the-box.** Jobs run on a Postgres-backed queue (`FOR UPDATE SKIP LOCKED`, 500ms polling, stale-`active` reaper). If Docker is absent, repository build code is not executed and the build is reported unavailable. If no `ANTHROPIC_API_KEY` is set, the AI layer runs a deterministic heuristic engine behind the same interface. Zero-dependency local dev is a hard requirement, not a nice-to-have.
 2. **Real Git.** The server speaks the native Git **smart HTTP protocol** by shelling out to `git http-backend` as a CGI-style process, plus `git` CLI plumbing for trees, blobs, and diffs. You can `git clone http://localhost:3000/git/demo/hello.git` with the stock Git client and it just works.
 3. **One process, many jobs.** A single Node process hosts the Next.js web app, the Git HTTP transport, the background workers, and the ephemeral sandbox runner. Redis/Docker/pgvector are **optional accelerators**, each behind a feature-detecting adapter.
 4. **Types end-to-end.** Typed Next.js route handlers + server components for web→server calls, Drizzle for SQL, shared domain types in `packages/shared`.
@@ -191,9 +191,9 @@ the chosen public address is pinned for each request to prevent rebinding. Every
 attempt is a `webhook_deliveries` row (status, responseStatus, durationMs, error). Delivery failures
 never throw into the caller — pushes and merges complete regardless.
 
-## 7. Ephemeral sandbox runner (`packages/sandbox`)
+## 7. Sandboxed PR build checks (`packages/sandbox`)
 
-Every PR push triggers a preview build. Adapters, feature-detected at runtime:
+Every PR push queues an isolated build check. It does not launch a live app preview. Build execution requires Docker, and the Docker runner has no outbound network, so repositories must build from vendored or offline dependencies. Adapters are feature-detected at runtime:
 
 - **Docker adapter** (when Docker is up): run builds from a `git archive` snapshot in a non-root container with dropped capabilities, no network, read-only root/source, bounded tmpfs, CPU/memory/PID limits, and lifecycle install scripts disabled. Repository Dockerfiles are rejected; they must not be passed to the host Docker daemon.
 - **Process adapter**: does not execute repository-controlled code. It reports a build as unavailable when Docker is absent. This avoids treating a scrubbed child process as a security boundary. Logs stream → `job_events` → SSE → PR page.
