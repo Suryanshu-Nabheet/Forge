@@ -2,33 +2,42 @@
 // Creates a PAT named "seed" (printed once) and a deliberately vulnerable
 // branch that the autonomous reviewer will flag on push.
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { db, users, organizations, orgMembers, repositories, intents } from "@forge/db";
+import { db, users, organizations, orgMembers, repositories, intents, branches, personalAccessTokens } from "@forge/db";
 import { hashPassword, createPat } from "@forge/db";
-import { initBareRepo, repoGitDir } from "@forge/git";
+import { handlePostReceive } from "@forge/jobs";
+import { initBareRepo, repoGitDir, listBranches, revParse } from "@forge/git";
 
 const exec = promisify(execFile);
+const ZERO_SHA = "0".repeat(40);
+const DEMO_PASSWORD = process.env.FORGE_DEMO_PASSWORD ?? "password123";
 
 async function upsertUser(email: string, name: string, handle: string) {
   const existing = (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
-  if (existing) return existing;
-  const [u] = await db.insert(users).values({ email, name, handle, passwordHash: hashPassword("password123") })
+  if (existing) {
+    if (process.env.FORGE_DEMO_PASSWORD !== undefined) {
+      await db.update(users).set({ passwordHash: hashPassword(DEMO_PASSWORD) }).where(eq(users.id, existing.id));
+    }
+    return existing;
+  }
+  const [u] = await db.insert(users).values({ email, name, handle, passwordHash: hashPassword(DEMO_PASSWORD) })
     .returning({ id: users.id, email: users.email, name: users.name, handle: users.handle });
   return u!;
 }
 
 async function main() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("The demo seed is disabled in production. Create production users through the registration flow.");
+  }
+
   console.log("[seed] ensuring users…");
   const ada = await upsertUser("ada@acme.dev", "Ada Lovelace", "ada");
   const grace = await upsertUser("grace@acme.dev", "Grace Hopper", "grace");
-
-  // Fresh PAT for git pushes (revokes nothing; name is stable so re-runs are visible)
-  const { token } = await createPat(ada.id, "seed", ["repo:read", "repo:write"]);
 
   console.log("[seed] ensuring org + repo…");
   let org = (await db.select().from(organizations).where(eq(organizations.slug, "acme")).limit(1))[0];
@@ -65,20 +74,25 @@ async function main() {
   console.log("[seed] initializing bare repo + pushing commits…");
   await initBareRepo("acme", "iris");
   const gitDir = repoGitDir("acme", "iris");
+  // The demo pushes happen before the web server is normally started. Skip
+  // the HTTP hook and sync the resulting refs directly below.
+  process.env.FORGE_SKIP_POST_RECEIVE = "1";
 
   const work = await mkdtemp(path.join(tmpdir(), "forge-seed-"));
   try {
-    // Only push main if the repo is empty (idempotent on re-runs)
-    const hasMain = await exec("git", ["--git-dir", gitDir, "rev-parse", "--verify", "--quiet", "main"])
-      .then(() => true).catch(() => false);
+    const hasMain = Boolean(await revParse(gitDir, "refs/heads/main"));
+    const hasDraft = Boolean(await revParse(gitDir, "refs/heads/i3-admin-revocation"));
 
-    if (!hasMain) {
+    // Rebuild either missing ref independently so an interrupted first seed
+    // can be rerun safely.
+    if (!hasMain || !hasDraft) {
       await exec("git", ["clone", "--quiet", gitDir, work]);
       const git = ["-C", work];
-      await mkdir(path.join(work, "src"), { recursive: true });
-      await mkdir(path.join(work, "docs"), { recursive: true });
+      if (!hasMain) {
+        await mkdir(path.join(work, "src"), { recursive: true });
+        await mkdir(path.join(work, "docs"), { recursive: true });
 
-      await writeFile(path.join(work, "src", "auth.ts"),
+        await writeFile(path.join(work, "src", "auth.ts"),
 `// Iris auth service — session issuance & verification.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
@@ -106,7 +120,7 @@ export function isExpired(s: Session): boolean {
   return s.expiresAt.getTime() <= Date.now();
 }
 `);
-      await writeFile(path.join(work, "docs", "architecture.md"),
+        await writeFile(path.join(work, "docs", "architecture.md"),
 `# Iris architecture
 
 ## Auth
@@ -117,18 +131,22 @@ Sessions are issued by \`issueSession\` in \`src/auth.ts\`. Tokens are stored ha
 
 \`isExpired\` guards expiry; callers reject expired sessions with 401.
 `);
-      await writeFile(path.join(work, "package.json"), JSON.stringify({
-        name: "iris", version: "0.1.0", private: true,
-        scripts: { build: "echo iris build ok", test: "echo no tests yet" },
-      }, null, 2));
-      await writeFile(path.join(work, "README.md"), "# Iris\n\nAuth service for ACME.\n");
+        await writeFile(path.join(work, "package.json"), JSON.stringify({
+          name: "iris", version: "0.1.0", private: true,
+          scripts: { build: "echo iris build ok", test: "echo no tests yet" },
+        }, null, 2));
+        await writeFile(path.join(work, "README.md"), "# Iris\n\nAuth service for ACME.\n");
 
-      await exec("git", [...git, "add", "."]);
-      await exec("git", [...git, "-c", "user.name=Ada Lovelace", "-c", "user.email=ada@acme.dev", "commit", "--quiet", "-m", "feat: core session auth"]);
-      await exec("git", [...git, "push", "--quiet", gitDir, "HEAD:refs/heads/main"]);
+        await exec("git", [...git, "add", "."]);
+        await exec("git", [...git, "-c", "user.name=Ada Lovelace", "-c", "user.email=ada@acme.dev", "commit", "--quiet", "-m", "feat: core session auth"]);
+        await exec("git", [...git, "push", "--quiet", gitDir, "HEAD:refs/heads/main"]);
+      } else {
+        await exec("git", [...git, "checkout", "--quiet", "main"]);
+      }
 
       // Vulnerable draft branch (secrets + eval) for the reviewer to catch on PR push.
-      await writeFile(path.join(work, "src", "revoke.ts"),
+      if (!hasDraft) {
+        await writeFile(path.join(work, "src", "revoke.ts"),
 `// Admin session revocation endpoint (draft).
 const ADMIN_TOKEN = "ghp_9f8e7d6c5b4a321987654321abcdef";
 export function revoke(userId: number, rawInput: string) {
@@ -136,17 +154,43 @@ export function revoke(userId: number, rawInput: string) {
   return userId;
 }
 `);
-      await exec("git", [...git, "add", "."]);
-      await exec("git", [...git, "-c", "user.name=Grace Hopper", "-c", "user.email=grace@acme.dev", "commit", "--quiet", "-m", "wip: revocation endpoint"]);
-      await exec("git", [...git, "push", "--quiet", gitDir, "HEAD:refs/heads/i3-admin-revocation"]);
+        await exec("git", [...git, "add", "."]);
+        await exec("git", [...git, "-c", "user.name=Grace Hopper", "-c", "user.email=grace@acme.dev", "commit", "--quiet", "-m", "wip: revocation endpoint"]);
+        await exec("git", [...git, "push", "--quiet", gitDir, "HEAD:refs/heads/i3-admin-revocation"]);
+      }
       await exec("git", [...git, "checkout", "--quiet", "main"]);
     }
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => {});
   }
 
+  // Git refs can exist even when their post-receive request was missed (as on
+  // first start, when no server is listening). Import and enqueue only refs
+  // whose current SHA is missing or stale in the database.
+  const knownBranches = await db.select({ name: branches.name, commitSha: branches.commitSha })
+    .from(branches).where(eq(branches.repoId, repo.id));
+  const knownByName = new Map(knownBranches.map((branch) => [branch.name, branch.commitSha]));
+  for (const branchName of await listBranches(gitDir)) {
+    const sha = await revParse(gitDir, `refs/heads/${branchName}`);
+    if (!sha || knownByName.get(branchName) === sha) continue;
+    await handlePostReceive({
+      org: "acme",
+      repo: "iris",
+      updates: [{ old: knownByName.get(branchName) ?? ZERO_SHA, new: sha, ref: `refs/heads/${branchName}` }],
+    });
+  }
+
+  // Rotate the demo PAT only after seeding and sync succeed; retain revoked
+  // rows so the credential history remains auditable.
+  await db.update(personalAccessTokens).set({ revokedAt: new Date() }).where(and(
+    eq(personalAccessTokens.userId, ada.id),
+    eq(personalAccessTokens.name, "seed"),
+    isNull(personalAccessTokens.revokedAt),
+  ));
+  const { token } = await createPat(ada.id, "seed", ["repo:read", "repo:write"]);
+
   console.log("[seed] done.");
-  console.log(`  users:    ada@acme.dev / password123, grace@acme.dev / password123`);
+  console.log(`  users:    ada@acme.dev / ${process.env.FORGE_DEMO_PASSWORD ? "FORGE_DEMO_PASSWORD" : "password123"}, grace@acme.dev / ${process.env.FORGE_DEMO_PASSWORD ? "FORGE_DEMO_PASSWORD" : "password123"}`);
   console.log(`  repo:     http://localhost:3000/acme/iris`);
   console.log(`  PAT:      ${token}`);
   console.log(`  git:      git clone http://ada:${token}@localhost:3000/git/acme/iris.git`);

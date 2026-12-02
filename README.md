@@ -49,11 +49,11 @@ createdb forge
 git clone <this repo> forge && cd forge
 pnpm install
 pnpm db:migrate          # versioned schema
-pnpm seed                # demo org, users, a deliberately vulnerable PR
+pnpm seed                # demo org, users, branches, PR, and queued checks
 pnpm dev                 # web + git transports + worker, one process
 ```
 
-Open **http://localhost:3000** — demo repo at `/acme/iris`, sign in `ada@acme.dev / password123`.
+Open **http://localhost:3000** — demo repo at `/acme/iris`, sign in `ada@acme.dev / password123` (or the password supplied with `FORGE_DEMO_PASSWORD`). Seeding syncs its Git refs into the database, so the demo is ready before the server starts.
 
 ```bash
 # Push with the seeded PAT and watch the pipeline:
@@ -70,11 +70,11 @@ git add . && git commit -m "wip" && git push
 |---|---|
 | `pnpm dev` | boot everything (web, git HTTP+SSH, in-process worker) |
 | `pnpm check` | full quality gate: typecheck → build → audit → tests |
-| `pnpm test` | 126 tests: unit engines + 7 e2e suites against real servers and real git |
+| `pnpm test` | 130 tests: six E2E suites and four unit suites |
 | `pnpm typecheck` | tsc across all 14 workspace packages |
 | `pnpm db:generate` | create a migration from schema changes |
 | `pnpm db:migrate` | apply pending migrations |
-| `pnpm seed` | reset + seed demo data |
+| `pnpm seed` | create or repair the demo data and rotate its Git PAT |
 | `pnpm worker` | standalone worker process (production split) |
 | `pnpm backup` | consistent DB + repo-tree backup pair |
 
@@ -93,6 +93,8 @@ REDIS_URL=…                                      # shared limiter + SSE fanout
 FORGE_EMBEDDINGS_URL=…                           # any OpenAI-compatible embeddings endpoint
 FORGE_WEBHOOK_EGRESS=public|private-allow|allowlist  # hook egress policy
 ```
+
+Set `FORGE_DEMO_PASSWORD` when running `pnpm seed` to use a different password for the demo accounts. The seed is disabled when `NODE_ENV=production`.
 
 Full list with commentary: [`.env.example`](./.env.example).
 

@@ -58,6 +58,7 @@ const POST_RECEIVE_HOOK = [
   "# Forge post-receive hook - notifies the platform of ref updates.",
   "# Reads 'old new ref' lines on stdin, POSTs one JSON object per push.",
   "# Authenticated with the shared hook token (FORGE_HOOK_TOKEN) when configured.",
+  '[ "$FORGE_SKIP_POST_RECEIVE" = "1" ] && exit 0',
   'upstream="${FORGE_POST_RECEIVE_URL:-http://127.0.0.1:3000/internal/hooks/post-receive}"',
   'token="${FORGE_HOOK_TOKEN}"',
   "# Derive org/repo from the hook's own path: <storage>/repos/<org>/<repo>.git/hooks/post-receive.",
