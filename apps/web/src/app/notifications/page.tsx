@@ -32,24 +32,35 @@ export default function NotificationsPage() {
   const [needsReview, setNeedsReview] = useState<Array<{ repo: string; number: number; title: string; source: string }>>([]);
   const [unread, setUnread] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
 
   useEffect(() => {
     void (async () => {
       try {
         const res = await fetch("/api/notifications");
-        if (res.ok) {
-          const data = (await res.json()) as {
-            notifications: Notification[];
-            unread: number;
-            needsReview?: Array<{ repo: string; number: number; title: string; source: string }>;
-          };
-          setNotifications(data.notifications);
-          setNeedsReview(data.needsReview ?? []);
-          setUnread(data.unread);
+        if (res.status === 401) {
+          setAuthRequired(true);
+          return;
         }
-      } catch { /* leave empty state */ }
-      setLoaded(true);
+        if (!res.ok) {
+          setLoadError(`Could not load your inbox (${res.status}).`);
+          return;
+        }
+        const data = (await res.json()) as {
+          notifications: Notification[];
+          unread: number;
+          needsReview?: Array<{ repo: string; number: number; title: string; source: string }>;
+        };
+        setNotifications(data.notifications);
+        setNeedsReview(data.needsReview ?? []);
+        setUnread(data.unread);
+      } catch {
+        setLoadError("Could not load your inbox. Check your connection and try again.");
+      } finally {
+        setLoaded(true);
+      }
     })();
   }, []);
 
@@ -79,8 +90,8 @@ export default function NotificationsPage() {
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-lg font-semibold">Inbox</h1>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-[var(--text-faint)]">{unread} unread</span>
-          {unread > 0 && (
+          {!authRequired && !loadError && <span className="text-xs text-[var(--text-faint)]">{unread} unread</span>}
+          {!authRequired && !loadError && unread > 0 && (
             <button className="btn px-2 py-1 text-xs" disabled={marking} onClick={markAllRead}>
               {marking ? "Marking…" : "Mark all read"}
             </button>
@@ -119,7 +130,23 @@ export default function NotificationsPage() {
             ))}
           </div>
         )}
-        {loaded && notifications.length === 0 && needsReview.length === 0 && (
+        {loaded && authRequired && (
+          <div className="empty-state">
+            <div className="glyph">◈</div>
+            <h3>Sign in to view your inbox</h3>
+            <p>Your notifications and review requests are tied to your account.</p>
+            <a href="/login" className="btn btn-primary mt-3">Sign in</a>
+          </div>
+        )}
+        {loaded && loadError && (
+          <div className="empty-state">
+            <div className="glyph">!</div>
+            <h3>Inbox unavailable</h3>
+            <p>{loadError}</p>
+            <a href="/notifications" className="btn mt-3">Try again</a>
+          </div>
+        )}
+        {loaded && !authRequired && !loadError && notifications.length === 0 && needsReview.length === 0 && (
           <div className="empty-state">
             <div className="glyph">◈</div>
             <h3>All caught up</h3>

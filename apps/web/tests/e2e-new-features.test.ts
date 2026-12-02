@@ -239,6 +239,7 @@ describe("stars, watchers, forks", () => {
 describe("commit & compare pages", () => {
   const ada = { cookie: "" };
   let sha = "";
+  let rootSha = "";
   let pat = "";
 
   beforeAll(async () => {
@@ -255,6 +256,7 @@ describe("commit & compare pages", () => {
 
     const work = await mkdtemp(path.join(tmpdir(), "cmp-"));
     await exec("git", ["clone", `${BASE}/git/socorg/widget.git`, work]);
+    rootSha = (await exec("git", ["-C", work, "rev-parse", "main"])).stdout.trim();
     await writeFile(path.join(work, "feature.txt"), "feature work\n");
     await exec("git", ["-C", work, "checkout", "-b", "feature-x"]);
     await exec("git", ["-C", work, "add", "."]);
@@ -280,6 +282,15 @@ describe("commit & compare pages", () => {
     expect(html).toContain("feature commit");
     expect(html).toContain("feature.txt");
     expect(html).toContain("feature work"); // diff body line
+  });
+
+  it("root commit page shows its added files", async () => {
+    const res = await jarFetch(ada)(`/socorg/widget/commits/${rootSha}`);
+    const html = await res.text();
+    expect(res.status).toBe(200);
+    expect(html).toContain("hello.txt");
+    expect(html).toContain("hello world");
+    expect(html).not.toContain("No changes (root commit, merge, or diff unavailable)");
   });
 
   it("commit page rejects invalid shas", async () => {

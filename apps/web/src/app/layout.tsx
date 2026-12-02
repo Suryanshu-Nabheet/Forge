@@ -66,7 +66,7 @@ function UserChip({ name }: { name: string | null }) {
   if (!name) {
     return (
       <a href="/login" className="text-[13px] text-[var(--text-dim)] hover:text-[var(--text)]">
-        Sign in <span className="mono text-[11px] text-[var(--text-faint)] border border-dashed border-[var(--border-strong)] rounded px-1.5 py-0.5 ml-1">⌘K</span>
+        Sign in <span className="mono text-[11px] text-[var(--text-faint)] border border-dashed border-[var(--border-strong)] rounded px-1.5 py-0.5 ml-1">Ctrl+K / ⌘K</span>
       </a>
     );
   }

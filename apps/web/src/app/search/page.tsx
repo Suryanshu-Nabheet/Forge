@@ -1,17 +1,7 @@
 "use client";
 
 import { useState } from "react";
-
-interface SearchHit {
-  repo: string;
-  path: string;
-  branch: string;
-  lineStart: number;
-  lineEnd: number;
-  symbol: string | null;
-  score: number;
-  snippet: string;
-}
+import { groupSearchHits, type GroupedSearchHit, type SearchHit } from "@/server/search-results";
 
 interface GrepMatch {
   path: string;
@@ -25,7 +15,7 @@ export default function SearchPage() {
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<Mode>("semantic");
   const [isRegex, setIsRegex] = useState(false);
-  const [results, setResults] = useState<SearchHit[] | null>(null);
+  const [results, setResults] = useState<GroupedSearchHit[] | null>(null);
   const [matches, setMatches] = useState<GrepMatch[] | null>(null);
   const [matchRepo, setMatchRepo] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -45,7 +35,7 @@ export default function SearchPage() {
         });
         const data = (await res.json().catch(() => ({}))) as { results?: SearchHit[]; error?: string };
         if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
-        setResults(data.results ?? []);
+        setResults(groupSearchHits(data.results ?? []));
         setMatches(null);
       } else {
         // Literal/regex search runs across the repos in the palette scope;
@@ -136,6 +126,9 @@ export default function SearchPage() {
               <span className="text-[var(--text-faint)]">/</span>
               <span className="mono">{r.path}</span>
               <span className="mono text-xs text-[var(--text-faint)]">:{r.lineStart}–{r.lineEnd}</span>
+              <span className="mono text-xs text-[var(--text-faint)] max-w-[220px] min-w-0 truncate" title={`Branches: ${r.branches.join(", ")}`}>
+                {r.branches.join(", ")}
+              </span>
               <span className="flex-1" />
               <span className="mono text-xs text-[var(--text-faint)]">score {r.score}</span>
             </div>

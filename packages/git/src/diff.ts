@@ -34,9 +34,12 @@ export async function diffRevs(gitDir: string, baseRev: string, headRev: string)
 /** Diff a single file across base..head (used for inline comment anchoring). */
 /** Commit diff against its first parent (single-commit view). */
 export async function diffCommit(gitDir: string, sha: string): Promise<DiffFile[]> {
-  const out = await gitIn(gitDir, [
-    "diff", "--find-renames", "--no-color", `${sha}^..${sha}`,
-  ]);
+  const revision = (await gitIn(gitDir, ["rev-list", "--parents", "-n", "1", sha])).trim().split(/\s+/);
+  const hasParent = revision.length > 1;
+  const args = hasParent
+    ? ["diff", "--find-renames", "--no-color", `${sha}^..${sha}`]
+    : ["diff-tree", "--root", "--no-commit-id", "--no-color", "-r", "-p", "--find-renames", sha];
+  const out = await gitIn(gitDir, args);
   return parseUnifiedDiff(out);
 }
 

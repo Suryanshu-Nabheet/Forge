@@ -61,21 +61,23 @@ export default function LoginPage() {
         {totpStage ? "Two-factor code" : mode === "login" ? "Sign in" : "Create account"}
       </h1>
       <p className="text-[12px] text-[var(--text-faint)] mb-4 text-center">
-        Press <span className="kbd">⌘K</span> anywhere to navigate
+        Press <span className="kbd">Ctrl+K / ⌘K</span> anywhere to navigate
       </p>
       <div className="card p-5 space-y-4 fade-in">
         {totpStage ? (
           <>
             <div>
-              <label className="text-[13px] text-[var(--text-dim)] block mb-1">
+              <label htmlFor="auth-code" className="text-[13px] text-[var(--text-dim)] block mb-1">
                 {recoveryMode ? "Recovery code (one of the codes shown at enrollment)" : "6-digit code from your authenticator"}
               </label>
               <input
+                id="auth-code"
                 className="input mono"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && submit()}
                 placeholder={recoveryMode ? "xxxx-xxxx" : "123456"}
+                autoComplete="one-time-code"
                 autoFocus
               />
             </div>
@@ -90,24 +92,24 @@ export default function LoginPage() {
         ) : (
           <>
             <div>
-              <label className="text-[13px] text-[var(--text-dim)] block mb-1">Email</label>
-              <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ada@acme.dev" />
+              <label htmlFor="auth-email" className="text-[13px] text-[var(--text-dim)] block mb-1">Email</label>
+              <input id="auth-email" className="input" type="email" autoComplete={mode === "login" ? "username" : "email"} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ada@acme.dev" />
             </div>
             {mode === "register" && (
               <>
                 <div>
-                  <label className="text-[13px] text-[var(--text-dim)] block mb-1">Name</label>
-                  <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace" />
+                  <label htmlFor="auth-name" className="text-[13px] text-[var(--text-dim)] block mb-1">Name</label>
+                  <input id="auth-name" className="input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace" />
                 </div>
                 <div>
-                  <label className="text-[13px] text-[var(--text-dim)] block mb-1">Handle</label>
-                  <input className="input mono" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="ada" />
+                  <label htmlFor="auth-handle" className="text-[13px] text-[var(--text-dim)] block mb-1">Handle</label>
+                  <input id="auth-handle" className="input mono" autoComplete="nickname" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="ada" />
                 </div>
               </>
             )}
             <div>
-              <label className="text-[13px] text-[var(--text-dim)] block mb-1">Password</label>
-              <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+              <label htmlFor="auth-password" className="text-[13px] text-[var(--text-dim)] block mb-1">Password</label>
+              <input id="auth-password" className="input" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && submit()} />
             </div>
             {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
