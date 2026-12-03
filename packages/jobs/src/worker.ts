@@ -13,6 +13,12 @@ import type { DiffFile, CodeChunk } from "@forge/shared";
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
 const CLAIM_LIMIT = 5;
+const DEFAULT_JOB_LEASE_MS = 10 * 60_000;
+const requestedTestLeaseMs = process.env.NODE_ENV === "test" ? Number(process.env.FORGE_JOB_LEASE_MS) : NaN;
+const JOB_LEASE_MS = Number.isSafeInteger(requestedTestLeaseMs) && requestedTestLeaseMs > 0
+  ? requestedTestLeaseMs
+  : DEFAULT_JOB_LEASE_MS;
+const JOB_HEARTBEAT_MS = Math.max(1_000, Math.min(60_000, Math.floor(JOB_LEASE_MS / 3)));
 // Cap in-flight jobs so a burst of pushes cannot fork-bomb the process.
 const MAX_CONCURRENT_JOBS = 8;
 let inFlight = 0;
@@ -133,8 +139,13 @@ async function claimJobs(): Promise<ClaimedJob[]> {
   // fallback) must also get its own stuck rows back — waiting for a
   // process restart loses the job on single-process deployments.
   await db.execute(sql`
-    UPDATE job_queue SET status = 'queued', locked_at = NULL, locked_by = NULL
-    WHERE status = 'active' AND locked_at < now() - interval '10 minutes'
+    WITH expired AS (
+      UPDATE job_queue SET status = 'queued', locked_at = NULL, locked_by = NULL
+      WHERE status = 'active' AND locked_at < now() - (${JOB_LEASE_MS} * interval '1 millisecond')
+      RETURNING id
+    )
+    UPDATE job_runs SET status = 'failed', error = 'worker lease expired before completion', finished_at = now()
+    WHERE status = 'running' AND job_queue_id IN (SELECT id FROM expired)
   `);
 
   // Atomic claim: FOR UPDATE SKIP LOCKED via a single UPDATE ... RETURNING.
@@ -150,12 +161,12 @@ async function claimJobs(): Promise<ClaimedJob[]> {
       FOR UPDATE SKIP LOCKED
       LIMIT ${Math.min(CLAIM_LIMIT, budget)}
     )
-    RETURNING id, queue, payload, attempts, max_attempts
+    RETURNING id, queue, payload, attempts, max_attempts AS "maxAttempts"
   `);
   const rows = (claimed.rows ?? []) as unknown as ClaimedJob[];
   for (const job of rows) {
     inFlight++;
-    const completion = runJob(job)
+    const completion = runJobWithLease(job)
       .catch((err) => {
         console.error(`[worker] job ${job.id} crashed:`, err);
       })
@@ -166,6 +177,27 @@ async function claimJobs(): Promise<ClaimedJob[]> {
     inFlightJobs.add(completion);
   }
   return rows;
+}
+
+async function runJobWithLease(job: ClaimedJob): Promise<void> {
+  const heartbeat = setInterval(() => {
+    void db.update(jobQueue)
+      .set({ lockedAt: new Date() })
+      .where(and(
+        eq(jobQueue.id, job.id),
+        eq(jobQueue.status, "active"),
+        eq(jobQueue.lockedBy, WORKER_ID),
+      ))
+      .catch((err: unknown) => {
+        console.error(`[worker] job ${job.id} lease renewal failed:`, err);
+      });
+  }, JOB_HEARTBEAT_MS);
+  heartbeat.unref();
+  try {
+    await runJob(job);
+  } finally {
+    clearInterval(heartbeat);
+  }
 }
 
 async function runJob(job: Job): Promise<void> {
@@ -205,20 +237,40 @@ async function runJob(job: Job): Promise<void> {
   const startedAt = Date.now();
   try {
     const result = await dispatch(queue, payload, runId);
-    await db.update(jobQueue).set({ status: "done", result: { ok: true }, updatedAt: new Date() }).where(eq(jobQueue.id, id));
-    await db.update(jobRuns).set({ status: "done", result: result ?? { ok: true }, finishedAt: new Date(), }).where(eq(jobRuns.id, runId));
+    await db.transaction(async (tx) => {
+      const completed = await tx.update(jobQueue).set({
+        status: "done",
+        result: { ok: true },
+        lockedAt: null,
+        lockedBy: null,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(jobQueue.id, id),
+        eq(jobQueue.status, "active"),
+        eq(jobQueue.lockedBy, WORKER_ID),
+      )).returning({ id: jobQueue.id });
+      if (completed.length === 0) throw new Error("job lease expired before completion");
+      await tx.update(jobRuns).set({ status: "done", result: result ?? { ok: true }, finishedAt: new Date() }).where(eq(jobRuns.id, runId));
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[worker] job ${id} (${queue}) failed:`, message);
     const willRetry = attempts < maxAttempts;
-    await db.update(jobQueue).set({
-      status: willRetry ? "queued" : "failed",
-      error: message,
-      runAt: new Date(Date.now() + backoffMs(attempts)),
-      lockedAt: null,
-      updatedAt: new Date(),
-    }).where(eq(jobQueue.id, id));
-    await db.update(jobRuns).set({ status: "failed", error: message, finishedAt: new Date() }).where(eq(jobRuns.id, runId));
+    await db.transaction(async (tx) => {
+      await tx.update(jobQueue).set({
+        status: willRetry ? "queued" : "failed",
+        error: message,
+        runAt: new Date(Date.now() + backoffMs(attempts)),
+        lockedAt: null,
+        lockedBy: null,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(jobQueue.id, id),
+        eq(jobQueue.status, "active"),
+        eq(jobQueue.lockedBy, WORKER_ID),
+      ));
+      await tx.update(jobRuns).set({ status: "failed", error: message, finishedAt: new Date() }).where(eq(jobRuns.id, runId));
+    });
   }
 }
 

@@ -71,7 +71,7 @@ These items are still open; the checked phases above describe implemented featur
 - [x] 8.2 Embedding index lifecycle: record provider/model/dimension per repo and branch; rebuild indexes atomically when configuration changes; detect stale or mixed vectors and show a recovery action.
 - [x] 8.3 Permission model: define read/write/admin roles, enforce them consistently across pages, APIs, Git HTTP/SSH, and SSE, and document the role matrix.
 - [x] 8.4 Automated browser coverage: add repeatable browser tests for sign-in/2FA, repo setup, PR review/merge, issues, search, settings, and common failure states; include keyboard and narrow-screen checks.
-- [ ] 8.5 Production recovery checks: test backup restoration, interrupted migrations, worker crash/retry, queue recovery, and multi-worker deployments against a production-like setup.
+- [x] 8.5 Production recovery checks: test backup restoration, interrupted migrations, worker crash/retry, queue recovery, and multi-worker deployments against a production-like setup.
 - [ ] 8.6 Build compatibility: support Yarn/Bun and private registry setups with pinned versions and explicit egress rules, or provide clear actionable UI guidance when a repo cannot be built.
 - [ ] 8.7 Scale search and data views: replace the fixed 2,000-row semantic-search candidate scan with indexed retrieval, and add pagination or cursor loading for growing lists.
 - [ ] 8.8 AI quality checks: keep a representative review/search/triage evaluation set, measure false positives and citation quality, and show which AI mode produced each result.

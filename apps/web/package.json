@@ -12,6 +12,7 @@
     "seed": "tsx scripts/seed.ts",
     "start": "NODE_ENV=production tsx src/server/server.ts",
     "test": "vitest run",
+    "test:recovery": "vitest run tests/e2e-recovery.test.ts",
     "test:browser": "tsc --noEmit --project tsconfig.browser.json && tsx tests/browser/run.ts",
     "test:browser:install": "playwright install chromium",
     "db:generate": "drizzle-kit generate",

@@ -71,6 +71,7 @@ git add . && git commit -m "wip" && git push
 | `pnpm dev` | boot everything (web, git HTTP+SSH, in-process worker) |
 | `pnpm check` | full quality gate: typecheck → build → audit → tests |
 | `pnpm test` | Vitest end-to-end and unit suites |
+| `pnpm test:recovery` | PostgreSQL backup/restore, migration, worker retry, crash, and multi-worker checks |
 | `pnpm test:browser` | Production-built Chromium UI flows (requires an isolated PostgreSQL admin URL) |
 | `pnpm test:browser:install` | Install Playwright Chromium when no system browser is available |
 | `pnpm typecheck` | tsc across all 14 workspace packages |
@@ -78,7 +79,7 @@ git add . && git commit -m "wip" && git push
 | `pnpm db:migrate` | apply pending migrations |
 | `pnpm seed` | create or repair the demo data and rotate its Git PAT |
 | `pnpm worker` | standalone worker process (production split) |
-| `pnpm backup` | consistent DB + repo-tree backup pair |
+| `pnpm backup` | paired DB + repo-tree backup archives (pause app for a consistent snapshot) |
 
 Browser tests create a separate database (default `forge_browser_e2e`), run migrations, start the production app, and drop that database after the run. Use a PostgreSQL admin connection that can create and drop databases:
 
@@ -87,6 +88,8 @@ FORGE_TEST_DATABASE_URL=postgresql://user:password@localhost:5432/postgres pnpm 
 ```
 
 The default browser port is `3100` (`FORGE_BROWSER_PORT` overrides it). `FORGE_BROWSER_TEST_DB` can change the dedicated database name, which must start with `forge_browser_`. The runner uses `/usr/bin/chromium` when present; otherwise run `pnpm test:browser:install` once to download Playwright's browser.
+
+`pnpm test:recovery` uses throwaway databases for backup/restore and worker recovery checks. Its backup test needs PostgreSQL client tools (`pg_dump` and `psql`); if they are available only inside a database container, set `FORGE_TEST_POSTGRES_CONTAINER` to that container name.
 
 ## Configuration
 

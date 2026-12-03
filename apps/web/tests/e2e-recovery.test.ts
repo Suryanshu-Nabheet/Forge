@@ -1,0 +1,436 @@
+import { spawn, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { adminDsn, testDbDsn } from "./helpers/db";
+
+const exec = promisify(execFile);
+const suffix = String(process.pid);
+const workerDbName = `forge_recovery_worker_${suffix}`;
+const migrationDbName = `forge_recovery_migration_${suffix}`;
+const backupDbName = `forge_recovery_backup_${suffix}`;
+const restoreDbName = `forge_recovery_restore_${suffix}`;
+const workerDbUrl = testDbDsn(workerDbName);
+const migrationDbUrl = testDbDsn(migrationDbName);
+const backupDbUrl = testDbDsn(backupDbName);
+const tempRoot = await mkdtemp(path.join(os.tmpdir(), "forge-recovery-e2e-"));
+const workers = new Set<ManagedWorker>();
+let workerDb: pg.Client;
+let heldLock: pg.Client | null = null;
+
+interface ManagedWorker {
+  child: ReturnType<typeof spawn>;
+  exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  output: string[];
+}
+
+beforeAll(async () => {
+  await createDatabase(workerDbName);
+  await createDatabase(migrationDbName);
+  await createDatabase(backupDbName);
+  await exec("pnpm", ["exec", "tsx", "../../packages/db/src/migrate.ts"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      DATABASE_URL: workerDbUrl,
+      FORGE_MIGRATIONS_DIR: path.resolve(process.cwd(), "drizzle"),
+    },
+  });
+  workerDb = new pg.Client({ connectionString: workerDbUrl });
+  await workerDb.connect();
+}, 300_000);
+
+afterAll(async () => {
+  await heldLock?.query("ROLLBACK").catch(() => {});
+  await heldLock?.end().catch(() => {});
+  for (const worker of [...workers]) await stopWorker(worker);
+  await workerDb?.end().catch(() => {});
+  await dropDatabase(backupDbName);
+  await dropDatabase(restoreDbName);
+  await dropDatabase(migrationDbName);
+  await dropDatabase(workerDbName);
+  await rm(tempRoot, { recursive: true, force: true });
+}, 30_000);
+
+describe("production recovery paths", () => {
+  it("rolls back a failed migration and applies it on the next boot", async () => {
+    const migrationsDir = path.join(tempRoot, "migrations");
+    await mkdir(path.join(migrationsDir, "meta"), { recursive: true });
+    const journalPath = path.join(migrationsDir, "meta", "_journal.json");
+    const basePath = path.join(migrationsDir, "0000_recovery_base.sql");
+    const interruptedPath = path.join(migrationsDir, "0001_interrupted.sql");
+    await writeFile(journalPath, JSON.stringify({
+      version: "7",
+      dialect: "postgresql",
+      entries: [{ idx: 0, version: "7", when: 1000, tag: "0000_recovery_base", breakpoints: true }],
+    }));
+    await writeFile(basePath, "CREATE TABLE recovery_baseline (id integer PRIMARY KEY);");
+    await writeFile(interruptedPath, [
+      "CREATE TABLE recovery_partial (id integer PRIMARY KEY);",
+      "--> statement-breakpoint",
+      "SELECT 1 / 0;",
+    ].join("\n"));
+
+    await runMigrationProcess(migrationDbUrl, migrationsDir);
+    await writeFile(journalPath, JSON.stringify({
+      version: "7",
+      dialect: "postgresql",
+      entries: [
+        { idx: 0, version: "7", when: 1000, tag: "0000_recovery_base", breakpoints: true },
+        { idx: 1, version: "7", when: 2000, tag: "0001_interrupted", breakpoints: true },
+      ],
+    }));
+    await expect(runMigrationProcess(migrationDbUrl, migrationsDir)).rejects.toThrow();
+
+    const inspect = new pg.Client({ connectionString: migrationDbUrl });
+    await inspect.connect();
+    const afterFailure = await inspect.query<{ baseline: string | null; partial: string | null; applied: number }>(`
+      SELECT to_regclass('public.recovery_baseline') AS baseline,
+             to_regclass('public.recovery_partial') AS partial,
+             (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS applied
+    `);
+    expect(afterFailure.rows[0]).toEqual({ baseline: "recovery_baseline", partial: null, applied: 1 });
+
+    await writeFile(interruptedPath, [
+      "CREATE TABLE recovery_partial (id integer PRIMARY KEY);",
+      "--> statement-breakpoint",
+      "INSERT INTO recovery_partial (id) VALUES (1);",
+    ].join("\n"));
+    await runMigrationProcess(migrationDbUrl, migrationsDir);
+    const afterRecovery = await inspect.query<{ partial: string | null; applied: number; rows: number }>(`
+      SELECT to_regclass('public.recovery_partial') AS partial,
+             (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS applied,
+             (SELECT count(*)::int FROM recovery_partial) AS rows
+    `);
+    expect(afterRecovery.rows[0]).toEqual({ partial: "recovery_partial", applied: 2, rows: 1 });
+    await inspect.end();
+  }, 60_000);
+
+  it("renews live worker leases, recovers a killed worker, retries jobs, and safely shares work across workers", async () => {
+    const leaseMs = 3_000;
+    const crashQueue = "qa_answer";
+    const crashMarker = `crash-${suffix}`;
+    const crashJob = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ($1, $2, 2) RETURNING id
+    `, [crashQueue, { repoId: 999999, branch: "main", question: "recovery probe", askerId: null, marker: crashMarker }]);
+    const crashJobId = crashJob.rows[0]!.id;
+
+    const lock = new pg.Client({ connectionString: workerDbUrl });
+    await lock.connect();
+    heldLock = lock;
+    await lock.query("BEGIN");
+    await lock.query("LOCK TABLE embedding_indexes IN ACCESS EXCLUSIVE MODE");
+    const firstWorker = startWorker(leaseMs);
+    const blockedJob = await waitFor(async () => {
+      const row = await workerDb.query<{ status: string; attempts: number; locked_by: string | null }>(
+        "SELECT status, attempts, locked_by FROM job_queue WHERE id = $1",
+        [crashJobId],
+      );
+      const activity = await workerDb.query<{ blocked: boolean }>(`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity
+          WHERE application_name = 'forge' AND datname = current_database()
+            AND wait_event_type = 'Lock' AND query ILIKE 'select %embedding_indexes%'
+        ) AS blocked
+      `);
+      return { job: row.rows[0], blocked: activity.rows[0]?.blocked ?? false };
+    }, (state) => state.job?.status === "active" && state.blocked, "worker blocked while reading the semantic index");
+    expect(blockedJob.job?.attempts).toBe(1);
+
+    // Wait across multiple lease periods. The active job must stay owned by
+    // the first worker while its run insert is blocked by the test lock.
+    await delay(leaseMs * 2);
+    const liveLease = await workerDb.query<{ locked_by: string | null; attempts: number; age_ms: number }>(`
+      SELECT locked_by, attempts, extract(epoch FROM (now() - locked_at)) * 1000 AS age_ms
+      FROM job_queue WHERE id = $1
+    `, [crashJobId]);
+    expect(liveLease.rows[0]?.locked_by).toBe(blockedJob.job?.locked_by);
+    expect(liveLease.rows[0]?.attempts).toBe(1);
+    expect(Number(liveLease.rows[0]?.age_ms)).toBeLessThan(leaseMs);
+
+    const replacement = startWorker(leaseMs);
+    await waitForOutput(replacement, "[worker:");
+    await delay(leaseMs);
+    const stillSingleOwner = await workerDb.query<{ locked_by: string | null; attempts: number }>(
+      "SELECT locked_by, attempts FROM job_queue WHERE id = $1",
+      [crashJobId],
+    );
+    expect(stillSingleOwner.rows[0]).toEqual({ locked_by: blockedJob.job?.locked_by, attempts: 1 });
+
+    firstWorker.child.kill("SIGKILL");
+    await firstWorker.exit;
+    workers.delete(firstWorker);
+    await lock.query("ROLLBACK");
+    await lock.end();
+    heldLock = null;
+
+    await waitFor(async () => {
+      const row = await workerDb.query<{ status: string; attempts: number; locked_by: string | null }>(
+        "SELECT status, attempts, locked_by FROM job_queue WHERE id = $1",
+        [crashJobId],
+      );
+      return row.rows[0];
+    }, (row) => row?.status === "failed", "replacement worker to recover the killed job", 30_000);
+    const recovered = await workerDb.query<{ status: string; attempts: number; locked_by: string | null; runs: number; running_runs: number }>(`
+      SELECT jq.status, jq.attempts, jq.locked_by,
+             (SELECT count(*)::int FROM job_runs jr WHERE jr.job_queue_id = jq.id) AS runs,
+             (SELECT count(*)::int FROM job_runs jr WHERE jr.job_queue_id = jq.id AND jr.status = 'running') AS running_runs
+      FROM job_queue jq WHERE jq.id = $1
+    `, [crashJobId]);
+    expect(recovered.rows[0]).toMatchObject({ status: "failed", attempts: 2, locked_by: null, running_runs: 0 });
+    expect(recovered.rows[0]?.runs).toBeGreaterThanOrEqual(1);
+    await stopWorker(replacement);
+
+    const multiQueue = `recovery_multi_${suffix}`;
+    const multiMarker = `multi-${suffix}`;
+    await workerDb.query(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      SELECT $1, jsonb_build_object('marker', $2::text, 'sequence', n), 1
+      FROM generate_series(1, 24) AS n
+    `, [multiQueue, multiMarker]);
+    const workerA = startWorker(leaseMs);
+    const workerB = startWorker(leaseMs);
+    await waitFor(async () => {
+      const results = await workerDb.query<{ total: number; terminal: number; attempts: number; run_rows: number }>(`
+        SELECT count(*)::int AS total,
+               count(*) FILTER (WHERE jq.status = 'failed')::int AS terminal,
+               coalesce(sum(jq.attempts), 0)::int AS attempts,
+               (SELECT count(*)::int FROM job_runs jr
+                JOIN job_queue q ON q.id = jr.job_queue_id
+                WHERE q.queue = $1 AND q.payload->>'marker' = $2) AS run_rows
+        FROM job_queue jq WHERE jq.queue = $1 AND jq.payload->>'marker' = $2
+      `, [multiQueue, multiMarker]);
+      return results.rows[0];
+    }, (result) => result?.total === 24 && result.terminal === 24, "all jobs to finish across two workers");
+    const multiResult = await workerDb.query<{ jobs: number; attempts: number; runs: number; unclaimed: number }>(`
+      SELECT count(*)::int AS jobs,
+             coalesce(sum(jq.attempts), 0)::int AS attempts,
+             (SELECT count(*)::int FROM job_runs jr
+              JOIN job_queue q ON q.id = jr.job_queue_id
+              WHERE q.queue = $1 AND q.payload->>'marker' = $2) AS runs,
+             count(*) FILTER (WHERE jq.locked_by IS NOT NULL)::int AS unclaimed
+      FROM job_queue jq WHERE jq.queue = $1 AND jq.payload->>'marker' = $2
+    `, [multiQueue, multiMarker]);
+    expect(multiResult.rows[0]).toEqual({ jobs: 24, attempts: 24, runs: 24, unclaimed: 0 });
+
+    const retryQueue = `recovery_retry_${suffix}`;
+    const retryMarker = `retry-${suffix}`;
+    const retry = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ($1, $2, 2) RETURNING id
+    `, [retryQueue, { marker: retryMarker }]);
+    await waitFor(async () => {
+      const row = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [retry.rows[0]!.id]);
+      return row.rows[0]?.status;
+    }, (status) => status === "failed", "job retry to reach its max attempts", 30_000);
+    const retryResult = await workerDb.query<{ status: string; attempts: number; locked_by: string | null; runs: number; retry_delay_ms: number }>(`
+      SELECT jq.status, jq.attempts, jq.locked_by,
+             (SELECT count(*)::int FROM job_runs jr WHERE jr.job_queue_id = jq.id) AS runs,
+             (SELECT extract(epoch FROM (max(jr.started_at) - min(jr.started_at))) * 1000
+              FROM job_runs jr WHERE jr.job_queue_id = jq.id) AS retry_delay_ms
+      FROM job_queue jq WHERE jq.id = $1
+      GROUP BY jq.id
+    `, [retry.rows[0]!.id]);
+    expect(retryResult.rows[0]?.status).toBe("failed");
+    expect(retryResult.rows[0]?.attempts).toBe(2);
+    expect(retryResult.rows[0]?.locked_by).toBeNull();
+    expect(retryResult.rows[0]?.runs).toBe(2);
+    expect(Number(retryResult.rows[0]?.retry_delay_ms)).toBeGreaterThanOrEqual(1_800);
+    await stopWorker(workerA);
+    await stopWorker(workerB);
+  }, 90_000);
+
+  it.skipIf(!canRunBackupRestore())("backs up and restores matching database and Git repository data", async () => {
+    const storageRoot = path.join(tempRoot, "storage-source");
+    const repoPath = path.join(storageRoot, "repos", "recovery-org", "recovery-repo.git");
+    const workPath = path.join(tempRoot, "backup-worktree");
+    const outputDir = path.join(tempRoot, "backups");
+    const restoreStorage = path.join(tempRoot, "storage-restored");
+    const wrapperDir = path.join(tempRoot, "pg-bin");
+    await mkdir(path.dirname(repoPath), { recursive: true });
+    await mkdir(restoreStorage, { recursive: true });
+    await mkdir(outputDir, { recursive: true });
+    await writeFile(path.join(storageRoot, "ssh_host_ed25519_key"), "private host key sentinel\n");
+    await writeFile(path.join(storageRoot, "ssh_host_ed25519_key.pub"), "public host key sentinel\n");
+    await execFileSyncAsync("git", ["init", "--bare", repoPath]);
+    await execFileSyncAsync("git", ["init", workPath]);
+    await writeFile(path.join(workPath, "README.md"), "restore sentinel\n");
+    await execFileSyncAsync("git", ["-C", workPath, "add", "README.md"]);
+    await execFileSyncAsync("git", ["-C", workPath, "-c", "user.name=Recovery Test", "-c", "user.email=recovery@example.test", "commit", "-m", "seed recovery repo"]);
+    const expectedCommit = (await exec("git", ["-C", workPath, "rev-parse", "HEAD"])).stdout.trim();
+    await execFileSyncAsync("git", ["-C", workPath, "remote", "add", "origin", repoPath]);
+    await execFileSyncAsync("git", ["-C", workPath, "push", "origin", "HEAD:main"]);
+
+    const source = new pg.Client({ connectionString: backupDbUrl });
+    await source.connect();
+    await source.query("CREATE TABLE recovery_backup_marker (value text PRIMARY KEY)");
+    await source.query("INSERT INTO recovery_backup_marker VALUES ($1)", [`snapshot-${suffix}`]);
+    await source.end();
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      DATABASE_URL: backupDbUrl,
+      FORGE_STORAGE_ROOT: storageRoot,
+    };
+    if (!hasCommand("pg_dump")) {
+      await mkdir(wrapperDir, { recursive: true });
+      const wrapper = path.join(wrapperDir, "pg_dump");
+      await writeFile(wrapper, [
+        "#!/bin/sh",
+        "set -eu",
+        "shift",
+        "exec docker exec -i \"$FORGE_TEST_POSTGRES_CONTAINER\" pg_dump -U \"$FORGE_TEST_POSTGRES_USER\" -d \"$FORGE_BACKUP_TEST_DB\"",
+      ].join("\n") + "\n");
+      await chmod(wrapper, 0o755);
+      env.PATH = `${wrapperDir}:${process.env.PATH ?? ""}`;
+      env.FORGE_BACKUP_TEST_DB = backupDbName;
+      env.FORGE_TEST_POSTGRES_USER = postgresUser();
+    }
+    await exec("bash", [path.resolve(process.cwd(), "../../scripts/backup.sh"), outputDir], { cwd: process.cwd(), env });
+
+    const files = await readdir(outputDir);
+    const dbArchive = files.find((file) => file.startsWith("db-") && file.endsWith(".sql.gz"));
+    const repoArchive = files.find((file) => file.startsWith("repos-") && file.endsWith(".tar.gz"));
+    const completeArchive = files.find((file) => file.startsWith("backup-") && file.endsWith(".complete"));
+    expect(dbArchive).toBeTruthy();
+    expect(repoArchive).toBeTruthy();
+    expect(completeArchive).toBeTruthy();
+    const marker = await readFile(path.join(outputDir, completeArchive!), "utf8");
+    expect(marker).toContain(`database=${dbArchive}`);
+    expect(marker).toContain(`repositories=${repoArchive}`);
+    const sqlDump = spawnSync("gzip", ["-dc", path.join(outputDir, dbArchive!)], { maxBuffer: 20 * 1024 * 1024 });
+    expect(sqlDump.status, sqlDump.stderr.toString()).toBe(0);
+    await createRestoreTargetDatabase();
+    const container = process.env.FORGE_TEST_POSTGRES_CONTAINER;
+    if (container && !hasCommand("psql")) {
+      const restored = spawnSync("docker", ["exec", "-i", container, "psql", "-U", postgresUser(),
+        "--set", "ON_ERROR_STOP=on", "-d", restoreDbName], {
+        input: sqlDump.stdout,
+        maxBuffer: 20 * 1024 * 1024,
+      });
+      expect(restored.status, restored.stderr.toString()).toBe(0);
+    } else {
+      const restored = spawnSync("psql", ["--set", "ON_ERROR_STOP=on", testDbDsn(restoreDbName)], {
+        input: sqlDump.stdout,
+        maxBuffer: 20 * 1024 * 1024,
+      });
+      expect(restored.status, restored.stderr.toString()).toBe(0);
+    }
+    await execFileSyncAsync("tar", ["-xzf", path.join(outputDir, repoArchive!), "-C", restoreStorage]);
+
+    const restoredDb = new pg.Client({ connectionString: testDbDsn(restoreDbName) });
+    await restoredDb.connect();
+    const restoredMarker = await restoredDb.query<{ value: string }>("SELECT value FROM recovery_backup_marker");
+    expect(restoredMarker.rows[0]?.value).toBe(`snapshot-${suffix}`);
+    await restoredDb.end();
+    const restoredCommit = (await exec("git", ["--git-dir", path.join(restoreStorage, "repos", "recovery-org", "recovery-repo.git"), "rev-parse", "refs/heads/main"])).stdout.trim();
+    expect(restoredCommit).toBe(expectedCommit);
+    expect(await readFile(path.join(restoreStorage, "ssh_host_ed25519_key"), "utf8")).toBe("private host key sentinel\n");
+    expect(await readFile(path.join(restoreStorage, "ssh_host_ed25519_key.pub"), "utf8")).toBe("public host key sentinel\n");
+    await dropDatabase(restoreDbName);
+  }, 60_000);
+});
+
+async function createDatabase(name: string): Promise<void> {
+  const admin = new pg.Client({ connectionString: adminDsn() });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE "${name}"`);
+  await admin.end();
+}
+
+async function createRestoreTargetDatabase(): Promise<void> {
+  await createDatabase(restoreDbName);
+}
+
+async function dropDatabase(name: string): Promise<void> {
+  const admin = new pg.Client({ connectionString: adminDsn() });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`).catch(() => {});
+  await admin.end().catch(() => {});
+}
+
+async function runMigrationProcess(databaseUrl: string, migrationsDir: string): Promise<void> {
+  await exec("pnpm", ["exec", "tsx", "../../packages/db/src/migrate.ts"], {
+    cwd: process.cwd(),
+    env: { ...process.env, DATABASE_URL: databaseUrl, FORGE_MIGRATIONS_DIR: migrationsDir },
+  });
+}
+
+function startWorker(leaseMs: number): ManagedWorker {
+  const child = spawn(process.execPath, ["--import", "tsx", "../../apps/worker/src/index.ts"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      DATABASE_URL: workerDbUrl,
+      FORGE_SECRET: "recovery-test-secret",
+      FORGE_HOOK_TOKEN: "recovery-test-hook",
+      FORGE_STORAGE_ROOT: path.join(tempRoot, "worker-storage"),
+      FORGE_JOB_LEASE_MS: String(leaseMs),
+      NODE_ENV: "test",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output: string[] = [];
+  child.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
+  child.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
+  const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  const worker = { child, exit, output };
+  workers.add(worker);
+  return worker;
+}
+
+async function stopWorker(worker: ManagedWorker): Promise<void> {
+  if (worker.child.exitCode === null && worker.child.signalCode === null) {
+    worker.child.kill("SIGTERM");
+    const forceKill = setTimeout(() => worker.child.kill("SIGKILL"), 10_000);
+    forceKill.unref();
+    await worker.exit;
+    clearTimeout(forceKill);
+  }
+  workers.delete(worker);
+}
+
+async function waitForOutput(worker: ManagedWorker, needle: string): Promise<void> {
+  await waitFor(async () => worker.output.join(""), (output) => output.includes(needle), `worker output ${needle}`);
+}
+
+async function waitFor<T>(fetch: () => Promise<T>, done: (value: T) => boolean, label: string, timeoutMs = 20_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: T | undefined;
+  while (Date.now() < deadline) {
+    last = await fetch();
+    if (done(last)) return last;
+    await delay(100);
+  }
+  throw new Error(`Timed out waiting for ${label}; last value: ${JSON.stringify(last)}`);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function canRunBackupRestore(): boolean {
+  return (hasCommand("pg_dump") && hasCommand("psql"))
+    || (Boolean(process.env.FORGE_TEST_POSTGRES_CONTAINER) && hasCommand("docker"));
+}
+
+function hasCommand(command: string): boolean {
+  return spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0;
+}
+
+function postgresUser(): string {
+  return new URL(backupDbUrl).username || process.env.PGUSER || process.env.USER || "postgres";
+}
+
+async function execFileSyncAsync(command: string, args: string[]): Promise<void> {
+  await exec(command, args, { cwd: process.cwd() });
+}

@@ -11,6 +11,7 @@
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "test:recovery": "pnpm --filter @forge/web test:recovery",
     "test:browser": "pnpm --filter @forge/web test:browser",
     "test:browser:install": "pnpm --filter @forge/web test:browser:install",
     "db:push": "pnpm --filter @forge/web exec drizzle-kit push",

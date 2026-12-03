@@ -3,31 +3,47 @@
 Forge state lives in two places that must be snapshotted together:
 
 1. **Postgres** — users, sessions, PRs, intents, releases, queue, embeddings, audit log.
-2. **`FORGE_STORAGE_ROOT`** — bare git repos (the actual code) and the SSH host key.
+2. **`FORGE_STORAGE_ROOT`** — bare Git repositories (the actual code) and the SSH host key.
 
-`scripts/backup.sh` produces a timestamped `db-*.sql.gz` + `repos-*.tar.gz`
-pair. The two halves are not atomic against pushes — for a strictly
-consistent pair, stop the app first or snapshot volumes; the script is
-the portable baseline:
+`scripts/backup.sh` writes a timestamped `db-*.sql.gz` + `repos-*.tar.gz`
+pair and a `backup-*.complete` marker after both files have been written.
+The repository archive includes bare Git repositories and the SSH host key
+when present.
+Use the matching filenames recorded in that marker; ignore pairs without
+one. The script cannot pause the application itself. Stop web and worker
+processes before running it so Git pushes and database writes cannot make
+the two halves disagree:
 
 ```bash
+docker compose stop web # also stop any separately deployed worker
 DATABASE_URL=postgresql://forge:forge@localhost:5432/forge \
 FORGE_STORAGE_ROOT=/data ./scripts/backup.sh
 ```
 
-Run it from cron (daily is a reasonable start). For large installs,
-prefer volume-level snapshots of both halves taken while the app is
-paused — the script is the portable baseline.
+The host needs `pg_dump`, `gzip`, and `tar`. Run backups daily with the app
+paused for the backup window. For large installs, prefer volume-level
+snapshots of both halves taken while the app is paused.
+Store backup files in protected or encrypted storage; they include the SSH
+private host key and sensitive application data.
 
 ## Restore
 
-1. Stop the app (`docker compose down`).
-2. Extract the repos tarball into `$FORGE_STORAGE_ROOT`.
-3. Pipe the SQL dump into a fresh database.
-4. Boot — migrations run automatically and the boot repair pass
-   reinstalls git hooks into every repo.
+1. Select the matching SQL and repository archives from a
+   `backup-*.complete` marker.
+2. Pause writes while keeping Postgres available (`docker compose stop web`;
+   also stop any separately deployed worker).
+3. Extract the matching repositories into `$FORGE_STORAGE_ROOT`.
+4. Restore the SQL dump into an empty, existing database as its owner:
 
-If the database is newer than the repos (restored from mismatched
-halves), repo rows may reference missing bare dirs; delete those rows or
-restore the matching pair. If the repos are newer, extra bare dirs are
-invisible to the app until rows exist — harmless.
+   ```bash
+   tar -xzf repos-<stamp>.tar.gz -C "$FORGE_STORAGE_ROOT"
+   gunzip -c db-<stamp>.sql.gz | psql --set ON_ERROR_STOP=on "$DATABASE_URL"
+   ```
+
+5. Restart the app (`docker compose up -d web`). Migrations run automatically and the boot repair pass
+   reinstalls Git hooks into every repository.
+
+If the database is newer than the repositories (restored from mismatched
+halves), repo rows may reference missing bare directories; delete those rows
+or restore the matching pair. If the repositories are newer, extra bare
+directories are invisible to the app until rows exist — harmless.
