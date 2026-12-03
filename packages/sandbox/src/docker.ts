@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { extractArchive, sandboxDirFor } from "@forge/git";
-import { scanNpmInstallSources, scanPackageJson } from "./scanner";
+import { scanNpmInstallSources, scanPackageJson, scanPnpmInstallSources } from "./scanner";
 import { revParse, catFileText } from "@forge/git";
 import type { BuildSpec, BuildResult } from "./process";
 
@@ -19,6 +19,10 @@ const INSTALL_STATUS_FILE = "/tmp/forge-install-status";
 const BUILD_START_FILE = "/tmp/forge-build-start";
 const MAX_CONCURRENT_DOCKER_BUILDS = 2;
 const NPM_REGISTRY = "https://registry.npmjs.org/";
+// pnpm 9 uses the JavaScript CLI, which runs on the noexec /tmp mount used
+// by the builder. Newer pnpm releases include a native binary that cannot run
+// from that mount. Lockfile v9 is supported by this pinned compatibility CLI.
+const PNPM_COMMAND = "corepack pnpm@9.15.4";
 
 let activeDockerBuilds = 0;
 const dockerWaiters: Array<() => void> = [];
@@ -87,34 +91,52 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: scan.reason ?? "blocked" };
     }
 
+    const npmLock = await lockfileName(workDir);
+    const hasPnpmLock = await fileExists(path.join(workDir, "pnpm-lock.yaml"));
     const unsupportedLock = await unsupportedLockfileName(workDir);
     if (unsupportedLock) {
-      const message = `build runner supports npm lockfiles only; found ${unsupportedLock}`;
+      const message = `build runner supports npm and pnpm lockfiles; found unsupported ${unsupportedLock}`;
       spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
     }
-    const lockName = await lockfileName(workDir);
+    if (npmLock && hasPnpmLock) {
+      const message = "multiple package-manager lockfiles found; keep only one lockfile";
+      spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
+    }
+    const lockName = hasPnpmLock ? "pnpm-lock.yaml" : npmLock;
     const lockRaw = lockName ? await fileAtCommit(spec.gitDir, spec.commitSha, lockName, 10 * 1024 * 1024) : null;
     if (lockName && !lockRaw) {
-      spec.onLog("[sandbox:docker] BLOCKED: npm lockfile is too large or could not be read");
-      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: "npm lockfile could not be read safely" };
+      const message = `${hasPnpmLock ? "pnpm" : "npm"} lockfile is too large or could not be read`;
+      spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: `${hasPnpmLock ? "pnpm" : "npm"} lockfile could not be read safely` };
     }
     const packageSources = await packageJsonSourcesIn(workDir);
     if (!packageSources.ok) {
       spec.onLog(`[sandbox:docker] BLOCKED: ${packageSources.reason}`);
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: packageSources.reason };
     }
-    const sourceScan = scanNpmInstallSources(pkgRaw, lockRaw, packageSources.sources);
+    const sourceScan = hasPnpmLock
+      ? scanPnpmInstallSources(pkgRaw, lockRaw, packageSources.sources)
+      : scanNpmInstallSources(pkgRaw, lockRaw, packageSources.sources);
     if (!sourceScan.ok) {
       spec.onLog(`[sandbox:docker] BLOCKED: ${sourceScan.reason}`);
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: sourceScan.reason ?? "blocked" };
     }
 
-    if (!lockName) {
+    if (hasPnpmLock) {
+      spec.onLog("[sandbox:docker] using pinned pnpm 9.15.4 with the frozen lockfile");
+    } else if (!lockName) {
       spec.onLog("[sandbox:docker] no npm lockfile found; resolving versions from package.json");
     }
 
     const npmInstall = lockName ? "npm ci" : "npm install --package-lock=false";
+    const installCommand = hasPnpmLock
+      ? `${PNPM_COMMAND} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --reporter=append-only --registry=${NPM_REGISTRY}`
+      : `${npmInstall} --ignore-scripts --no-audit --no-fund --progress=false --registry=${NPM_REGISTRY} --cache=/tmp/npm-cache`;
+    const buildCommand = hasPnpmLock
+      ? `${PNPM_COMMAND} rebuild && ${PNPM_COMMAND} run --if-present build`
+      : "npm rebuild --offline --no-audit --no-fund && npm run build --if-present";
     const installScript = [
       "set +e",
       "cp -R /src/. /work/",
@@ -122,13 +144,13 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
       "if [ \"$copy_status\" -ne 0 ]; then printf '%s\\n' \"$copy_status\" > /tmp/forge-install-status; exit \"$copy_status\"; fi",
       "rm -f /work/.npmrc",
       "cd /work",
-      `${npmInstall} --ignore-scripts --no-audit --no-fund --progress=false --registry=${NPM_REGISTRY} --cache=/tmp/npm-cache`,
+      `${hasPnpmLock ? "NODE_USE_ENV_PROXY=1 " : ""}${installCommand}`,
       "install_status=$?",
       "printf '%s\\n' \"$install_status\" > /tmp/forge-install-status",
       "if [ \"$install_status\" -ne 0 ]; then exit \"$install_status\"; fi",
       "echo '[sandbox:docker] dependency download finished; waiting for network isolation'",
       "while [ ! -f /tmp/forge-build-start ]; do sleep 0.2; done",
-      "exec env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy -u NODE_EXTRA_CA_CERTS sh -c 'cd /work && npm rebuild --offline --no-audit --no-fund && npm run build --if-present'",
+      `exec env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY sh -c 'cd /work && ${buildCommand}'`,
     ].join("; ");
     const installArgs = [
       "run",
@@ -148,6 +170,11 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
       "-w", "/work",
       "-e", "HOME=/tmp",
       "-e", "npm_config_cache=/tmp/npm-cache",
+      ...(hasPnpmLock ? [
+        "-e", "npm_config_store_dir=/tmp/pnpm-store",
+        "-e", "npm_config_manage_package_manager_versions=false",
+        "-e", "npm_config_package_manager_strict=false",
+      ] : []),
       ...(await proxyCertificateArgs()),
       "node:22-alpine",
       "sh", "-c", installScript,
@@ -214,7 +241,7 @@ async function lockfileName(workDir: string): Promise<string | null> {
 }
 
 async function unsupportedLockfileName(workDir: string): Promise<string | null> {
-  for (const name of ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]) {
+  for (const name of ["yarn.lock", "bun.lock", "bun.lockb"]) {
     if (await fileExists(path.join(workDir, name))) return name;
   }
   return null;

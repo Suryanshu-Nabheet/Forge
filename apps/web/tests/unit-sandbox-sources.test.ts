@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scanNpmInstallSources } from "@forge/sandbox";
+import { scanNpmInstallSources, scanPnpmInstallSources } from "@forge/sandbox";
 
 describe("npm sandbox dependency sources", () => {
   it("allows normal version ranges and tarballs from the public npm registry", () => {
@@ -88,5 +88,36 @@ describe("npm sandbox dependency sources", () => {
     const packageJson = JSON.stringify({ dependencies: { unsafe: "^1.0.0" } });
     const lockfile = JSON.stringify({ packages: { "node_modules/unsafe": { resolved: "../../outside", link: true } } });
     expect(scanNpmInstallSources(packageJson, lockfile)).toMatchObject({ ok: false, reason: expect.stringContaining("outside registry.npmjs.org") });
+  });
+});
+
+describe("pnpm sandbox dependency sources", () => {
+  it("allows workspace dependencies and tarballs from the npm registry", () => {
+    const packageJson = JSON.stringify({
+      dependencies: { "@forge/shared": "workspace:*", "is-number": "7.0.0" },
+    });
+    const lockfile = `lockfileVersion: '9.0'\npackages:\n  is-number@7.0.0:\n    resolution: {tarball: https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz}\n`;
+    expect(scanPnpmInstallSources(packageJson, lockfile)).toEqual({ ok: true });
+  });
+
+  it("rejects non-registry package URLs and git sources in pnpm lockfiles", () => {
+    const packageJson = JSON.stringify({ dependencies: { safe: "1.0.0" } });
+    expect(scanPnpmInstallSources(packageJson, "packages:\n  safe@1.0.0:\n    resolution: {tarball: https://packages.example.test/safe.tgz}\n"))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("outside registry.npmjs.org") });
+    expect(scanPnpmInstallSources(packageJson, "packages:\n  unsafe:\n    resolution: {repo: git+https://github.com/user/repo.git}\n"))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("git or SSH") });
+    expect(scanPnpmInstallSources(packageJson, "packages:\n  unsafe:\n    resolution: {repo: git://github.com/user/repo.git}\n"))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("git or SSH") });
+  });
+
+  it("rejects workspace paths that escape the checkout and remote pnpm overrides", () => {
+    const root = JSON.stringify({ name: "root" });
+    const escapingPackage = JSON.stringify({ dependencies: { unsafe: "workspace:../../outside" } });
+    expect(scanPnpmInstallSources(root, "lockfileVersion: '9.0'\n", [{ raw: escapingPackage, relativeDepth: 1 }]))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("registry.npmjs.org") });
+
+    const remoteOverride = JSON.stringify({ pnpm: { overrides: { safe: "https://packages.example.test/safe.tgz" } } });
+    expect(scanPnpmInstallSources(remoteOverride, "lockfileVersion: '9.0'\n"))
+      .toMatchObject({ ok: false, reason: expect.stringContaining("registry.npmjs.org") });
   });
 });

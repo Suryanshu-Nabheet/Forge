@@ -1,0 +1,13 @@
+{
+  "name": "pnpm-sandbox-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "build": "node -e \"if (!require('is-number')(7) || !require('@smoke/local').ok) process.exit(1); console.log('pnpm-build-ok')\""
+  },
+  "dependencies": {
+    "@smoke/local": "workspace:*",
+    "is-number": "7.0.0"
+  }
+}

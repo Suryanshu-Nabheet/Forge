@@ -57,6 +57,7 @@ export function scanNpmInstallSources(
       optionalDependencies?: Record<string, unknown>;
       peerDependencies?: Record<string, unknown>;
       overrides?: unknown;
+      pnpm?: { overrides?: unknown; packageExtensions?: unknown };
     };
     try {
       pkg = JSON.parse(rawManifest);
@@ -79,6 +80,11 @@ export function scanNpmInstallSources(
     const unsupportedOverride = findUnsupportedOverride(pkg.overrides, relativeDepth);
     if (unsupportedOverride) {
       return { ok: false, reason: `override ${unsupportedOverride.name} uses an unsupported source; network packages must come from registry.npmjs.org` };
+    }
+    const unsupportedPnpmSource = findUnsupportedOverride(pkg.pnpm?.overrides, relativeDepth)
+      ?? findUnsupportedOverride(pkg.pnpm?.packageExtensions, relativeDepth);
+    if (unsupportedPnpmSource) {
+      return { ok: false, reason: `pnpm dependency ${unsupportedPnpmSource.name} uses an unsupported source; network packages must come from registry.npmjs.org` };
     }
   }
 
@@ -111,6 +117,31 @@ export function scanNpmInstallSources(
   return { ok: true };
 }
 
+/** Validate the network sources embedded in pnpm's YAML lockfile. */
+export function scanPnpmInstallSources(
+  packageRaw: string | null,
+  lockRaw: string | null,
+  additionalPackageRaws: readonly (string | { raw: string; relativeDepth: number })[] = [],
+): ScanResult {
+  const manifests = scanNpmInstallSources(packageRaw, null, additionalPackageRaws);
+  if (!manifests.ok) return manifests;
+  if (!lockRaw) return { ok: false, reason: "pnpm lockfile could not be read safely" };
+
+  // pnpm normally stores registry tarballs as HTTPS URLs. Reject git sources,
+  // non-registry URLs, and protocol-relative URLs before the installer starts.
+  if (/\bgit(?:\+[a-z]+)?:\/\/|git@|github:|gitlab:|bitbucket:|ssh:\/\//i.test(lockRaw)) {
+    return { ok: false, reason: "pnpm lockfile contains a git or SSH dependency source" };
+  }
+  for (const match of lockRaw.matchAll(/(?:https?:)?\/\/[^\s"'`<>\\]+/gi)) {
+    const source = match[0].replace(/[),.;\]}]+$/, "");
+    const absolute = source.startsWith("//") ? `https:${source}` : source;
+    if (!isAllowedResolvedSource(absolute)) {
+      return { ok: false, reason: "pnpm lockfile contains a package URL outside registry.npmjs.org" };
+    }
+  }
+  return { ok: true };
+}
+
 function findUnsupportedOverride(raw: unknown, relativeDepth: number): { name: string } | null {
   const pending: Array<{ value: unknown; name: string }> = [{ value: raw, name: "dependency" }];
   while (pending.length > 0) {
@@ -133,9 +164,17 @@ function findUnsupportedOverride(raw: unknown, relativeDepth: number): { name: s
 
 function hasUnsupportedDependencySource(spec: string, relativeDepth = 0): boolean {
   if (/^file:/i.test(spec)) return !isSafeLocalFileSource(spec, relativeDepth);
+  if (/^workspace:/i.test(spec)) return !isSafeWorkspaceSource(spec, relativeDepth);
   if (/^npm:/i.test(spec)) return /(?:https?|git\+|ssh|file|link|workspace):/i.test(spec);
   if (/^https?:/i.test(spec)) return !isAllowedResolvedSource(spec);
   return /^(?:[a-z][a-z0-9+.-]*:|git@)/i.test(spec);
+}
+
+function isSafeWorkspaceSource(spec: string, relativeDepth: number): boolean {
+  const target = spec.slice("workspace:".length).trim();
+  if (/^(?:\*|\^|~|(?:\^|~)?\d)/.test(target)) return true;
+  if (target.startsWith("./") || target.startsWith("../")) return isSafeRelativePath(target, relativeDepth);
+  return false;
 }
 
 function isAllowedResolvedSource(raw: string): boolean {

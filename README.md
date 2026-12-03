@@ -138,6 +138,7 @@ Deep dive: [ARCHITECTURE.md](./ARCHITECTURE.md) · Security audit history: three
 `pnpm test` runs the end-to-end and unit suites. The integration flows boot real servers and drive real `git`:
 
 - clone → push → **auto-PR with self-drafted title** → AI review posts findings → preview build → squash merge
+- sandboxed PR build checks support npm (with or without a lockfile) and pnpm (frozen lockfile, runner-pinned pnpm 9.15.4); Yarn/Bun lockfiles and repository Dockerfile builds are blocked. A successful build check does not launch a live app preview.
 - **empty-repo first push** → PR against a not-yet-existing base → merge creates `main`
 - CODEOWNERS assignment from the PR head; reviewer inbox queue; non-member requests rejected
 - branch protection: direct pushes, force-pushes, deletions all refused; merge requires non-author approval
