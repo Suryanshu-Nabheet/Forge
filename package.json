@@ -11,6 +11,8 @@
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "test:browser": "pnpm --filter @forge/web test:browser",
+    "test:browser:install": "pnpm --filter @forge/web test:browser:install",
     "db:push": "pnpm --filter @forge/web exec drizzle-kit push",
     "db:migrate": "pnpm --filter @forge/web exec tsx ../../packages/db/src/migrate.ts",
     "seed": "pnpm --filter @forge/web exec tsx scripts/seed.ts",

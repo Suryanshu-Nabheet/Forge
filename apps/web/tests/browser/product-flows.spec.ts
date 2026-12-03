@@ -1,0 +1,250 @@
+import { createHmac } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { expect, test, type Page, type BrowserContext } from "@playwright/test";
+
+const exec = promisify(execFile);
+const baseURL = process.env.FORGE_BROWSER_TEST_BASE_URL ?? "http://127.0.0.1:3100";
+const owner = {
+  email: "browser-owner@example.test",
+  name: "Browser Owner",
+  handle: "browserowner",
+  password: "Browser-test-pass-2026",
+};
+const reviewer = {
+  email: "browser-reviewer@example.test",
+  name: "Browser Reviewer",
+  handle: "browserreviewer",
+  password: "Browser-test-pass-2026",
+};
+const org = "browser-org";
+const repo = "browser-repo";
+const sentinel = "forge-browser-search-sentinel";
+
+let ownerPat = "";
+let workDir = "";
+let reviewerContext: BrowserContext | null = null;
+
+test.describe("Forge browser product flows", () => {
+  test.describe.configure({ mode: "serial" });
+
+  test("registers, creates a repository, searches code, and completes a 2FA sign-in", async ({ page }) => {
+    await register(page, owner);
+
+    await page.goto("/new");
+    await page.getByLabel("Org slug").fill(org);
+    await page.getByLabel("Repository name").fill(repo);
+    await page.getByLabel("Description").fill("Browser coverage repository");
+    await page.getByLabel("Visibility").selectOption("public");
+    await page.getByRole("button", { name: "Create repository" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
+    await expect(page.getByText("Empty repository. Push your first commit:")).toBeVisible();
+
+    const tokenResponse = await page.context().request.post(`${baseURL}/api/pats`, {
+      data: { name: "browser-git-seed", scopes: ["repo:read", "repo:write"] },
+    });
+    expect(tokenResponse.ok()).toBe(true);
+    ownerPat = ((await tokenResponse.json()) as { token: string }).token;
+    await seedDefaultBranch();
+    await page.goto(`/${org}/${repo}`);
+    await expect(page.getByText("search-target.txt")).toBeVisible();
+
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Enable 2FA" }).click();
+    const twoFactorSection = page.getByRole("heading", { name: "Two-factor authentication" }).locator("xpath=..");
+    const secret = (await twoFactorSection.locator(".mono").first().textContent())?.trim() ?? "";
+    expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
+    await page.getByLabel("Authenticator code to confirm setup").fill(totp(secret, -1));
+    await page.getByRole("button", { name: "Confirm & enable" }).click();
+    await expect(page.getByText("Two-factor authentication is now enabled.")).toBeVisible();
+    await expect(twoFactorSection.locator(".grid > div")).toHaveCount(8);
+    await page.getByRole("button", { name: "Done" }).click();
+
+    const logout = await page.context().request.post(`${baseURL}/api/auth/logout`);
+    expect(logout.ok()).toBe(true);
+    await page.goto("/login?next=%2Fsearch");
+    await page.getByLabel("Email").fill(owner.email);
+    await page.getByLabel("Password").fill(owner.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Two-factor code" })).toBeVisible();
+    await page.getByLabel("6-digit code from your authenticator").fill(totp(secret));
+    await page.getByRole("button", { name: "Verify" }).click();
+    await expect(page).toHaveURL(`${baseURL}/search`);
+
+    await page.goto("/settings");
+    await page.getByLabel("Authenticator code to disable two-factor authentication").fill(totp(secret));
+    await page.getByRole("button", { name: "Disable" }).click();
+    await expect(page.getByText(/Not enabled\./)).toBeVisible();
+
+    await expect.poll(async () => {
+      const response = await page.context().request.get(`${baseURL}/api/${org}/${repo}/index?branch=main`);
+      if (!response.ok()) return `http-${response.status()}`;
+      return ((await response.json()) as { status: string }).status;
+    }, { timeout: 60_000, intervals: [500, 1000, 2000] }).toBe("ready");
+
+    await page.goto("/search");
+    await page.getByPlaceholder(/rate limiting logic/).fill(sentinel);
+    await page.getByRole("button", { name: "Search" }).click();
+    await expect(page.locator("pre").filter({ hasText: sentinel })).toBeVisible();
+  });
+
+  test("creates an issue, updates repository settings, and shows signed-out recovery", async ({ page }) => {
+    await signIn(page, owner);
+    await page.goto(`/${org}/${repo}/issues/new`);
+    await page.getByPlaceholder("Rate-limit the auth endpoint").fill("Browser-created issue");
+    await page.getByPlaceholder(/What should happen/).fill("Confirm the issue flow works in a browser.");
+    await page.getByRole("button", { name: "Create intent" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
+    await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
+
+    await page.goto(`/${org}/${repo}/settings`);
+    await page.getByLabel("Protected branch names, separated by commas").fill("main, release");
+    await page.getByRole("button", { name: "Save protection rules" }).click();
+    await expect(page.getByText("2 protected")).toBeVisible();
+
+    const logout = await page.context().request.post(`${baseURL}/api/auth/logout`);
+    expect(logout.ok()).toBe(true);
+    await page.goto("/new");
+    await expect(page.getByText("Sign in to create a repository.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login?next=%2Fnew");
+  });
+
+  test("opens a pull request, approves it as a reviewer, and merges it", async ({ page, browser }) => {
+    await signIn(page, owner);
+    await pushFeatureBranch();
+
+    reviewerContext = await browser.newContext({ baseURL });
+    const reviewerPage = await reviewerContext.newPage();
+    await register(reviewerPage, reviewer);
+
+    await page.goto(`/${org}`);
+    await page.getByPlaceholder("Add member by handle (e.g. grace)").fill(reviewer.handle);
+    await page.getByRole("button", { name: "Add member" }).click();
+    await expect(page.getByText(`@${reviewer.handle}`, { exact: true })).toBeVisible();
+
+    await page.goto(`/${org}/${repo}/pulls/new?base=main&head=feature-browser`);
+    await expect(page.locator("select").nth(1)).toHaveValue("feature-browser");
+    await page.getByPlaceholder("Merge feature X into main").fill("Browser pull request");
+    await page.getByRole("button", { name: "Create pull request" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
+
+    await reviewerPage.goto(`/${org}/${repo}/pulls/1`);
+    await reviewerPage.getByRole("button", { name: "Approve" }).click();
+    await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
+
+    await page.goto(`/${org}/${repo}/pulls/1`);
+    await page.getByRole("button", { name: "Merge pull request" }).click();
+    await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
+  });
+
+  test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {
+    await signIn(page, owner);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/search");
+    await page.keyboard.press("Control+k");
+    const palette = page.getByPlaceholder(/Jump to/);
+    await expect(palette).toBeFocused();
+    await palette.fill("settings");
+    await palette.press("Enter");
+    await expect(page).toHaveURL(`${baseURL}/settings`);
+    await expect(page.getByRole("heading", { name: "Two-factor authentication" })).toBeVisible();
+
+    const dimensions = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      overflowing: Array.from(document.querySelectorAll<HTMLElement>("body *"))
+        .map((element) => {
+          const rect = element.getBoundingClientRect();
+          return { tag: element.tagName, text: element.innerText?.slice(0, 45), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) };
+        })
+        .filter((element) => element.right > document.documentElement.clientWidth + 1 || element.left < -1)
+        .sort((a, b) => b.right - a.right)
+        .slice(0, 8),
+    }));
+    expect(dimensions.document, `mobile overflow at ${dimensions.viewport}px: ${JSON.stringify(dimensions.overflowing)}`)
+      .toBeLessThanOrEqual(dimensions.viewport + 1);
+  });
+});
+
+test.afterAll(async () => {
+  if (reviewerContext) await reviewerContext.close();
+  if (workDir) await rm(workDir, { recursive: true, force: true });
+});
+
+async function register(page: Page, account: typeof owner): Promise<void> {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Need an account? Register" }).click();
+  await page.getByLabel("Email").fill(account.email);
+  await page.getByLabel("Name").fill(account.name);
+  await page.getByLabel("Handle").fill(account.handle);
+  await page.getByLabel("Password").fill(account.password);
+  const responsePromise = page.waitForResponse((response) => response.url().endsWith("/api/auth/register"));
+  await page.getByRole("button", { name: "Create account" }).click();
+  const response = await responsePromise;
+  const result = await response.json().catch(() => ({})) as { error?: string };
+  expect(response.ok(), `registration failed: HTTP ${response.status()} ${result.error ?? ""}`).toBe(true);
+  await expect(page).not.toHaveURL(/\/login/);
+}
+
+async function signIn(page: Page, account: typeof owner): Promise<void> {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(account.email);
+  await page.getByLabel("Password").fill(account.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).not.toHaveURL(/\/login/);
+}
+
+async function seedDefaultBranch(): Promise<void> {
+  workDir = await mkdtemp(path.join(tmpdir(), "forge-browser-git-"));
+  await exec("git", ["clone", `${baseURL}/git/${org}/${repo}.git`, workDir]);
+  await writeFile(path.join(workDir, "search-target.txt"), `${sentinel}\nA stable browser test result for semantic search.\n`);
+  await exec("git", ["-C", workDir, "add", "."]);
+  await exec("git", ["-C", workDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Seed browser search content"]);
+  await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:main"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+}
+
+async function pushFeatureBranch(): Promise<void> {
+  await exec("git", ["-C", workDir, "checkout", "-b", "feature-browser"]);
+  await writeFile(path.join(workDir, "reviewed-change.txt"), "A browser reviewer will approve this change.\n");
+  await exec("git", ["-C", workDir, "add", "."]);
+  await exec("git", ["-C", workDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Add browser-reviewed change"]);
+  await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:feature-browser"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+}
+
+function authenticatedGitUrl(): string {
+  const url = new URL(`/git/${org}/${repo}.git`, baseURL);
+  url.username = owner.handle;
+  url.password = ownerPat;
+  return url.toString();
+}
+
+function totp(secret: string, counterOffset = 0): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bytes: number[] = [];
+  let bits = 0;
+  let buffer = 0;
+  for (const char of secret.replace(/=+$/, "").toUpperCase()) {
+    const value = alphabet.indexOf(char);
+    if (value < 0) throw new Error("Invalid base32 TOTP secret");
+    buffer = (buffer << 5) | value;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((buffer >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  const key = Buffer.from(bytes);
+  const counter = BigInt(Math.floor(Date.now() / 30_000) + counterOffset);
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(counter);
+  const digest = createHmac("sha1", key).update(message).digest();
+  const offset = digest[digest.length - 1]! & 0x0f;
+  const binary = ((digest[offset]! & 0x7f) << 24)
+    | ((digest[offset + 1]! & 0xff) << 16)
+    | ((digest[offset + 2]! & 0xff) << 8)
+    | (digest[offset + 3]! & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}

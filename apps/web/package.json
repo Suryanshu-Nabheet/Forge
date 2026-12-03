@@ -12,6 +12,8 @@
     "seed": "tsx scripts/seed.ts",
     "start": "NODE_ENV=production tsx src/server/server.ts",
     "test": "vitest run",
+    "test:browser": "tsc --noEmit --project tsconfig.browser.json && tsx tests/browser/run.ts",
+    "test:browser:install": "playwright install chromium",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx ../../packages/db/src/migrate.ts"
   },
@@ -35,6 +37,7 @@
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.1.17",
     "@types/node": "^22",
     "@types/pg": "^8.15.6",

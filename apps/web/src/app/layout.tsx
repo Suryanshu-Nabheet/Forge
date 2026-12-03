@@ -33,11 +33,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <CommandPalette repos={repos} />
         <div className="min-h-screen flex flex-col">
           <header className="border-b sticky top-0 z-40 backdrop-blur" style={{ background: "color-mix(in srgb, var(--bg) 85%, transparent)" }}>
-            <nav className="max-w-6xl mx-auto px-4 h-12 flex items-center gap-5">
+            <nav className="max-w-6xl mx-auto px-4 h-12 flex items-center gap-2 sm:gap-5">
               <a href="/" className="font-bold tracking-tight flex items-center gap-2">
                 <span className="text-base">⬡</span> FORGE
               </a>
-              <a href="/" className="text-[13px] text-[var(--text-dim)] hover:text-[var(--text)]">Dashboard</a>
+              <a href="/" className="hidden sm:block text-[13px] text-[var(--text-dim)] hover:text-[var(--text)]">Dashboard</a>
               <a href="/search" className="text-[13px] text-[var(--text-dim)] hover:text-[var(--text)]">Search</a>
               <a href="/new" className="text-[13px] text-[var(--text-dim)] hover:text-[var(--text)]">New</a>
               <a href="/notifications" className="text-[13px] text-[var(--text-dim)] hover:text-[var(--text)] flex items-center gap-1.5">

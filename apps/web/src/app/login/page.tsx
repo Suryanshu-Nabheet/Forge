@@ -37,16 +37,16 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; totpRequired?: boolean };
+      if (mode === "login" && !totpStage && data.totpRequired) {
+        setTotpStage(true);
+        setError(null);
+        return;
+      }
       if (res.ok) {
         const next = new URLSearchParams(window.location.search).get("next");
         router.push(safePostLoginPath(next, window.location.origin));
         router.refresh();
-        return;
-      }
-      const data = (await res.json().catch(() => ({}))) as { error?: string; totpRequired?: boolean };
-      if (data.totpRequired) {
-        setTotpStage(true);
-        setError(null);
         return;
       }
       setError(data.error ?? "request failed");
@@ -65,7 +65,13 @@ export default function LoginPage() {
       <p className="text-[12px] text-[var(--text-faint)] mb-4 text-center">
         Press <span className="kbd">Ctrl+K / ⌘K</span> anywhere to navigate
       </p>
-      <div className="card p-5 space-y-4 fade-in">
+      <form
+        className="card p-5 space-y-4 fade-in"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
         {totpStage ? (
           <>
             <div>
@@ -77,17 +83,16 @@ export default function LoginPage() {
                 className="input mono"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && submit()}
                 placeholder={recoveryMode ? "xxxx-xxxx" : "123456"}
                 autoComplete="one-time-code"
                 autoFocus
               />
             </div>
             {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
-            <button className="btn btn-primary w-full justify-center" disabled={busy || !code.trim()} onClick={submit}>
+            <button className="btn btn-primary w-full justify-center" disabled={busy || !code.trim()}>
               {busy ? "Verifying…" : "Verify"}
             </button>
-            <button className="btn w-full justify-center" onClick={() => { setRecoveryMode((v) => !v); setError(null); }}>
+            <button type="button" className="btn w-full justify-center" onClick={() => { setRecoveryMode((v) => !v); setError(null); }}>
               {recoveryMode ? "Use an authenticator code instead" : "Use a recovery code instead"}
             </button>
           </>
@@ -111,19 +116,18 @@ export default function LoginPage() {
             )}
             <div>
               <label htmlFor="auth-password" className="text-[13px] text-[var(--text-dim)] block mb-1">Password</label>
-              <input id="auth-password" className="input" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && submit()} />
+              <input id="auth-password" className="input" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} />
             </div>
             {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
-            <button className="btn btn-primary w-full justify-center" disabled={busy || !email || !password} onClick={submit}>
+            <button className="btn btn-primary w-full justify-center" disabled={busy || !email || !password}>
               {busy ? "Working…" : mode === "login" ? "Sign in" : "Create account"}
             </button>
-            <button className="btn w-full justify-center" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(null); }}>
+            <button type="button" className="btn w-full justify-center" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(null); }}>
               {mode === "login" ? "Need an account? Register" : "Have an account? Sign in"}
             </button>
           </>
         )}
-      </div>
+      </form>
     </div>
   );
 }

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false
+  },
+  "include": ["playwright.config.ts", "tests/browser/**/*.ts"],
+  "exclude": ["node_modules", ".next", ".next-browser-e2e"]
+}
