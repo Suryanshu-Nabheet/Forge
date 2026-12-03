@@ -126,24 +126,24 @@ describe("first-run demo seed", () => {
     expect(intent.rows[0]).toMatchObject({ status: "in_review", linked_pr_id: prRows.rows[0]!.id });
 
     const jobs = await db.query<{ queue: string; n: number }>(
-      `SELECT queue, count(*)::int AS n FROM job_queue GROUP BY queue ORDER BY queue`,
+      `SELECT queue, count(*)::int AS n FROM job_queue GROUP BY queue ORDER BY queue COLLATE "C"`,
     );
     expect(jobs.rows).toEqual([
-      { queue: "preview_build", n: 1 },
       { queue: "pr_review", n: 1 },
+      { queue: "preview_build", n: 1 },
       { queue: "semantic_index", n: 2 },
     ]);
   });
 
   it("repairs safely on rerun and revokes the previous demo PAT", async () => {
     const before = await db.query<{ queue: string; n: number }>(
-      `SELECT queue, count(*)::int AS n FROM job_queue GROUP BY queue ORDER BY queue`,
+      `SELECT queue, count(*)::int AS n FROM job_queue GROUP BY queue ORDER BY queue COLLATE "C"`,
     );
     const result = await runSeed();
     secondPat = patFrom(result.stdout);
 
     const after = await db.query<{ queue: string; n: number }>(
-      `SELECT queue, count(*)::int AS n FROM job_queue GROUP BY queue ORDER BY queue`,
+      `SELECT queue, count(*)::int AS n FROM job_queue GROUP BY queue ORDER BY queue COLLATE "C"`,
     );
     expect(after.rows).toEqual(before.rows);
 
