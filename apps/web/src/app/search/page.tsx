@@ -10,12 +10,15 @@ interface GrepMatch {
 }
 
 type Mode = "semantic" | "literal";
+type IndexWarning = { repo: string; branch: string };
 
 export default function SearchPage() {
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<Mode>("semantic");
   const [isRegex, setIsRegex] = useState(false);
   const [results, setResults] = useState<GroupedSearchHit[] | null>(null);
+  const [indexWarnings, setIndexWarnings] = useState<IndexWarning[]>([]);
+  const [staleIndexCount, setStaleIndexCount] = useState(0);
   const [matches, setMatches] = useState<GrepMatch[] | null>(null);
   const [matchRepo, setMatchRepo] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -33,9 +36,16 @@ export default function SearchPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ q }),
         });
-        const data = (await res.json().catch(() => ({}))) as { results?: SearchHit[]; error?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          results?: SearchHit[];
+          indexesNeedingRebuild?: IndexWarning[];
+          staleIndexCount?: number;
+          error?: string;
+        };
         if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
         setResults(groupSearchHits(data.results ?? []));
+        setIndexWarnings(data.indexesNeedingRebuild ?? []);
+        setStaleIndexCount(data.staleIndexCount ?? 0);
         setMatches(null);
       } else {
         // Literal/regex search runs across the repos in the palette scope;
@@ -55,6 +65,8 @@ export default function SearchPage() {
         };
         if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
         setMatches(data.matches ?? []);
+        setIndexWarnings([]);
+        setStaleIndexCount(0);
         setMatchRepo(data.repo ?? null);
         setTruncated(Boolean(data.truncated));
         setResults(null);
@@ -103,11 +115,26 @@ export default function SearchPage() {
 
       {error && <div className="text-[13px] text-[var(--red)] mb-3">{error}</div>}
 
+      {mode === "semantic" && staleIndexCount > 0 && (
+        <div className="card p-4 mb-4" role="status">
+          <div className="text-[13px] font-medium">{staleIndexCount} default branch{staleIndexCount === 1 ? " needs" : "es need"} an index rebuild</div>
+          <p className="text-xs text-[var(--text-dim)] mt-1 mb-2">Semantic search skips missing, outdated, and incompatible indexes.</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            {indexWarnings.map((item) => (
+              <a key={`${item.repo}:${item.branch}`} href={`/${item.repo}/ask`} className="text-[var(--accent)] hover:underline">
+                {item.repo} · {item.branch}
+              </a>
+            ))}
+            {staleIndexCount > indexWarnings.length && <span className="text-[var(--text-faint)]">and {staleIndexCount - indexWarnings.length} more</span>}
+          </div>
+        </div>
+      )}
+
       {results !== null && results.length === 0 && matches === null && (
         <div className="empty-state card">
           <div className="glyph">⌕</div>
           <h3>No matches</h3>
-          <p>Repos need a push to be indexed — try a different phrasing, or switch to literal search.</p>
+          <p>No indexed code matched. Rebuild any indexes listed above, try another phrasing, or switch to literal search.</p>
         </div>
       )}
       {matches !== null && matches.length === 0 && (

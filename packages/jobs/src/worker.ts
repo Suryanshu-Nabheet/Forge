@@ -4,9 +4,9 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@forge/db";
-import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, previews, organizations, intents } from "@forge/db";
+import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, embeddingIndexes, branches, previews, organizations, intents } from "@forge/db";
 import { repoGitDir } from "@forge/git";
-import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks } from "@forge/ai";
+import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQuery, embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
 import { diffCommits, revParse, catFileText, lsTree } from "@forge/git";
 import type { DiffFile, CodeChunk } from "@forge/shared";
 
@@ -342,44 +342,141 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
   const repo = repoRows[0];
   if (!repo) throw new Error(`repo ${payload.repoId} not found`);
   const gitDir = repoGitDir(repo.slug, repo.name);
+  const providerKey = embeddingProviderKey();
+  const model = embeddingProviderModel();
+
+  // A queued push can be overtaken by a later push before the worker claims
+  // it. Do not replace a newer index with vectors for an old ref.
+  if (await revParse(gitDir, payload.branch) !== payload.commitSha) {
+    await logEvent(runId, "info", `Skipped superseded index job for ${repo.slug}/${repo.name}@${payload.branch}`);
+    return { chunks: 0, superseded: true };
+  }
+
+  const existing = (await db.select({ commitSha: embeddingIndexes.commitSha, providerKey: embeddingIndexes.providerKey, status: embeddingIndexes.status })
+    .from(embeddingIndexes)
+    .where(and(eq(embeddingIndexes.repoId, payload.repoId), eq(embeddingIndexes.branch, payload.branch)))
+    .limit(1))[0];
+  if (existing?.status === "ready" && existing.commitSha === payload.commitSha && existing.providerKey === providerKey) {
+    return { chunks: 0, skipped: true };
+  }
+
+  await db.insert(embeddingIndexes).values({
+    repoId: payload.repoId,
+    branch: payload.branch,
+    commitSha: payload.commitSha,
+    providerKey,
+    model,
+    status: "indexing",
+    error: null,
+    dimension: null,
+    updatedAt: new Date(),
+  }).onConflictDoUpdate({
+    target: [embeddingIndexes.repoId, embeddingIndexes.branch],
+    set: {
+      commitSha: payload.commitSha,
+      providerKey,
+      model,
+      status: "indexing",
+      error: null,
+      dimension: null,
+      updatedAt: new Date(),
+    },
+  });
 
   await logEvent(runId, "info", `Indexing ${repo.slug}/${repo.name}@${payload.branch} @ ${payload.commitSha.slice(0, 7)}`);
 
-  // Walk the tree at the commit
-  const files = await listTreeFiles(gitDir, payload.commitSha);
-  await logEvent(runId, "info", `Found ${files.length} files to index`);
+  try {
+    const result = await db.transaction(async (tx) => {
+      // Serialize rebuilds across workers. The transaction also makes the
+      // replacement atomic: readers never see a half-written branch index.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${payload.branch}))`);
+      if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
 
-  // Delete old embeddings for this repo+branch, then insert fresh.
-  await db.delete(embeddings).where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, payload.branch)));
+      const files = await listTreeFiles(gitDir, payload.commitSha);
+      await tx.delete(embeddings).where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, payload.branch)));
 
-  let indexed = 0;
-  for (const filePath of files) {
-    if (!shouldIndex(filePath)) continue;
-    const blobSha = await revParse(gitDir, `${payload.commitSha}:${filePath}`);
-    if (!blobSha) continue;
-    const content = await catFileText(gitDir, blobSha, 512 * 1024);
-    if (!content) continue;
-    const chunks = chunkFile(filePath, content);
-    if (chunks.length === 0) continue;
-    const embedded = await embedChunks(chunks);
-    for (const c of embedded) {
-      await db.insert(embeddings).values({
+      let indexed = 0;
+      let dimension: number | null = null;
+      for (const filePath of files) {
+        if (!shouldIndex(filePath)) continue;
+        const blobSha = await revParse(gitDir, `${payload.commitSha}:${filePath}`);
+        if (!blobSha) continue;
+        const content = await catFileText(gitDir, blobSha, 512 * 1024);
+        if (!content) continue;
+        const chunks = chunkFile(filePath, content);
+        if (chunks.length === 0) continue;
+        const embedded = await embedChunks(chunks);
+        const values = embedded.map((c) => {
+          if (c.embedding.length === 0) throw new Error("embedding provider returned an empty vector");
+          if (dimension === null) dimension = c.embedding.length;
+          if (c.embedding.length !== dimension) throw new Error("embedding dimension changed during index build");
+          return {
+            repoId: payload.repoId,
+            branch: payload.branch,
+            path: c.path,
+            lineStart: c.lineStart,
+            lineEnd: c.lineEnd,
+            symbol: c.symbol,
+            kind: c.kind,
+            content: c.content,
+            embedding: c.embedding as never,
+          };
+        });
+        // Keep each insert comfortably below PostgreSQL's bind parameter cap.
+        for (let offset = 0; offset < values.length; offset += 200) {
+          await tx.insert(embeddings).values(values.slice(offset, offset + 200));
+        }
+        indexed += values.length;
+      }
+
+      if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
+      await tx.insert(embeddingIndexes).values({
         repoId: payload.repoId,
         branch: payload.branch,
-        path: c.path,
-        lineStart: c.lineStart,
-        lineEnd: c.lineEnd,
-        symbol: c.symbol,
-        kind: c.kind,
-        content: c.content,
-        embedding: c.embedding as never,
+        commitSha: payload.commitSha,
+        providerKey,
+        model,
+        dimension,
+        status: "ready",
+        error: null,
+        updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: [embeddingIndexes.repoId, embeddingIndexes.branch],
+        set: { commitSha: payload.commitSha, providerKey, model, dimension, status: "ready", error: null, updatedAt: new Date() },
       });
+      return { files: files.length, chunks: indexed };
+    });
+    await logEvent(runId, "info", `Found ${result.files} files to index`);
+    await logEvent(runId, "info", `Indexed ${result.chunks} chunks`);
+    return result;
+  } catch (error) {
+    if (error instanceof SupersededIndexBuild) {
+      await db.update(embeddingIndexes).set({ status: "stale", error: null, updatedAt: new Date() })
+        .where(and(
+          eq(embeddingIndexes.repoId, payload.repoId),
+          eq(embeddingIndexes.branch, payload.branch),
+          eq(embeddingIndexes.commitSha, payload.commitSha),
+          eq(embeddingIndexes.providerKey, providerKey),
+        ));
+      return { chunks: 0, superseded: true };
     }
-    indexed += chunks.length;
+    // Do not persist provider responses or configuration values here. The
+    // detailed failure remains in worker logs/job history.
+    await db.update(embeddingIndexes).set({
+      status: "failed",
+      error: "Index build failed. Check worker logs and embedding provider settings.",
+      updatedAt: new Date(),
+    }).where(and(
+      eq(embeddingIndexes.repoId, payload.repoId),
+      eq(embeddingIndexes.branch, payload.branch),
+      eq(embeddingIndexes.commitSha, payload.commitSha),
+      eq(embeddingIndexes.providerKey, providerKey),
+    ));
+    throw error;
   }
-  await logEvent(runId, "info", `Indexed ${indexed} chunks`);
-  return { files: files.length, chunks: indexed };
 }
+
+class SupersededIndexBuild extends Error {}
 
 async function listTreeFiles(gitDir: string, sha: string): Promise<string[]> {
   const out: string[] = [];
@@ -469,8 +566,12 @@ function chunkMarkdown(path: string, lines: string[]): CodeChunk[] {
 }
 
 async function runQaAnswer(payload: { repoId: number; branch: string; question: string; askerId: number | null }, runId: number): Promise<JobResult> {
-  const chunks = await db.select().from(embeddings).where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, payload.branch)));
-  const answer = await answerQuestion(payload.question, chunks as never);
+  const { profile, chunks } = await loadReadyEmbeddings(payload.repoId, payload.branch);
+  const queryVector = chunks.length > 0 ? await embedQuery(payload.question) : undefined;
+  if (queryVector && queryVector.length !== profile.dimension) {
+    throw new Error("semantic index dimension does not match the active query provider; rebuild the index");
+  }
+  const answer = await answerQuestion(payload.question, chunks as never, queryVector);
   return { answer: answer.answer, citations: answer.citations.length, mode: answer.mode };
 }
 
@@ -481,11 +582,41 @@ async function runIntentPlan(payload: { repoId: number; intentId: number }, runI
   await logEvent(runId, "info", `Drafting implementation plan for #${intent.number}: ${intent.title}`);
   const planBranch = (await db.select({ defaultBranch: repositories.defaultBranch })
       .from(repositories).where(eq(repositories.id, payload.repoId)).limit(1))[0]?.defaultBranch ?? "main";
+  try {
+    const { profile, chunks: allChunks } = await loadReadyEmbeddings(payload.repoId, planBranch);
+    const chunks = allChunks.slice(0, 60);
+    const query = `${intent.title}\n${intent.description ?? ""}`;
+    const queryVector = chunks.length > 0 ? await embedQuery(query) : undefined;
+    if (queryVector && queryVector.length !== profile.dimension) {
+      throw new Error("semantic index dimension does not match the active query provider; rebuild the index");
+    }
+    const plan = await generatePlan({ title: intent.title, description: intent.description ?? "" }, chunks as never, queryVector);
+    await db.update(intents).set({ plan, planState: "ready" }).where(eq(intents.id, payload.intentId));
+    return { steps: plan.steps.length };
+  } catch (error) {
+    await db.update(intents).set({ planState: "failed" }).where(eq(intents.id, payload.intentId));
+    throw error;
+  }
+}
+
+async function loadReadyEmbeddings(repoId: number, branch: string) {
+  const profile = (await db.select().from(embeddingIndexes)
+    .where(and(eq(embeddingIndexes.repoId, repoId), eq(embeddingIndexes.branch, branch))).limit(1))[0];
+  if (!profile || profile.status !== "ready" || profile.providerKey !== embeddingProviderKey()) {
+    throw new Error(`semantic index for ${branch} is missing, stale, or not ready; rebuild the index`);
+  }
+  const branchRow = (await db.select({ commitSha: branches.commitSha }).from(branches)
+    .where(and(eq(branches.repoId, repoId), eq(branches.name, branch))).limit(1))[0];
+  if (!branchRow || branchRow.commitSha !== profile.commitSha) {
+    throw new Error(`semantic index for ${branch} is behind the branch head; rebuild the index`);
+  }
   const chunks = await db.select().from(embeddings)
-    .where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, planBranch))).limit(60);
-  const plan = await generatePlan({ title: intent.title, description: intent.description ?? "" }, chunks as never);
-  await db.update(intents).set({ plan, planState: "ready" }).where(eq(intents.id, payload.intentId));
-  return { steps: plan.steps.length };
+    .where(and(eq(embeddings.repoId, repoId), eq(embeddings.branch, branch)));
+  if ((profile.dimension === null && chunks.length > 0) ||
+      (profile.dimension !== null && chunks.some((chunk) => chunk.embedding.length !== profile.dimension))) {
+    throw new Error(`semantic index for ${branch} contains inconsistent vector dimensions; rebuild the index`);
+  }
+  return { profile, chunks };
 }
 
 async function runPreviewBuild(payload: { repoId: number; prId: number; commitSha: string; branch: string }, runId: number): Promise<JobResult> {

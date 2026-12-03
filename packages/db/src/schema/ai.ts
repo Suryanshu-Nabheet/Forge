@@ -9,6 +9,7 @@ import {
   real,
   jsonb,
   index,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import type { JobType, JobStatus, PreviewStatus } from "@forge/shared";
 import { repositories } from "./repos";
@@ -35,6 +36,27 @@ export const embeddings = pgTable(
   (t) => [
     index("emb_repo_branch_idx").on(t.repoId, t.branch),
     index("emb_path_idx").on(t.repoId, t.path),
+  ],
+);
+
+export const embeddingIndexes = pgTable(
+  "embedding_indexes",
+  {
+    repoId: integer("repo_id")
+      .notNull()
+      .references(() => repositories.id, { onDelete: "cascade" }),
+    branch: text("branch").notNull(),
+    commitSha: text("commit_sha").notNull(),
+    providerKey: text("provider_key").notNull(),
+    model: text("model"),
+    dimension: integer("dimension"),
+    status: text("status").$type<"queued" | "indexing" | "ready" | "failed" | "stale">().notNull().default("queued"),
+    error: text("error"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.repoId, t.branch] }),
+    index("embedding_indexes_status_idx").on(t.status),
   ],
 );
 

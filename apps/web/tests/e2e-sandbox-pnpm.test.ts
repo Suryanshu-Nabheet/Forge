@@ -43,7 +43,13 @@ describe("pnpm Docker sandbox", () => {
         onLog: (line) => logs.push(line),
       });
 
-      expect(result).toMatchObject({ ok: true, adapter: "docker", exitCode: 0 });
+      if (!result.ok) {
+        throw new Error(`sandbox build failed with exit code ${result.exitCode}\n${logs.join("\n")}`);
+      }
+      expect(result).toMatchObject({ adapter: "docker", exitCode: 0 });
+      if (process.env.CODEX_PROXY_CERT) {
+        expect(logs).toContain("[sandbox:docker] configured CA mounted for package registry downloads");
+      }
       expect(logs.some((line) => line.includes("networking disabled"))).toBe(true);
       expect(logs.some((line) => line.includes("pnpm-build-ok"))).toBe(true);
     } finally {

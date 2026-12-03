@@ -10,18 +10,18 @@ export interface PlanInput {
   description: string;
 }
 
-export async function generatePlan(input: PlanInput, chunks: EmbeddedChunk[]): Promise<ImplementationPlan> {
+export async function generatePlan(input: PlanInput, chunks: EmbeddedChunk[], queryVector?: number[]): Promise<ImplementationPlan> {
   const query = `${input.title}\n${input.description}`;
-  const queryVector = chunks.length > 0 ? await embedQuery(query) : [];
-  const ranked = rankChunksByVector(queryVector, chunks, 30);
+  const vector = queryVector ?? (chunks.length > 0 ? await embedQuery(query) : []);
+  const ranked = rankChunksByVector(vector, chunks, 30);
   if (aiMode() === "claude") {
     try {
-      return await claudePlan(input, ranked, queryVector);
+      return await claudePlan(input, ranked, vector);
     } catch (err) {
       console.warn("[ai] claude plan failed, falling back to heuristic:", err);
     }
   }
-  return heuristicPlan(input, chunks, queryVector);
+  return heuristicPlan(input, chunks, vector);
 }
 
 function heuristicPlan(input: PlanInput, chunks: EmbeddedChunk[], qv: number[]): ImplementationPlan {

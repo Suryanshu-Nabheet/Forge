@@ -5,12 +5,15 @@
 
 import { NextResponse } from "next/server";
 import { eq, inArray, or, and, desc } from "drizzle-orm";
-import { db, embeddings, repositories, organizations, orgMembers } from "@forge/db";
-import { embedQuery, cosine } from "@forge/ai";
+import { db, embeddings, embeddingIndexes, branches, repositories, organizations, orgMembers } from "@forge/db";
+import { embedQuery, cosine, embeddingProviderKey } from "@forge/ai";
 import { currentUser } from "@/server/session";
 import { rankSearchHits } from "@/server/search-results";
 
-const MAX_CANDIDATES = Number(process.env.FORGE_SEARCH_MAX_ROWS ?? 2000);
+const configuredMaxCandidates = Number(process.env.FORGE_SEARCH_MAX_ROWS ?? 2000);
+const MAX_CANDIDATES = Number.isSafeInteger(configuredMaxCandidates) && configuredMaxCandidates > 0
+  ? Math.min(configuredMaxCandidates, 10_000)
+  : 2000;
 const MAX_ANON_PER_MIN = Number(process.env.FORGE_SEARCH_ANON_PER_MIN ?? 10);
 
 // Tiny in-process limiter for anonymous searches (per-process, like the
@@ -96,6 +99,43 @@ export async function POST(req: Request) {
   }
 
   const visFilter = visFilterFor(user);
+  const repoScope = body.repoId ? and(eq(repositories.id, body.repoId), visFilter) : visFilter;
+  const defaultIndexes = await db
+    .select({
+      orgSlug: organizations.slug,
+      repoName: repositories.name,
+      branch: repositories.defaultBranch,
+      profileStatus: embeddingIndexes.status,
+      profileCommit: embeddingIndexes.commitSha,
+      providerKey: embeddingIndexes.providerKey,
+      currentCommit: branches.commitSha,
+    })
+    .from(repositories)
+    .innerJoin(organizations, eq(organizations.id, repositories.orgId))
+    .leftJoin(embeddingIndexes, and(
+      eq(embeddingIndexes.repoId, repositories.id),
+      eq(embeddingIndexes.branch, repositories.defaultBranch),
+    ))
+    .leftJoin(branches, and(
+      eq(branches.repoId, repositories.id),
+      eq(branches.name, repositories.defaultBranch),
+    ))
+    .where(repoScope)
+    .orderBy(desc(repositories.updatedAt))
+    .limit(MAX_CANDIDATES);
+  const providerKey = embeddingProviderKey();
+  const staleIndexes = defaultIndexes
+    .filter((row) => row.currentCommit && row.profileStatus !== "queued" && row.profileStatus !== "indexing" && (
+      row.profileStatus !== "ready" ||
+      row.providerKey !== providerKey ||
+      row.profileCommit !== row.currentCommit
+    ))
+    .map((row) => ({ repo: `${row.orgSlug}/${row.repoName}`, branch: row.branch }));
+  const indexWarning = {
+    staleIndexCount: staleIndexes.length,
+    indexesNeedingRebuild: staleIndexes.slice(0, 20),
+    indexWarningsTruncated: staleIndexes.length > 20 || defaultIndexes.length === MAX_CANDIDATES,
+  };
 
   let qv: number[];
   try {
@@ -118,17 +158,30 @@ export async function POST(req: Request) {
       lineEnd: embeddings.lineEnd,
       symbol: embeddings.symbol,
       embedding: embeddings.embedding,
+      dimension: embeddingIndexes.dimension,
     })
     .from(embeddings)
+    .innerJoin(embeddingIndexes, and(
+      eq(embeddingIndexes.repoId, embeddings.repoId),
+      eq(embeddingIndexes.branch, embeddings.branch),
+      eq(embeddingIndexes.status, "ready"),
+      eq(embeddingIndexes.providerKey, providerKey),
+    ))
+    .innerJoin(branches, and(
+      eq(branches.repoId, embeddings.repoId),
+      eq(branches.name, embeddings.branch),
+      eq(branches.commitSha, embeddingIndexes.commitSha),
+    ))
     .innerJoin(repositories, eq(repositories.id, embeddings.repoId))
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
-    .where(body.repoId ? and(eq(embeddings.repoId, body.repoId), visFilter) : visFilter)
+    .where(and(repoScope, eq(embeddings.branch, branches.name)))
     .limit(MAX_CANDIDATES);
 
   // Stage 2: score in JS (vectors are unit-normalized → dot product), keep
   // the top 20 actual matches. Unrelated zero-score chunks add noise.
   const top = rankSearchHits(
-    candidates.filter((r) => r.embedding.length === qv.length).map((r) => ({ ...r, score: cosine(qv, r.embedding) })),
+    candidates.filter((r) => r.dimension === qv.length && r.embedding.length === qv.length)
+      .map((r) => ({ ...r, score: cosine(qv, r.embedding) })),
     20,
   );
 
@@ -154,6 +207,7 @@ export async function POST(req: Request) {
       snippet: (contentById.get(r.id) ?? "").split("\n").slice(0, 4).join("\n"),
     })),
     scanned: candidates.length,
+    ...indexWarning,
   });
 }
 

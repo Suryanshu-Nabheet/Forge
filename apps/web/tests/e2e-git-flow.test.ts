@@ -84,6 +84,27 @@ async function waitJobCount(queue: string, minDone: number, timeoutMs = 60_000):
   throw new Error(`job ${queue} did not reach ${minDone} completions; ${details || "no matching jobs"}`);
 }
 
+async function waitForIndexReady(repoName: string, branch: string, timeoutMs = 60_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const result = await db.query<{ status: string; error: string | null }>(
+      `SELECT status, error FROM embedding_indexes
+       WHERE repo_id = (SELECT id FROM repositories WHERE name = $1) AND branch = $2`,
+      [repoName, branch],
+    );
+    const profile = result.rows[0];
+    if (profile?.status === "ready") return;
+    if (profile?.status === "failed") throw new Error(`semantic index failed: ${profile.error ?? "no error detail"}`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  const profile = await db.query<{ status: string; error: string | null }>(
+    `SELECT status, error FROM embedding_indexes
+     WHERE repo_id = (SELECT id FROM repositories WHERE name = $1) AND branch = $2`,
+    [repoName, branch],
+  );
+  throw new Error(`semantic index did not become ready: ${profile.rows[0]?.status ?? "missing"}`);
+}
+
 async function git(args: string[], opts?: { cwd?: string }) {
   return exec("git", args, { cwd: opts?.cwd });
 }
@@ -421,5 +442,49 @@ describe("semantic index + Q&A", () => {
     const qa = (await res.json()) as { answer: string; citations: Array<{ path: string }> };
     expect(qa.citations.length).toBeGreaterThan(0);
     expect(qa.citations.some((c) => c.path.includes("health"))).toBe(true);
+
+    const statusRes = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
+    const indexStatus = (await statusRes.json()) as {
+      status: string;
+      currentCommitSha: string | null;
+      indexedCommitSha: string | null;
+      canRebuild: boolean;
+    };
+    expect(statusRes.ok).toBe(true);
+    expect(indexStatus.status).toBe("ready");
+    expect(indexStatus.currentCommitSha).toBe(indexStatus.indexedCommitSha);
+    expect(indexStatus.canRebuild).toBe(true);
+
+    await db.query(`UPDATE embedding_indexes SET status='ready', provider_key='legacy' WHERE repo_id=(SELECT id FROM repositories WHERE name='fresh') AND branch='i1-health'`);
+    const providerStaleStatus = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
+    expect(((await providerStaleStatus.json()) as { status: string }).status).toBe("stale");
+    const staleAsk = await sfetch(`/api/acme2/fresh/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "where is health defined?", branch: "i1-health" }),
+    });
+    const staleBody = (await staleAsk.json()) as { needsReindex?: boolean; status?: string };
+    expect(staleAsk.status).toBe(409);
+    expect(staleBody.needsReindex).toBe(true);
+    expect(staleBody.status).toBe("stale");
+
+    const rebuild = await sfetch(`/api/acme2/fresh/index`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ branch: "i1-health" }),
+    });
+    expect(rebuild.status).toBe(202);
+    await waitForIndexReady("fresh", "i1-health");
+    const rebuiltStatus = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
+    expect(((await rebuiltStatus.json()) as { status: string }).status).toBe("ready");
+
+    const search = await fetch(`${BASE}/api/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ q: "health" }),
+    });
+    const searchBody = (await search.json()) as { results: Array<{ repo: string; path: string; branch: string }> };
+    expect(search.ok).toBe(true);
+    expect(searchBody.results.some((hit) => hit.repo === "acme2/fresh" && hit.path.includes("health") && hit.branch === "i1-health")).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { embedChunks, embedQuery, rankChunks } from "@forge/ai";
+import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
 import type { CodeChunk } from "@forge/shared";
 
 const chunk: CodeChunk = {
@@ -18,6 +18,32 @@ afterEach(() => {
 });
 
 describe("configured embedding provider", () => {
+  it("records a stable non-secret provider identity that changes with model or dimension", () => {
+    vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://user:password@embeddings.example.test/v1?token=private");
+    vi.stubEnv("FORGE_EMBEDDINGS_MODEL", "model-a");
+    vi.stubEnv("FORGE_EMBEDDINGS_DIM", "2");
+    const key = embeddingProviderKey();
+
+    expect(key).toMatch(/^api-[a-f0-9]{64}$/);
+    expect(key).not.toContain("embeddings.example.test");
+    expect(key).not.toContain("password");
+    expect(key).not.toContain("private");
+    expect(embeddingProviderKey()).toBe(key);
+    expect(embeddingProviderModel()).toBe("model-a");
+
+    vi.stubEnv("FORGE_EMBEDDINGS_MODEL", "model-b");
+    expect(embeddingProviderKey()).not.toBe(key);
+    vi.stubEnv("FORGE_EMBEDDINGS_MODEL", "model-a");
+    vi.stubEnv("FORGE_EMBEDDINGS_DIM", "3");
+    expect(embeddingProviderKey()).not.toBe(key);
+  });
+
+  it("uses a stable local provider identity when no API endpoint is configured", () => {
+    vi.stubEnv("FORGE_EMBEDDINGS_URL", "");
+    expect(embeddingProviderKey()).toBe("local-hash-v1");
+    expect(embeddingProviderModel()).toBe("local-hash-v1");
+  });
+
   it("uses the same model and vector space for indexing and queries", async () => {
     vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
     vi.stubEnv("FORGE_EMBEDDINGS_MODEL", "test-model");
@@ -53,8 +79,8 @@ describe("configured embedding provider", () => {
     vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("provider unavailable", { status: 503 })));
 
-    await expect(embedChunks([chunk])).rejects.toThrow("embeddings API 503");
-    await expect(embedQuery("question")).rejects.toThrow("embeddings API 503");
+    await expect(embedChunks([chunk])).rejects.toThrow("embeddings API request failed with status 503");
+    await expect(embedQuery("question")).rejects.toThrow("embeddings API request failed with status 503");
   });
 
   it("rejects vectors that do not match the configured dimension", async () => {

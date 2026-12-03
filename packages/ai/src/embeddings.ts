@@ -1,12 +1,30 @@
 // Embeddings: deterministic local hashing by default, with an optional
 // OpenAI-compatible provider shared by both indexing and query paths.
 
+import { createHash } from "node:crypto";
 import type { CodeChunk } from "@forge/shared";
 
 export const EMBED_DIM = 256;
 
 export interface EmbeddedChunk extends CodeChunk {
   embedding: number[];
+}
+
+/** Stable, non-secret identifier for the active embedding provider/model. */
+export function embeddingProviderKey(): string {
+  if (!process.env.FORGE_EMBEDDINGS_URL) return "local-hash-v1";
+  const configuration = [
+    process.env.FORGE_EMBEDDINGS_URL,
+    process.env.FORGE_EMBEDDINGS_MODEL ?? "",
+    process.env.FORGE_EMBEDDINGS_DIM ?? "",
+  ].join("\n");
+  return `api-${createHash("sha256").update(configuration).digest("hex")}`;
+}
+
+export function embeddingProviderModel(): string | null {
+  return process.env.FORGE_EMBEDDINGS_URL
+    ? (process.env.FORGE_EMBEDDINGS_MODEL ?? null)
+    : "local-hash-v1";
 }
 
 /** Hash a token into a [0, EMBED_DIM) bucket. */
@@ -129,8 +147,9 @@ async function embedViaApi(inputs: string[]): Promise<number[][]> {
         model: process.env.FORGE_EMBEDDINGS_MODEL,
         input: batch,
       }),
+      signal: AbortSignal.timeout(30_000),
     });
-    if (!res.ok) throw new Error(`embeddings API ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw new Error(`embeddings API request failed with status ${res.status}`);
     const data = (await res.json()) as { data?: Array<{ embedding?: unknown; index?: unknown }> };
     if (!Array.isArray(data.data) || data.data.length !== batch.length) {
       throw new Error("embeddings API returned a malformed payload");

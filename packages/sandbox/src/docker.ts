@@ -18,6 +18,7 @@ const WORK_SIZE = "512m";
 const INSTALL_STATUS_FILE = "/tmp/forge-install-status";
 const BUILD_START_FILE = "/tmp/forge-build-start";
 const MAX_CONCURRENT_DOCKER_BUILDS = 2;
+const MAX_INSTALL_ATTEMPTS = 3;
 const NPM_REGISTRY = "https://registry.npmjs.org/";
 // pnpm 9 uses the JavaScript CLI, which runs on the noexec /tmp mount used
 // by the builder. Newer pnpm releases include a native binary that cannot run
@@ -137,6 +138,14 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
     const buildCommand = hasPnpmLock
       ? `${PNPM_COMMAND} rebuild && ${PNPM_COMMAND} run --if-present build`
       : "npm rebuild --offline --no-audit --no-fund && npm run build --if-present";
+    const proxyCertArgs = await proxyCertificateArgs();
+    if (proxyCertArgs.length > 0) {
+      spec.onLog("[sandbox:docker] configured CA mounted for package registry downloads");
+    }
+    const packageInstallEnv = [
+      "NODE_USE_ENV_PROXY=1",
+      ...(proxyCertArgs.length > 0 ? ["npm_config_cafile=/run/forge-proxy-ca.pem"] : []),
+    ].join(" ");
     const installScript = [
       "set +e",
       "cp -R /src/. /work/",
@@ -144,13 +153,13 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
       "if [ \"$copy_status\" -ne 0 ]; then printf '%s\\n' \"$copy_status\" > /tmp/forge-install-status; exit \"$copy_status\"; fi",
       "rm -f /work/.npmrc",
       "cd /work",
-      `${hasPnpmLock ? "NODE_USE_ENV_PROXY=1 " : ""}${installCommand}`,
+      `${packageInstallEnv} ${installCommand}`,
       "install_status=$?",
       "printf '%s\\n' \"$install_status\" > /tmp/forge-install-status",
       "if [ \"$install_status\" -ne 0 ]; then exit \"$install_status\"; fi",
       "echo '[sandbox:docker] dependency download finished; waiting for network isolation'",
       "while [ ! -f /tmp/forge-build-start ]; do sleep 0.2; done",
-      `exec env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY sh -c 'cd /work && ${buildCommand}'`,
+      `exec env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy -u NODE_EXTRA_CA_CERTS -u NODE_USE_ENV_PROXY -u npm_config_cafile sh -c 'cd /work && ${buildCommand}'`,
     ].join("; ");
     const installArgs = [
       "run",
@@ -175,17 +184,30 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
         "-e", "npm_config_manage_package_manager_versions=false",
         "-e", "npm_config_package_manager_strict=false",
       ] : []),
-      ...(await proxyCertificateArgs()),
+      ...proxyCertArgs,
       "node:22-alpine",
       "sh", "-c", installScript,
     ];
     spec.onLog("[sandbox:docker] installing npm dependencies with lifecycle scripts disabled");
     spec.onLog("[sandbox:docker] repository source is read-only during package download; network package requests use registry.npmjs.org");
-    const containerRun = startStreamCommand(installArgs, containerName, spec.onLog);
-    containerStarted = true;
-    const installStatus = await waitForInstallStatus(containerName, containerRun);
-    if (installStatus === null || installStatus !== 0) {
-      return { ...(await containerRun.result), adapter: "docker" };
+    let containerRun: StreamedDockerCommand | undefined;
+    let installStatus: number | null = null;
+    for (let attempt = 1; attempt <= MAX_INSTALL_ATTEMPTS; attempt++) {
+      containerRun = startStreamCommand(installArgs, containerName, spec.onLog);
+      containerStarted = true;
+      installStatus = await waitForInstallStatus(containerName, containerRun);
+      if (installStatus === 0) break;
+
+      const installResult = await containerRun.result;
+      if (attempt < MAX_INSTALL_ATTEMPTS && isTransientInstallNetworkFailure(installResult.output)) {
+        spec.onLog(`[sandbox:docker] temporary package registry TLS/network failure; retrying dependency install (${attempt + 1}/${MAX_INSTALL_ATTEMPTS})`);
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+        continue;
+      }
+      return { ...installResult, adapter: "docker" };
+    }
+    if (!containerRun || installStatus !== 0) {
+      return { ok: false, exitCode: installStatus, durationMs: Date.now() - startedAt, adapter: "docker", output: "dependency installation failed" };
     }
 
     spec.onLog("[sandbox:docker] disconnecting the dependency installer from the network");
@@ -204,6 +226,10 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
     releaseDockerSlot();
   }
+}
+
+function isTransientInstallNetworkFailure(output: string): boolean {
+  return /SELF_SIGNED_CERT_IN_CHAIN|self-signed certificate in certificate chain|UNABLE_TO_VERIFY_LEAF_SIGNATURE|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|socket hang up|request timeout/i.test(output);
 }
 
 async function waitForInstallStatus(containerName: string, command: StreamedDockerCommand): Promise<number | null> {

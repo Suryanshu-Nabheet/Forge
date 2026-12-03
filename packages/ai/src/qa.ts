@@ -3,9 +3,9 @@
 
 import type { QaAnswer } from "@forge/shared";
 import { aiMode } from "./client";
-import { rankChunks, type EmbeddedChunk } from "./embeddings";
+import { rankChunks, rankChunksByVector, type EmbeddedChunk } from "./embeddings";
 
-export async function answerQuestion(question: string, chunks: EmbeddedChunk[]): Promise<QaAnswer> {
+export async function answerQuestion(question: string, chunks: EmbeddedChunk[], queryVector?: number[]): Promise<QaAnswer> {
   if (chunks.length === 0) {
     return {
       question,
@@ -16,7 +16,9 @@ export async function answerQuestion(question: string, chunks: EmbeddedChunk[]):
     };
   }
   const mode = aiMode();
-  const top = await rankChunks(question, chunks, mode === "claude" ? 8 : 5);
+  const top = queryVector
+    ? rankChunksByVector(queryVector, chunks, mode === "claude" ? 8 : 5)
+    : await rankChunks(question, chunks, mode === "claude" ? 8 : 5);
   if (mode === "claude") {
     try {
       return await claudeQa(question, top);
