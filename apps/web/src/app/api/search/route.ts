@@ -6,7 +6,7 @@
 import { NextResponse } from "next/server";
 import { eq, inArray, or, and, desc } from "drizzle-orm";
 import { db, embeddings, repositories, organizations, orgMembers } from "@forge/db";
-import { embedLocal, cosine } from "@forge/ai";
+import { embedQuery, cosine } from "@forge/ai";
 import { currentUser } from "@/server/session";
 import { rankSearchHits } from "@/server/search-results";
 
@@ -97,7 +97,13 @@ export async function POST(req: Request) {
 
   const visFilter = visFilterFor(user);
 
-  const qv = embedLocal(q, null);
+  let qv: number[];
+  try {
+    qv = await embedQuery(q);
+  } catch (error) {
+    console.error("[search] query embedding failed:", error);
+    return NextResponse.json({ error: "semantic search is temporarily unavailable" }, { status: 503 });
+  }
 
   // Stage 1: cheap columns only (path + embedding vector), bounded.
   const candidates = await db
@@ -122,7 +128,7 @@ export async function POST(req: Request) {
   // Stage 2: score in JS (vectors are unit-normalized → dot product), keep
   // the top 20 actual matches. Unrelated zero-score chunks add noise.
   const top = rankSearchHits(
-    candidates.map((r) => ({ ...r, score: cosine(qv, r.embedding) })),
+    candidates.filter((r) => r.embedding.length === qv.length).map((r) => ({ ...r, score: cosine(qv, r.embedding) })),
     20,
   );
 

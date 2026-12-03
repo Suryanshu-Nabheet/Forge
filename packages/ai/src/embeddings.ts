@@ -1,5 +1,5 @@
-// Embeddings: deterministic local hashing embedder (no API required),
-// with Claude embedding API mode wired for when a key is present.
+// Embeddings: deterministic local hashing by default, with an optional
+// OpenAI-compatible provider shared by both indexing and query paths.
 
 import type { CodeChunk } from "@forge/shared";
 
@@ -64,9 +64,9 @@ export function embedLocal(content: string, symbol: string | null): number[] {
 
 /** Cosine similarity (vectors are unit-normalized → dot product). */
 export function cosine(a: number[], b: number[]): number {
+  if (a.length === 0 || a.length !== b.length) return 0;
   let dot = 0;
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) dot += a[i]! * b[i]!;
+  for (let i = 0; i < a.length; i++) dot += a[i]! * b[i]!;
   return dot;
 }
 
@@ -75,36 +75,48 @@ export function cosine(a: number[], b: number[]): number {
  * vendor lock):
  *   1. FORGE_EMBEDDINGS_URL set  → any OpenAI-compatible embeddings
  *      endpoint (OpenAI, Voyage's compatible mode, a self-hosted
- *      Ollama/llama.cpp /v1/embeddings, …). Dimensions are read from
- *      FORGE_EMBEDDINGS_DIM and must match the DB rows.
+ *      Ollama/llama.cpp /v1/embeddings, …). FORGE_EMBEDDINGS_DIM, when set,
+ *      validates the provider's output dimension.
  *   2. Nothing set               → the deterministic local hashing
- *      embedder (256-dim bag-of-words; identical semantics, offline).
- * API failures fall back to local rather than failing the index job.
+ *      embedder (256-dim bag-of-words; offline).
+ * Once an API provider is configured, failures are surfaced instead of
+ * silently mixing its vectors with local vectors in the same index.
  */
 export async function embedChunks(chunks: CodeChunk[]): Promise<EmbeddedChunk[]> {
   if (process.env.FORGE_EMBEDDINGS_URL) {
-    try {
-      return await embedViaApi(chunks);
-    } catch (err) {
-      console.warn("[ai] embedding API failed, using local embedder:", err);
-    }
+    const vectors = await embedViaApi(chunks.map((chunk) => chunk.content));
+    return chunks.map((chunk, index) => ({ ...chunk, embedding: vectors[index]! }));
   }
   return chunks.map((c) => ({ ...c, embedding: embedLocal(c.content, c.symbol) }));
+}
+
+/** Embed a query with the same provider and model used to build the index. */
+export async function embedQuery(text: string): Promise<number[]> {
+  if (!process.env.FORGE_EMBEDDINGS_URL) return embedLocal(text, null);
+  const [vector] = await embedViaApi([text]);
+  if (!vector) throw new Error("embeddings API returned no query vector");
+  return vector;
 }
 
 /**
  * POST {input: string[]} to an OpenAI-compatible embeddings endpoint.
  * Env: FORGE_EMBEDDINGS_URL, FORGE_EMBEDDINGS_MODEL,
- * FORGE_EMBEDDINGS_API_KEY (optional for self-hosted), FORGE_EMBEDDINGS_DIM.
+ * FORGE_EMBEDDINGS_API_KEY (optional for self-hosted), FORGE_EMBEDDINGS_DIM
+ * (optional; validates the output dimension).
  */
-async function embedViaApi(chunks: CodeChunk[]): Promise<EmbeddedChunk[]> {
+async function embedViaApi(inputs: string[]): Promise<number[][]> {
   const url = process.env.FORGE_EMBEDDINGS_URL!;
-  const dim = Number(process.env.FORGE_EMBEDDINGS_DIM ?? 256);
-  const out: EmbeddedChunk[] = [];
+  const configuredDim = process.env.FORGE_EMBEDDINGS_DIM;
+  const expectedDim = configuredDim ? Number(configuredDim) : null;
+  if (expectedDim !== null && (!Number.isSafeInteger(expectedDim) || expectedDim <= 0)) {
+    throw new Error("FORGE_EMBEDDINGS_DIM must be a positive integer");
+  }
+  const out: number[][] = [];
   // Batch modestly: typical endpoints cap request size.
   const BATCH = 64;
-  for (let i = 0; i < chunks.length; i += BATCH) {
-    const batch = chunks.slice(i, i + BATCH);
+  let observedDim = expectedDim;
+  for (let i = 0; i < inputs.length; i += BATCH) {
+    const batch = inputs.slice(i, i + BATCH);
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -115,33 +127,58 @@ async function embedViaApi(chunks: CodeChunk[]): Promise<EmbeddedChunk[]> {
       },
       body: JSON.stringify({
         model: process.env.FORGE_EMBEDDINGS_MODEL,
-        input: batch.map((c) => c.content),
+        input: batch,
       }),
     });
     if (!res.ok) throw new Error(`embeddings API ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const data = (await res.json()) as { data: Array<{ embedding: number[]; index: number }> };
+    const data = (await res.json()) as { data?: Array<{ embedding?: unknown; index?: unknown }> };
     if (!Array.isArray(data.data) || data.data.length !== batch.length) {
       throw new Error("embeddings API returned a malformed payload");
     }
     // Responses may be out of order; re-index by the API's own index field.
-    const byIndex = new Map(data.data.map((d) => [d.index, d.embedding]));
-    for (const [j, c] of batch.entries()) {
-      const vec = byIndex.get(j);
-      if (!vec || vec.length !== dim) throw new Error(`embedding dimension mismatch (expected ${dim})`);
+    const byIndex = new Map<number, number[]>();
+    for (const item of data.data) {
+      if (!Number.isSafeInteger(item.index) || (item.index as number) < 0 || (item.index as number) >= batch.length) {
+        throw new Error("embeddings API returned an invalid vector index");
+      }
+      if (byIndex.has(item.index as number) || !Array.isArray(item.embedding)) {
+        throw new Error("embeddings API returned a malformed payload");
+      }
+      const vector = item.embedding;
+      if (!vector.every((value) => typeof value === "number" && Number.isFinite(value))) {
+        throw new Error("embeddings API returned a non-numeric vector");
+      }
+      if (observedDim === null) observedDim = vector.length;
+      if (vector.length !== observedDim) {
+        throw new Error(`embedding dimension mismatch (expected ${observedDim}, received ${vector.length})`);
+      }
+      byIndex.set(item.index as number, vector);
+    }
+    if (byIndex.size !== batch.length) throw new Error("embeddings API returned a malformed payload");
+    for (let j = 0; j < batch.length; j++) {
+      const vec = byIndex.get(j)!;
       // L2-normalize: the whole stack assumes unit vectors (dot = cosine).
       let norm = 0;
       for (const v of vec) norm += v * v;
-      norm = Math.sqrt(norm) || 1;
-      out.push({ ...c, embedding: vec.map((v) => v / norm) });
+      norm = Math.sqrt(norm);
+      if (!Number.isFinite(norm) || norm === 0) throw new Error("embeddings API returned an empty vector");
+      out.push(vec.map((v) => v / norm));
     }
   }
+  if (inputs.length === 0) return [];
   return out;
 }
 
 /** Rank chunks by similarity to a query. */
 export async function rankChunks(query: string, chunks: EmbeddedChunk[], topK = 8): Promise<EmbeddedChunk[]> {
-  const qv = embedLocal(query, null);
+  const qv = await embedQuery(query);
+  return rankChunksByVector(qv, chunks, topK);
+}
+
+/** Rank against an already embedded query to avoid repeated provider calls. */
+export function rankChunksByVector(qv: number[], chunks: EmbeddedChunk[], topK = 8): EmbeddedChunk[] {
   return chunks
+    .filter((c) => c.embedding.length === qv.length)
     .map((c) => ({ c, score: cosine(qv, c.embedding) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, topK)

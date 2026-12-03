@@ -3,7 +3,7 @@
 
 import type { QaAnswer } from "@forge/shared";
 import { aiMode } from "./client";
-import { rankChunks, embedLocal, cosine, type EmbeddedChunk } from "./embeddings";
+import { rankChunks, type EmbeddedChunk } from "./embeddings";
 
 export async function answerQuestion(question: string, chunks: EmbeddedChunk[]): Promise<QaAnswer> {
   if (chunks.length === 0) {
@@ -15,18 +15,19 @@ export async function answerQuestion(question: string, chunks: EmbeddedChunk[]):
       mode: aiMode(),
     };
   }
-  if (aiMode() === "claude") {
+  const mode = aiMode();
+  const top = await rankChunks(question, chunks, mode === "claude" ? 8 : 5);
+  if (mode === "claude") {
     try {
-      return await claudeQa(question, chunks);
+      return await claudeQa(question, top);
     } catch (err) {
       console.warn("[ai] claude QA failed, falling back to heuristic:", err);
     }
   }
-  return heuristicQa(question, chunks);
+  return heuristicQa(question, top);
 }
 
-function heuristicQa(question: string, chunks: EmbeddedChunk[]): QaAnswer {
-  const top = rankChunksSync(question, chunks, 5);
+function heuristicQa(question: string, top: EmbeddedChunk[]): QaAnswer {
   const citations = top.map((c) => ({
     path: c.path,
     lineStart: c.lineStart,
@@ -51,21 +52,6 @@ function heuristicQa(question: string, chunks: EmbeddedChunk[]): QaAnswer {
   };
 }
 
-function rankChunksSync(query: string, chunks: EmbeddedChunk[], topK: number): EmbeddedChunk[] {
-  // rankChunks is async for API mode; heuristic path can call it sync via local embedder.
-  return rankLocal(query, chunks, topK);
-}
-
-function rankLocal(query: string, chunks: EmbeddedChunk[], topK: number): EmbeddedChunk[] {
-  // direct local ranking (imports at top of file; no require in ESM)
-  const qv = embedLocal(query, null);
-  return chunks
-    .map((c) => ({ c, s: cosine(qv, c.embedding) }))
-    .sort((a, b) => b.s - a.s)
-    .slice(0, topK)
-    .map((x) => x.c);
-}
-
 function firstMeaningfulLines(content: string, maxLines = 4): string {
   const lines = content.split("\n").filter((l) => l.trim().length > 0);
   return lines.slice(0, maxLines).join("\n");
@@ -76,8 +62,7 @@ async function claudeQa(question: string, chunks: EmbeddedChunk[]): Promise<QaAn
   const client = await getClaude();
   if (!client) return heuristicQa(question, chunks);
 
-  const top = await rankChunks(question, chunks, 8);
-  const context = top
+  const context = chunks
     .map((c, i) => `[${i}] ${c.path}:${c.lineStart}-${c.lineEnd}${c.symbol ? ` (${c.symbol})` : ""}\n${c.content.slice(0, 1500)}`)
     .join("\n\n");
 
@@ -99,10 +84,10 @@ ${context}`,
   const citedIdx = new Set<number>();
   for (const m of text.matchAll(/\[(\d+)\]/g)) {
     const n = Number(m[1]);
-    if (Number.isInteger(n) && n >= 0 && n < top.length) citedIdx.add(n);
+    if (Number.isInteger(n) && n >= 0 && n < chunks.length) citedIdx.add(n);
   }
   const citations = [...citedIdx].map((i) => {
-    const c = top[i]!;
+    const c = chunks[i]!;
     return {
       path: c.path,
       lineStart: c.lineStart,

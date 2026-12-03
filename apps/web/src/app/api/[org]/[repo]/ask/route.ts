@@ -23,6 +23,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     .from(embeddings)
     .where(and(eq(embeddings.repoId, r.repoId), eq(embeddings.branch, branch)));
 
-  const answer = await answerQuestion(question, chunks as unknown as EmbeddedChunk[]);
-  return NextResponse.json(answer);
+  try {
+    const answer = await answerQuestion(question, chunks as unknown as EmbeddedChunk[]);
+    return NextResponse.json(answer);
+  } catch (error) {
+    console.error("[ask] query embedding failed:", error);
+    return NextResponse.json({ error: "codebase answers are temporarily unavailable" }, { status: 503 });
+  }
 }

@@ -2,7 +2,7 @@
 
 import type { ImplementationPlan } from "@forge/shared";
 import type { EmbeddedChunk } from "./embeddings";
-import { embedLocal, cosine } from "./embeddings";
+import { embedQuery, rankChunksByVector, cosine } from "./embeddings";
 import { aiMode } from "./client";
 
 export interface PlanInput {
@@ -11,24 +11,26 @@ export interface PlanInput {
 }
 
 export async function generatePlan(input: PlanInput, chunks: EmbeddedChunk[]): Promise<ImplementationPlan> {
+  const query = `${input.title}\n${input.description}`;
+  const queryVector = chunks.length > 0 ? await embedQuery(query) : [];
+  const ranked = rankChunksByVector(queryVector, chunks, 30);
   if (aiMode() === "claude") {
     try {
-      return await claudePlan(input, chunks);
+      return await claudePlan(input, ranked, queryVector);
     } catch (err) {
       console.warn("[ai] claude plan failed, falling back to heuristic:", err);
     }
   }
-  return heuristicPlan(input, chunks);
+  return heuristicPlan(input, chunks, queryVector);
 }
 
-function heuristicPlan(input: PlanInput, chunks: EmbeddedChunk[]): ImplementationPlan {
+function heuristicPlan(input: PlanInput, chunks: EmbeddedChunk[], qv: number[]): ImplementationPlan {
   const slug = slugify(input.title);
   // Rank candidate files by embedding similarity to the intent description,
   // aggregating per path (best chunk score wins, ties broken by frequency).
-  const qv = embedLocal(`${input.title}\n${input.description}`, null);
   const pathScores = new Map<string, { best: number; count: number }>();
   for (const c of chunks) {
-    if (c.kind !== "symbol") continue;
+    if (c.kind !== "symbol" || c.embedding.length !== qv.length) continue;
     const s = cosine(qv, c.embedding);
     const cur = pathScores.get(c.path);
     if (cur) {
@@ -83,10 +85,10 @@ function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "task";
 }
 
-async function claudePlan(input: PlanInput, chunks: EmbeddedChunk[]): Promise<ImplementationPlan> {
+async function claudePlan(input: PlanInput, chunks: EmbeddedChunk[], queryVector: number[]): Promise<ImplementationPlan> {
   const { getClaude, textOf } = await import("./client");
   const client = await getClaude();
-  if (!client) return heuristicPlan(input, chunks);
+  if (!client) return heuristicPlan(input, chunks, queryVector);
 
   const context = chunks
     .slice(0, 30)
