@@ -90,7 +90,9 @@ FORGE_STORAGE_ROOT=./data                        # bare repos (volume in prod)
 FORGE_PORT=3000 · FORGE_SSH_PORT=2222            # listen ports
 ANTHROPIC_API_KEY=…                              # Claude review/QA/plans (else deterministic)
 REDIS_URL=…                                      # shared limiter + SSE fanout (multi-replica)
-FORGE_EMBEDDINGS_URL=…                           # any OpenAI-compatible embeddings endpoint
+FORGE_EMBEDDINGS_URL=…                           # OpenAI-compatible endpoint; index and queries share its model
+FORGE_EMBEDDINGS_MODEL=text-embedding-3-small    # set the provider's model name
+FORGE_EMBEDDINGS_DIM=1536                        # set the returned vector size; omit to infer it
 FORGE_WEBHOOK_EGRESS=public|private-allow|allowlist  # hook egress policy
 ```
 

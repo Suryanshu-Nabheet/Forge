@@ -61,4 +61,17 @@
 - [x] 7.7 Forks (git mirror clone into forker's personal org, lineage table, collision suffixing, lineage shown on both sides)
 - [x] 7.8 Webhooks (tables, CRUD API with write gate, HMAC-SHA256 signed delivery, delivery log, ping/push/pull_request/pr_merged events, hardening: timeout, no redirects, response cap, http(s) only)
 - [x] 7.9 e2e-new-features suite (19 tests) — all four features covered against a real server
-- [x] 7.10 `pnpm typecheck` + `pnpm test` (83 green) + `pnpm build` all green
+- [x] 7.10 `pnpm typecheck`, `pnpm test`, and `pnpm build` green
+
+## Phase 8 — Remaining product readiness
+
+These items are still open; the checked phases above describe implemented features, not a claim that every production use case is finished.
+
+- [ ] 8.1 Secure live PR previews: launch each app in an isolated runtime; route to a short-lived, access-controlled URL; enforce network and resource limits; stop previews on PR close, timeout, or cleanup; test hostile apps and concurrent users.
+- [ ] 8.2 Embedding index lifecycle: record provider/model/dimension per repo and branch; rebuild indexes atomically when configuration changes; detect stale or mixed vectors and show a recovery action.
+- [ ] 8.3 Permission model: define read/write/admin roles, enforce them consistently across pages, APIs, Git HTTP/SSH, and SSE, and document the role matrix. Current policy gives every org member repo write access.
+- [ ] 8.4 Automated browser coverage: add repeatable browser tests for sign-in/2FA, repo setup, PR review/merge, issues, search, settings, and common failure states; include keyboard and narrow-screen checks.
+- [ ] 8.5 Production recovery checks: test backup restoration, interrupted migrations, worker crash/retry, queue recovery, and multi-worker deployments against a production-like setup.
+- [ ] 8.6 Build compatibility: support Yarn/Bun and private registry setups with pinned versions and explicit egress rules, or provide clear actionable UI guidance when a repo cannot be built.
+- [ ] 8.7 Scale search and data views: replace the fixed 2,000-row semantic-search candidate scan with indexed retrieval, and add pagination or cursor loading for growing lists.
+- [ ] 8.8 AI quality checks: keep a representative review/search/triage evaluation set, measure false positives and citation quality, and show which AI mode produced each result.
