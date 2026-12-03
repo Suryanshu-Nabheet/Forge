@@ -6,6 +6,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import pg from "pg";
+import { embedLocal } from "@forge/ai";
 import { adminDsn, testDbDsn } from "./helpers/db";
 import { freePort } from "./free-port";
 import { stopTestServer } from "./server-process";
@@ -180,6 +181,7 @@ describe("first-run demo seed", () => {
         FORGE_PORT: String(PORT),
         FORGE_SSH_PORT: "0",
         ANTHROPIC_API_KEY: "",
+        FORGE_EMBEDDINGS_URL: "",
       }),
       stdio: "ignore",
     });
@@ -242,5 +244,61 @@ describe("first-run demo seed", () => {
       expect(previousContent).toContain("cursor-page-35");
       expect(previousContent).not.toContain("cursor-page-01");
     }
+  });
+
+  it("finds semantic matches beyond the previous 2,000-row scan", async () => {
+    const repo = await db.query<{ id: number }>(`
+      INSERT INTO repositories (org_id, name, visibility, default_branch)
+      SELECT id, 'search-index-fixture', 'public', 'main'
+      FROM organizations WHERE slug = 'acme'
+      RETURNING id
+    `);
+    const repoId = repo.rows[0]!.id;
+    const commitSha = "b".repeat(40);
+    await db.query(
+      `INSERT INTO branches (repo_id, name, commit_sha, is_default) VALUES ($1, 'main', $2, true)`,
+      [repoId, commitSha],
+    );
+    await db.query(
+      `INSERT INTO embedding_indexes (repo_id, branch, commit_sha, provider_key, dimension, status)
+       VALUES ($1, 'main', $2, 'local-hash-v1', 256, 'ready')`,
+      [repoId, commitSha],
+    );
+
+    const query = "locate the unique highlighted needle in the source code";
+    const queryVector = embedLocal(query, null);
+    const arrayLiteral = (vector: number[]) => `{${vector.join(",")}}`;
+    await db.query(`
+      INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, kind, content, embedding)
+      SELECT $1, 'main',
+             CASE WHEN n = 2201 THEN 'semantic/needle.ts' ELSE 'noise/' || n || '.ts' END,
+             1, 1, 'text',
+             CASE WHEN n = 2201 THEN 'unique highlighted needle in source code'
+                  ELSE 'unrelated filler chunk' END,
+             CASE WHEN n = 2201 THEN $2::real[] ELSE $3::real[] END
+      FROM generate_series(1, 2201) AS n
+    `, [repoId, arrayLiteral(queryVector), arrayLiteral(new Array(256).fill(0))]);
+    const plan = await db.query<{ "QUERY PLAN": string }>(`
+      EXPLAIN (COSTS OFF)
+      SELECT id FROM embeddings
+      ORDER BY search_embedding <-> forge_embedding_projection($1::real[])
+      LIMIT 300
+    `, [arrayLiteral(queryVector)]);
+    expect(plan.rows.map((row) => row["QUERY PLAN"]).join("\n")).toContain("emb_search_cube_idx");
+
+    const response = await fetch(`${BASE}/api/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ q: query, repoId }),
+    });
+    const responseBody = await response.text();
+    expect(response.status, responseBody).toBe(200);
+    const result = JSON.parse(responseBody) as {
+      results: Array<{ path: string; score: number }>;
+      scanned: number;
+    };
+    expect(result.results[0]?.path).toBe("semantic/needle.ts");
+    expect(result.results[0]?.score).toBeGreaterThan(0.99);
+    expect(result.scanned).toBeLessThanOrEqual(300);
   });
 });

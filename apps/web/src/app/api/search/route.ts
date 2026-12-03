@@ -1,19 +1,19 @@
 // POST /api/search — global semantic search across repos the caller can read.
-// Cost-bounded: candidates are capped (FORGE_SEARCH_MAX_ROWS, default 2000),
-// content is fetched only for the top-20 matches, and anonymous access is
-// rate-limited per process (authenticated users get the full budget).
+// A GiST cube index retrieves nearby projected vectors; exact cosine scores
+// are calculated for a bounded set of candidates. Content is fetched only for
+// the top-20 matches, and anonymous access is rate-limited per process.
 
 import { NextResponse } from "next/server";
-import { eq, inArray, or, and, desc } from "drizzle-orm";
+import { eq, inArray, or, and, desc, count, sql } from "drizzle-orm";
 import { db, embeddings, embeddingIndexes, branches, repositories, organizations, orgMembers } from "@forge/db";
 import { embedQuery, cosine, embeddingProviderKey } from "@forge/ai";
 import { currentUser } from "@/server/session";
 import { rankSearchHits } from "@/server/search-results";
 
-const configuredMaxCandidates = Number(process.env.FORGE_SEARCH_MAX_ROWS ?? 2000);
-const MAX_CANDIDATES = Number.isSafeInteger(configuredMaxCandidates) && configuredMaxCandidates > 0
-  ? Math.min(configuredMaxCandidates, 10_000)
-  : 2000;
+const configuredNeighbors = Number(process.env.FORGE_SEARCH_NEIGHBORS ?? 300);
+const MAX_NEIGHBORS = Number.isSafeInteger(configuredNeighbors) && configuredNeighbors > 0
+  ? Math.min(configuredNeighbors, 2000)
+  : 300;
 const MAX_ANON_PER_MIN = Number(process.env.FORGE_SEARCH_ANON_PER_MIN ?? 10);
 
 // Tiny in-process limiter for anonymous searches (per-process, like the
@@ -100,41 +100,56 @@ export async function POST(req: Request) {
 
   const visFilter = visFilterFor(user);
   const repoScope = body.repoId ? and(eq(repositories.id, body.repoId), visFilter) : visFilter;
-  const defaultIndexes = await db
-    .select({
+  const providerKey = embeddingProviderKey();
+  const staleIndexFilter = and(
+    sql`${branches.commitSha} IS NOT NULL AND ${branches.commitSha} <> ''`,
+    sql`${embeddingIndexes.status} IS DISTINCT FROM 'queued'`,
+    sql`${embeddingIndexes.status} IS DISTINCT FROM 'indexing'`,
+    or(
+      sql`${embeddingIndexes.status} IS DISTINCT FROM 'ready'`,
+      sql`${embeddingIndexes.providerKey} IS DISTINCT FROM ${providerKey}`,
+      sql`${embeddingIndexes.commitSha} IS DISTINCT FROM ${branches.commitSha}`,
+    ),
+  );
+  const [staleCountRows, staleRows] = await Promise.all([
+    db.select({ total: count() })
+      .from(repositories)
+      .innerJoin(organizations, eq(organizations.id, repositories.orgId))
+      .leftJoin(embeddingIndexes, and(
+        eq(embeddingIndexes.repoId, repositories.id),
+        eq(embeddingIndexes.branch, repositories.defaultBranch),
+      ))
+      .leftJoin(branches, and(
+        eq(branches.repoId, repositories.id),
+        eq(branches.name, repositories.defaultBranch),
+      ))
+      .where(and(repoScope, staleIndexFilter)),
+    db.select({
       orgSlug: organizations.slug,
       repoName: repositories.name,
       branch: repositories.defaultBranch,
-      profileStatus: embeddingIndexes.status,
-      profileCommit: embeddingIndexes.commitSha,
-      providerKey: embeddingIndexes.providerKey,
-      currentCommit: branches.commitSha,
     })
-    .from(repositories)
-    .innerJoin(organizations, eq(organizations.id, repositories.orgId))
-    .leftJoin(embeddingIndexes, and(
-      eq(embeddingIndexes.repoId, repositories.id),
-      eq(embeddingIndexes.branch, repositories.defaultBranch),
-    ))
-    .leftJoin(branches, and(
-      eq(branches.repoId, repositories.id),
-      eq(branches.name, repositories.defaultBranch),
-    ))
-    .where(repoScope)
-    .orderBy(desc(repositories.updatedAt))
-    .limit(MAX_CANDIDATES);
-  const providerKey = embeddingProviderKey();
-  const staleIndexes = defaultIndexes
-    .filter((row) => row.currentCommit && row.profileStatus !== "queued" && row.profileStatus !== "indexing" && (
-      row.profileStatus !== "ready" ||
-      row.providerKey !== providerKey ||
-      row.profileCommit !== row.currentCommit
-    ))
+      .from(repositories)
+      .innerJoin(organizations, eq(organizations.id, repositories.orgId))
+      .leftJoin(embeddingIndexes, and(
+        eq(embeddingIndexes.repoId, repositories.id),
+        eq(embeddingIndexes.branch, repositories.defaultBranch),
+      ))
+      .leftJoin(branches, and(
+        eq(branches.repoId, repositories.id),
+        eq(branches.name, repositories.defaultBranch),
+      ))
+      .where(and(repoScope, staleIndexFilter))
+      .orderBy(desc(repositories.updatedAt))
+      .limit(21),
+  ]);
+  const staleIndexCount = staleCountRows[0]?.total ?? 0;
+  const staleIndexes = staleRows.slice(0, 20)
     .map((row) => ({ repo: `${row.orgSlug}/${row.repoName}`, branch: row.branch }));
   const indexWarning = {
-    staleIndexCount: staleIndexes.length,
-    indexesNeedingRebuild: staleIndexes.slice(0, 20),
-    indexWarningsTruncated: staleIndexes.length > 20 || defaultIndexes.length === MAX_CANDIDATES,
+    staleIndexCount,
+    indexesNeedingRebuild: staleIndexes,
+    indexWarningsTruncated: staleIndexCount > staleIndexes.length,
   };
 
   let qv: number[];
@@ -145,7 +160,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "semantic search is temporarily unavailable" }, { status: 503 });
   }
 
-  // Stage 1: cheap columns only (path + embedding vector), bounded.
+  // Stage 1: GiST nearest-neighbor lookup on a normalized 100-d projection.
+  // Keep original vectors so JS can rerank candidates by exact cosine.
+  const queryVectorLiteral = `{${qv.join(",")}}`;
   const candidates = await db
     .select({
       id: embeddings.id,
@@ -174,8 +191,13 @@ export async function POST(req: Request) {
     ))
     .innerJoin(repositories, eq(repositories.id, embeddings.repoId))
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
-    .where(and(repoScope, eq(embeddings.branch, branches.name)))
-    .limit(MAX_CANDIDATES);
+    .where(and(
+      repoScope,
+      eq(embeddings.branch, branches.name),
+      eq(embeddingIndexes.dimension, qv.length),
+    ))
+    .orderBy(sql`${embeddings.searchEmbedding} <-> forge_embedding_projection(${queryVectorLiteral}::real[])`)
+    .limit(MAX_NEIGHBORS);
 
   // Stage 2: score in JS (vectors are unit-normalized → dot product), keep
   // the top 20 actual matches. Unrelated zero-score chunks add noise.

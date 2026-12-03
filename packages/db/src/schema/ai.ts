@@ -1,6 +1,7 @@
 // AI + jobs tables: embeddings, queue, runs, events, previews, activity.
 
 import {
+  customType,
   pgTable,
   serial,
   text,
@@ -11,10 +12,17 @@ import {
   index,
   primaryKey,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import type { JobType, JobStatus, PreviewStatus } from "@forge/shared";
 import { repositories } from "./repos";
 import { pullRequests } from "./collab";
 import { users } from "./auth";
+
+const cube = customType<{ data: number[]; driverData: string }>({
+  dataType: () => "cube",
+  toDriver: (value) => `(${value.join(",")})`,
+  fromDriver: (value) => value.slice(1, -1).split(",").map(Number),
+});
 
 export const embeddings = pgTable(
   "embeddings",
@@ -31,11 +39,13 @@ export const embeddings = pgTable(
     kind: text("kind").$type<"symbol" | "text">().notNull(),
     content: text("content").notNull(),
     embedding: real("embedding").array().notNull(),
+    searchEmbedding: cube("search_embedding").generatedAlwaysAs(sql`forge_embedding_projection(embedding)`),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("emb_repo_branch_idx").on(t.repoId, t.branch),
     index("emb_path_idx").on(t.repoId, t.path),
+    index("emb_search_cube_idx").using("gist", t.searchEmbedding),
   ],
 );
 

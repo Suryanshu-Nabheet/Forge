@@ -106,6 +106,8 @@ REDIS_URL=…                                      # shared limiter + SSE fanout
 FORGE_EMBEDDINGS_URL=…                           # OpenAI-compatible endpoint; index and queries share its model
 FORGE_EMBEDDINGS_MODEL=text-embedding-3-small    # set the provider's model name
 FORGE_EMBEDDINGS_DIM=1536                        # set the returned vector size; omit to infer it
+FORGE_SEARCH_NEIGHBORS=300                       # indexed candidates reranked by exact cosine (max 2000)
+FORGE_SEARCH_ANON_PER_MIN=10                     # anonymous searches allowed per process per minute
 FORGE_WEBHOOK_EGRESS=public|private-allow|allowlist  # hook egress policy
 ```
 
@@ -121,6 +123,8 @@ export FORGE_EXTERNAL_URL="https://forge.example.com"
 docker compose up -d --build       # app + Postgres 17 + storage volume
 docker compose logs -f web         # migrations apply on boot
 ```
+
+Semantic search migrations enable PostgreSQL's `cube` extension and build a GiST index. The migration also projects existing embeddings, so very large indexes can take longer on first startup. Custom Postgres installations must include the `cube` extension package.
 
 - **Probes**: liveness `GET /healthz`, readiness `GET /healthz/ready` (503 while draining — load balancers stop routing).
 - **Topology**: one app replica + optional standalone workers (`pnpm worker`) with a **shared storage volume**. Set `REDIS_URL` and the login limiter + live-log fanout become replica-shared.
