@@ -6,7 +6,7 @@
 import { NextResponse } from "next/server";
 import { eq, inArray, or, and, desc, count, sql } from "drizzle-orm";
 import { db, embeddings, embeddingIndexes, branches, repositories, organizations, orgMembers } from "@forge/db";
-import { embedQuery, cosine, embeddingProviderKey } from "@forge/ai";
+import { embedQuery, cosine, embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
 import { currentUser } from "@/server/session";
 import { rankSearchHits } from "@/server/search-results";
 
@@ -218,6 +218,8 @@ export async function POST(req: Request) {
   const contentById = new Map(contents.map((c) => [c.id, c.content]));
 
   return NextResponse.json({
+    mode: "semantic",
+    embeddingModel: embeddingProviderModel() ?? "configured provider",
     results: top.map((r) => ({
       repo: `${r.orgSlug}/${r.repoName}`,
       path: r.path,

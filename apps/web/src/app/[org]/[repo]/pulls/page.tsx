@@ -50,7 +50,7 @@ export default async function PullsPage({ params, searchParams }: {
               )}
               <span className="flex-1" />
               {p.riskScore !== null && (
-                <span className={`text-xs mono ${prRiskColor(p.riskScore)}`}>risk {Math.round(p.riskScore)}</span>
+                <span className={`text-xs mono ${prRiskColor(p.riskScore)}`}>risk {Math.round(p.riskScore)} · {p.reviewMode ?? "mode not recorded"}</span>
               )}
               <span className="text-xs text-[var(--text-dim)] mono">{p.headBranch} → {p.baseBranch}</span>
             </div>

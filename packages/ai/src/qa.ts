@@ -3,7 +3,12 @@
 
 import type { QaAnswer } from "@forge/shared";
 import { aiMode } from "./client";
-import { rankChunks, rankChunksByVector, type EmbeddedChunk } from "./embeddings";
+import { cosine, embedQuery, rankChunksByVector, type EmbeddedChunk } from "./embeddings";
+
+// The local hash embedder can assign a small positive similarity to unrelated
+// text. Requiring a modest minimum keeps weak matches out of answers and
+// citations while still allowing loosely phrased relevant code to match.
+const MIN_QA_RELEVANCE = 0.08;
 
 export async function answerQuestion(question: string, chunks: EmbeddedChunk[], queryVector?: number[]): Promise<QaAnswer> {
   if (chunks.length === 0) {
@@ -12,13 +17,23 @@ export async function answerQuestion(question: string, chunks: EmbeddedChunk[], 
       answer: "This repository hasn't been indexed yet (no chunks found). Push some code and try again.",
       citations: [],
       confidence: 0,
-      mode: aiMode(),
+      // No model was called for an empty index, even if a Claude key exists.
+      mode: "heuristic",
     };
   }
   const mode = aiMode();
-  const top = queryVector
-    ? rankChunksByVector(queryVector, chunks, mode === "claude" ? 8 : 5)
-    : await rankChunks(question, chunks, mode === "claude" ? 8 : 5);
+  const vector = queryVector ?? await embedQuery(question);
+  const top = rankChunksByVector(vector, chunks, mode === "claude" ? 8 : 5)
+    .filter((chunk) => cosine(vector, chunk.embedding) >= MIN_QA_RELEVANCE);
+  if (top.length === 0) {
+    return {
+      question,
+      answer: "No relevant indexed code was found for that question. Try different wording or rebuild the repository index.",
+      citations: [],
+      confidence: 0,
+      mode: "heuristic",
+    };
+  }
   if (mode === "claude") {
     try {
       return await claudeQa(question, top);

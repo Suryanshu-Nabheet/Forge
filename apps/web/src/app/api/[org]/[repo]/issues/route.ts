@@ -23,13 +23,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   // deterministically (security/bug/perf/… keyword triage). User-provided
   // labels always win; this only fills the empty case.
   let labels: string[] = [];
+  let triageMode: "heuristic" | "manual" | "none" = "heuristic";
   if (Array.isArray(body.labels)) {
+    triageMode = "manual";
     labels = [...new Set(body.labels.map((l) => String(l).trim()).filter(Boolean))].slice(0, 10);
   } else if (title) {
     try {
       const { triageLabels } = await import("@forge/ai");
       labels = triageLabels(title, body.description ?? "");
-    } catch { /* triage is best-effort */ }
+    } catch { triageMode = "none"; /* triage is best-effort */ }
   }
   // Retry on unique-number conflicts from concurrent creates (mirrors the
   // PR-number retry in the post-receive handler).
@@ -49,6 +51,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
           description: body.description ?? null,
           kind,
           labels,
+          triageMode,
         })
         .returning({ id: intents.id, number: intents.number });
     } catch (err) {
@@ -95,5 +98,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     data: { title, number: intent.number },
   });
 
-  return NextResponse.json({ id: intent.id, number: intent.number });
+  return NextResponse.json({ id: intent.id, number: intent.number, labels, triageMode });
 }

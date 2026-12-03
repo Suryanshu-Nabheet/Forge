@@ -48,6 +48,9 @@ export default async function IssuesPage({ params, searchParams }: {
               </span>
               <span className={`text-xs ${STATUS_STYLE[i.status] ?? ""}`}>● {i.status}</span>
               {i.hasPlan && <span className="text-xs text-[var(--accent)]">✦ has plan</span>}
+              <span className="text-xs text-[var(--text-faint)]">
+                {i.triageMode === null ? "triage source not recorded" : i.triageMode === "none" ? "triage unavailable" : `${i.triageMode} triage`}
+              </span>
               {i.branchName && <span className="text-xs mono text-[var(--text-dim)]">{i.branchName}</span>}
               <span className="flex-1" />
               {i.labels.map((l) => (

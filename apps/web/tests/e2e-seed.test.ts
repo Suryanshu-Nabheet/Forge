@@ -294,9 +294,13 @@ describe("first-run demo seed", () => {
     const responseBody = await response.text();
     expect(response.status, responseBody).toBe(200);
     const result = JSON.parse(responseBody) as {
+      mode: string;
+      embeddingModel: string;
       results: Array<{ path: string; score: number }>;
       scanned: number;
     };
+    expect(result.mode).toBe("semantic");
+    expect(result.embeddingModel).toBe("local-hash-v1");
     expect(result.results[0]?.path).toBe("semantic/needle.ts");
     expect(result.results[0]?.score).toBeGreaterThan(0.99);
     expect(result.scanned).toBeLessThanOrEqual(300);

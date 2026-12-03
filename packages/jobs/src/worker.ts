@@ -378,6 +378,7 @@ async function runPrReviewInner(payload: { repoId: number; prId: number }, runId
   await db.update(pullRequests).set({
     riskScore: analysis.riskScore,
     riskSummary: analysis.summary,
+    reviewMode: analysis.mode,
     updatedAt: new Date(),
   }).where(eq(pullRequests.id, pr.id));
 

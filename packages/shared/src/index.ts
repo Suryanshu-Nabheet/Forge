@@ -149,6 +149,7 @@ export interface PrSummary {
   headBranch: string;
   riskScore: number | null;
   riskSummary: string | null;
+  reviewMode: "claude" | "heuristic" | null;
   authorHandle: string;
   authorName: string;
   createdAt: string;
@@ -164,6 +165,7 @@ export interface IntentSummary {
   kind: IntentKind;
   authorHandle: string;
   labels: string[];
+  triageMode: "heuristic" | "manual" | "none" | null;
   branchName: string | null;
   linkedPrId: number | null;
   hasPlan: boolean;

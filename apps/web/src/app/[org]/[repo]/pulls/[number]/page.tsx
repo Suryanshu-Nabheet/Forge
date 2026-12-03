@@ -81,7 +81,7 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         <div className="card p-4 mb-4 flex items-center gap-4">
           <div className={`text-2xl font-bold mono ${prRiskColor(pr.riskScore)}`}>{Math.round(pr.riskScore)}</div>
           <div className="flex-1">
-            <div className="text-[13px] font-medium">Autonomous review · risk {riskLabel(pr.riskScore)}</div>
+            <div className="text-[13px] font-medium">Autonomous review · {pr.reviewMode ? `${pr.reviewMode} mode` : "mode not recorded"} · risk {riskLabel(pr.riskScore)}</div>
             <div className="text-[13px] text-[var(--text-dim)]">{pr.riskSummary}</div>
           </div>
         </div>

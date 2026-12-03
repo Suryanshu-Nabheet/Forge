@@ -62,7 +62,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
         </div>
       )}
       <div className="text-[13px] text-[var(--text-dim)] mb-4">
-        {intent.status} · {intent.kind} · branch {intent.branchName ?? "—"}
+        {intent.status} · {intent.kind} · {intent.triageMode === null ? "triage source not recorded" : intent.triageMode === "none" ? "triage unavailable" : `${intent.triageMode} triage`} · branch {intent.branchName ?? "—"}
         {linkedPrRow && (
           <> · <a className="text-[var(--accent)]" href={`/${org}/${repo}/pulls/${linkedPrRow.number}`}>PR #{linkedPrRow.number}</a></>
         )}

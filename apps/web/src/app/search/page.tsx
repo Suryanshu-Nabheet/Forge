@@ -19,6 +19,7 @@ export default function SearchPage() {
   const [results, setResults] = useState<GroupedSearchHit[] | null>(null);
   const [indexWarnings, setIndexWarnings] = useState<IndexWarning[]>([]);
   const [staleIndexCount, setStaleIndexCount] = useState(0);
+  const [retrievalInfo, setRetrievalInfo] = useState<string | null>(null);
   const [matches, setMatches] = useState<GrepMatch[] | null>(null);
   const [matchRepo, setMatchRepo] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -40,12 +41,16 @@ export default function SearchPage() {
           results?: SearchHit[];
           indexesNeedingRebuild?: IndexWarning[];
           staleIndexCount?: number;
+          mode?: string;
+          embeddingModel?: string;
+          scanned?: number;
           error?: string;
         };
         if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
         setResults(groupSearchHits(data.results ?? []));
         setIndexWarnings(data.indexesNeedingRebuild ?? []);
         setStaleIndexCount(data.staleIndexCount ?? 0);
+        setRetrievalInfo(`${data.mode === "semantic" ? "Semantic" : "Search"} · ${data.embeddingModel ?? "model unknown"} · ${data.scanned ?? 0} candidates`);
         setMatches(null);
       } else {
         // Literal/regex search runs across the repos in the palette scope;
@@ -67,6 +72,7 @@ export default function SearchPage() {
         setMatches(data.matches ?? []);
         setIndexWarnings([]);
         setStaleIndexCount(0);
+        setRetrievalInfo(`Literal${isRegex ? " regex" : " text"} search`);
         setMatchRepo(data.repo ?? null);
         setTruncated(Boolean(data.truncated));
         setResults(null);
@@ -85,11 +91,11 @@ export default function SearchPage() {
         <div className="flex gap-1 text-[13px]">
           <button
             className={`btn px-3 py-1 text-xs ${mode === "semantic" ? "btn-primary" : ""}`}
-            onClick={() => { setMode("semantic"); setResults(null); setMatches(null); }}
+            onClick={() => { setMode("semantic"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
           >semantic</button>
           <button
             className={`btn px-3 py-1 text-xs ${mode === "literal" ? "btn-primary" : ""}`}
-            onClick={() => { setMode("literal"); setResults(null); setMatches(null); }}
+            onClick={() => { setMode("literal"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
           >literal / regex</button>
         </div>
       </div>
@@ -114,6 +120,7 @@ export default function SearchPage() {
       )}
 
       {error && <div className="text-[13px] text-[var(--red)] mb-3">{error}</div>}
+      {retrievalInfo && <div className="text-xs text-[var(--text-faint)] mb-3" role="status">{retrievalInfo}</div>}
 
       {mode === "semantic" && staleIndexCount > 0 && (
         <div className="card p-4 mb-4" role="status">

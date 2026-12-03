@@ -127,7 +127,6 @@ function missingTests(diff: DiffFile[]): string[] {
 
 export function heuristicReview(diff: DiffFile[]): ReviewAnalysis {
   const findings: ReviewFinding[] = [];
-  const mode = aiMode();
 
   for (const file of diff) {
     if (file.isBinary) continue;
@@ -192,7 +191,7 @@ export function heuristicReview(diff: DiffFile[]): ReviewAnalysis {
       : `${unique.length} finding${unique.length === 1 ? "" : "s"}: ${criticals} critical, ${unique.filter((f) => f.severity === "warning").length} warning. ` +
         (criticals > 0 ? "Block until criticals are resolved." : "Non-blocking observations.");
 
-  return { summary, riskScore, findings: unique, missingTestsFor: missing, mode };
+  return { summary, riskScore, findings: unique, missingTestsFor: missing, mode: "heuristic" };
 }
 
 // ---------- claude mode ----------
@@ -281,7 +280,7 @@ function renderDiffForPrompt(diff: DiffFile[]): string {
 
 const LABEL_RULES: Array<{ label: string; test: RegExp }> = [
   { label: "security", test: /\b(security|vulnerab(?:le|ility)|cve|exploit|xss|csrf|injection|auth(?:oriz|ent)(?:ation|ed)?|privilege|secret|leak)\b/i },
-  { label: "bug", test: /\b(bug|crash(?:es)?|error|failing|broken|regression|exception|panic|500|npe|null pointer)\b/i },
+  { label: "bug", test: /\b(bug|crash(?:es)?|error|failing|broken|regression|exception|panic|timeout|timed out|500|npe|null pointer)\b/i },
   { label: "performance", test: /\b(slow|performance|latency|timeout|optimiz\w*|memory leak|throughput)\b/i },
   { label: "feature", test: /\b(feature|add support|implement|new command|would be nice|request:|rfc)\b/i },
   { label: "documentation", test: /\b(docs?|documentation|readme|comment|example)\b/i },

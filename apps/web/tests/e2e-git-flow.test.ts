@@ -19,7 +19,8 @@ const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB ?? "forge_test";
 const ROOT = process.cwd();
-const DATA = path.join(ROOT, "data-test");
+const DATA = path.join(ROOT, `data-git-flow-test-${process.pid}`);
+const NEXT_DIST = `.next-git-flow-test-${process.pid}`;
 const HOOK_TOKEN = "git-flow-hook-token";
 
 let server: ReturnType<typeof spawn> | null = null;
@@ -123,7 +124,10 @@ beforeAll(async () => {
       FORGE_SSH_PORT: "0",
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
+      FORGE_NEXT_DIST_DIR: NEXT_DIST,
       FORGE_HOOK_TOKEN: HOOK_TOKEN,
+      ANTHROPIC_API_KEY: "",
+      FORGE_EMBEDDINGS_URL: "",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -139,6 +143,7 @@ afterAll(async () => {
   await stopTestServer(server);
   if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
   await rm(DATA, { recursive: true, force: true }).catch(() => {});
+  await rm(path.join(ROOT, NEXT_DIST), { recursive: true, force: true }).catch(() => {});
   await db.end().catch(() => {});
 });
 
@@ -179,7 +184,8 @@ describe("git over HTTP", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ orgSlug: "acme2", name: "fresh", visibility: "public" }),
     });
-    expect(res.ok).toBe(true);
+    const responseBody = await res.text();
+    expect(res.ok, responseBody).toBe(true);
 
     freshDir = path.join(work, "fresh");
     await git(["clone", `${BASE}/git/acme2/fresh.git`, freshDir]);
@@ -197,10 +203,24 @@ describe("git over HTTP", () => {
     const res = await sfetch(`/api/acme2/fresh/issues`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "Add health endpoint", description: "liveness probe", kind: "intent" }),
+      body: JSON.stringify({ title: "Add support for health endpoint", description: "liveness probe", kind: "intent" }),
     });
-    const data = (await res.json()) as { number: number };
+    const data = (await res.json()) as { number: number; labels: string[]; triageMode: string };
     expect(data.number).toBe(1);
+    expect(data.labels).toContain("feature");
+    expect(data.triageMode).toBe("heuristic");
+    const issuePage = await sfetch(`/acme2/fresh/issues/${data.number}`);
+    expect(await issuePage.text()).toContain("heuristic triage");
+
+    const manual = await sfetch(`/api/acme2/fresh/issues`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Manual label review", labels: ["custom"] }),
+    });
+    const manualData = (await manual.json()) as { number: number; labels: string[]; triageMode: string };
+    expect(manualData).toMatchObject({ number: 2, labels: ["custom"], triageMode: "manual" });
+    const manualPage = await sfetch(`/acme2/fresh/issues/${manualData.number}`);
+    expect(await manualPage.text()).toContain("manual triage");
   });
 
   it("pushes an intent branch and auto-opens a PR with review + preview", async () => {
@@ -226,6 +246,10 @@ describe("git over HTTP", () => {
 
     // Worker ran the review + preview jobs for the PR
     await waitJobCount("pr_review", 1);
+    const reviewedPr = await db.query<{ review_mode: string | null }>(
+      `SELECT review_mode FROM pull_requests WHERE head_branch = 'i1-health'`,
+    );
+    expect(reviewedPr.rows[0]?.review_mode).toBe("heuristic");
     const rc = await db.query(`SELECT count(*)::int AS n FROM review_comments`);
     expect((rc.rows[0] as { n: number }).n).toBeGreaterThan(0);
 
@@ -262,6 +286,7 @@ describe("git over HTTP", () => {
     await db.query(`UPDATE previews SET status = 'running' WHERE id = $1`, [preview.id]);
     const prPage = await fetch(`${BASE}/acme2/fresh/pulls/${pr.number}`);
     const prHtml = await prPage.text();
+    expect(prHtml).toContain("heuristic mode");
     expect(prHtml).toContain("Build check");
     expect(prHtml).toContain("succeeded");
     expect(prHtml).toContain("does not start a live app preview");
@@ -439,9 +464,10 @@ describe("semantic index + Q&A", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question: "where is health defined?", branch: "i1-health" }),
     });
-    const qa = (await res.json()) as { answer: string; citations: Array<{ path: string }> };
+    const qa = (await res.json()) as { answer: string; mode: string; citations: Array<{ path: string }> };
     expect(qa.citations.length).toBeGreaterThan(0);
     expect(qa.citations.some((c) => c.path.includes("health"))).toBe(true);
+    expect(qa.mode).toBe("heuristic");
 
     const statusRes = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
     const indexStatus = (await statusRes.json()) as {
