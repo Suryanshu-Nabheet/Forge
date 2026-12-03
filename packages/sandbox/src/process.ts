@@ -4,6 +4,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { extractArchive, sandboxDirFor } from "@forge/git";
+import { buildCompatibilityGuidance } from "./guidance";
 import { scanPackageJson } from "./scanner";
 import { catFileText, revParse } from "@forge/git";
 
@@ -69,20 +70,22 @@ export async function runProcessBuild(spec: BuildSpec): Promise<BuildResult> {
     const hasPackageJson = pkgRaw !== null;
     const hasDockerfile = await fileExists(path.join(dir, "Dockerfile"));
     if (hasDockerfile) {
-      spec.onLog("[sandbox] BLOCKED: Docker is unavailable; Dockerfile builds are disabled");
-      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "process", output: "Dockerfile requires Docker adapter" };
+      const message = buildCompatibilityGuidance({ kind: "dockerfile" });
+      spec.onLog(`[sandbox] BLOCKED: Docker is unavailable; ${message}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "process", output: message };
     } else if (hasPackageJson) {
       // A child process on the Forge host is not a security boundary. Even
       // with a scrubbed environment, repository build scripts can read files,
       // consume host resources, and make network requests. Only the Docker
       // adapter may execute repository-controlled code.
-      spec.onLog("[sandbox] BLOCKED: Docker is unavailable; host process builds are disabled for untrusted repositories");
+      const message = buildCompatibilityGuidance({ kind: "docker-unavailable" });
+      spec.onLog(`[sandbox] BLOCKED: Docker is unavailable; host process builds are disabled for untrusted repositories. ${message}`);
       return {
         ok: false,
         exitCode: null,
         durationMs: Date.now() - startedAt,
         adapter: "process",
-        output: "isolated build unavailable: Docker is required",
+        output: message,
       };
     } else {
       spec.onLog("[sandbox] no build config detected — nothing to do");

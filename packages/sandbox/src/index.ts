@@ -4,6 +4,7 @@ import { runProcessBuild, type BuildSpec, type BuildResult } from "./process";
 import { runDockerBuild, dockerSandboxAvailable } from "./docker";
 
 export type { BuildSpec, BuildResult };
+export { buildCompatibilityGuidance } from "./guidance";
 export { scanPackageJson, scanNpmInstallSources, scanPnpmInstallSources } from "./scanner";
 export { runProcessBuild } from "./process";
 export { runDockerBuild, dockerSandboxAvailable } from "./docker";

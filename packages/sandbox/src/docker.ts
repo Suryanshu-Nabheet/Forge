@@ -8,6 +8,7 @@ import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { extractArchive, sandboxDirFor } from "@forge/git";
 import { scanNpmInstallSources, scanPackageJson, scanPnpmInstallSources } from "./scanner";
+import { buildCompatibilityGuidance } from "./guidance";
 import { revParse, catFileText } from "@forge/git";
 import type { BuildSpec, BuildResult } from "./process";
 
@@ -75,8 +76,9 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
     }
 
     if (hasDockerfile) {
-      spec.onLog("[sandbox:docker] BLOCKED: repository Dockerfiles are not built through the host Docker daemon");
-      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: "Dockerfile builds are disabled" };
+      const message = buildCompatibilityGuidance({ kind: "dockerfile" });
+      spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
     }
 
     // Prescan repository scripts and dependency URLs before any package-manager
@@ -92,20 +94,20 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: scan.reason ?? "blocked" };
     }
 
-    const npmLock = await lockfileName(workDir);
-    const hasPnpmLock = await fileExists(path.join(workDir, "pnpm-lock.yaml"));
-    const unsupportedLock = await unsupportedLockfileName(workDir);
+    const lockFiles = await lockfileNames(workDir);
+    if (lockFiles.length > 1) {
+      const message = buildCompatibilityGuidance({ kind: "multiple-lockfiles", lockfiles: lockFiles });
+      spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
+    }
+    const lockName = lockFiles[0] ?? null;
+    const unsupportedLock = lockName && ["yarn.lock", "bun.lock", "bun.lockb"].includes(lockName) ? lockName : null;
     if (unsupportedLock) {
-      const message = `build runner supports npm and pnpm lockfiles; found unsupported ${unsupportedLock}`;
+      const message = buildCompatibilityGuidance({ kind: "unsupported-lockfile", lockfile: unsupportedLock });
       spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
     }
-    if (npmLock && hasPnpmLock) {
-      const message = "multiple package-manager lockfiles found; keep only one lockfile";
-      spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
-      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
-    }
-    const lockName = hasPnpmLock ? "pnpm-lock.yaml" : npmLock;
+    const hasPnpmLock = lockName === "pnpm-lock.yaml";
     const lockRaw = lockName ? await fileAtCommit(spec.gitDir, spec.commitSha, lockName, 10 * 1024 * 1024) : null;
     if (lockName && !lockRaw) {
       const message = `${hasPnpmLock ? "pnpm" : "npm"} lockfile is too large or could not be read`;
@@ -113,16 +115,20 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: `${hasPnpmLock ? "pnpm" : "npm"} lockfile could not be read safely` };
     }
     const packageSources = await packageJsonSourcesIn(workDir);
-    if (!packageSources.ok) {
+    if ("reason" in packageSources) {
       spec.onLog(`[sandbox:docker] BLOCKED: ${packageSources.reason}`);
       return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: packageSources.reason };
     }
     const sourceScan = hasPnpmLock
       ? scanPnpmInstallSources(pkgRaw, lockRaw, packageSources.sources)
       : scanNpmInstallSources(pkgRaw, lockRaw, packageSources.sources);
-    if (!sourceScan.ok) {
-      spec.onLog(`[sandbox:docker] BLOCKED: ${sourceScan.reason}`);
-      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: sourceScan.reason ?? "blocked" };
+    if ("reason" in sourceScan) {
+      const reason = sourceScan.reason ?? "dependency source could not be verified";
+      const message = /registry\.npmjs\.org|git or ssh dependency source/i.test(reason)
+        ? buildCompatibilityGuidance({ kind: "private-or-git-dependency", reason })
+        : reason;
+      spec.onLog(`[sandbox:docker] BLOCKED: ${message}`);
+      return { ok: false, exitCode: null, durationMs: Date.now() - startedAt, adapter: "docker", output: message };
     }
 
     if (hasPnpmLock) {
@@ -260,17 +266,13 @@ async function proxyCertificateArgs(): Promise<string[]> {
   ];
 }
 
-async function lockfileName(workDir: string): Promise<string | null> {
-  if (await fileExists(path.join(workDir, "npm-shrinkwrap.json"))) return "npm-shrinkwrap.json";
-  if (await fileExists(path.join(workDir, "package-lock.json"))) return "package-lock.json";
-  return null;
-}
-
-async function unsupportedLockfileName(workDir: string): Promise<string | null> {
-  for (const name of ["yarn.lock", "bun.lock", "bun.lockb"]) {
-    if (await fileExists(path.join(workDir, name))) return name;
+async function lockfileNames(workDir: string): Promise<string[]> {
+  const names = ["npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];
+  const present: string[] = [];
+  for (const name of names) {
+    if (await fileExists(path.join(workDir, name))) present.push(name);
   }
-  return null;
+  return present;
 }
 
 async function packageJsonSourcesIn(root: string): Promise<{ ok: true; sources: Array<{ raw: string; relativeDepth: number }> } | { ok: false; reason: string }> {
