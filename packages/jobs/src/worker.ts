@@ -114,11 +114,51 @@ async function janitor(): Promise<void> {
     DELETE FROM activities
     WHERE id < (SELECT coalesce(max(id), 0) - 1000000 FROM activities)
   `);
+  await reapPreviewRuntimes();
   // Preview rows accumulate per build; keep 90 days.
   await db.execute(sql`
     DELETE FROM previews
     WHERE started_at < now() - interval '90 days'
   `);
+}
+
+/** Stop Docker preview resources after expiry, PR closure, or row deletion. */
+async function reapPreviewRuntimes(): Promise<void> {
+  const query = await db.execute(sql`
+    SELECT p.id, p.status, p.started_at AS "startedAt", p.expires_at AS "expiresAt", pr.status AS "prStatus"
+    FROM previews p
+    LEFT JOIN pull_requests pr ON pr.id = p.pr_id
+    WHERE p.status IN ('building', 'running')
+  `);
+  const now = Date.now();
+  const activeIds: number[] = [];
+  const expired: Array<{ id: number; status: "building" | "running" }> = [];
+
+  for (const value of query.rows as Array<{ id: number; status: "building" | "running"; startedAt: Date | string; expiresAt: Date | string | null; prStatus: string | null }>) {
+    const id = Number(value.id);
+    const startedAt = new Date(value.startedAt).getTime();
+    const expiresAt = value.expiresAt === null ? null : new Date(value.expiresAt).getTime();
+    const hasOpenPr = value.prStatus === "open";
+    const shouldKeep = value.status === "building"
+      ? hasOpenPr && Number.isFinite(startedAt) && now - startedAt < 2 * 60 * 60_000
+      : hasOpenPr && expiresAt !== null && Number.isFinite(expiresAt) && expiresAt > now;
+    if (shouldKeep) activeIds.push(id);
+    else expired.push({ id, status: value.status });
+  }
+
+  const { dockerSandboxAvailable, reapDockerPreviews, stopDockerPreview } = await import("@forge/sandbox");
+  if (!(await dockerSandboxAvailable())) return;
+
+  for (const preview of expired) {
+    await stopDockerPreview(preview.id);
+    await db.update(previews).set({
+      status: preview.status === "building" ? "failed" : "exited",
+      url: null,
+      expiresAt: null,
+      finishedAt: new Date(),
+    }).where(eq(previews.id, preview.id));
+  }
+  await reapDockerPreviews(activeIds);
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -700,7 +740,7 @@ async function runPreviewBuild(payload: { repoId: number; prId: number; commitSh
   }
 
   const gitDir = repoGitDir(repo.slug, repo.name);
-  const { runSandboxBuild } = await import("@forge/sandbox");
+  const { runSandboxBuild, runSandboxPreview } = await import("@forge/sandbox");
   const [preview] = await db.insert(previews).values({
     repoId: payload.repoId,
     prId: payload.prId,
@@ -710,22 +750,58 @@ async function runPreviewBuild(payload: { repoId: number; prId: number; commitSh
   }).returning({ id: previews.id });
   if (!preview) throw new Error("preview insert failed");
 
+  const packageBlob = await revParse(gitDir, `${payload.commitSha}:package.json`).catch(() => null);
+  const packageRaw = packageBlob ? await catFileText(gitDir, packageBlob, 256 * 1024).catch(() => null) : null;
+  let hasStartScript = false;
+  try {
+    const manifest = JSON.parse(packageRaw ?? "null") as { scripts?: Record<string, unknown> } | null;
+    hasStartScript = typeof manifest?.scripts?.start === "string" && Boolean(manifest.scripts.start.trim());
+  } catch {
+    // The build adapter will report an invalid manifest with its normal guidance.
+  }
+
   let logWrites = Promise.resolve();
-  const result = await runSandboxBuild({
+  const buildSpec = {
     gitDir,
     commitSha: payload.commitSha,
     previewId: preview.id,
-    onLog: (line) => {
+    onLog: (line: string) => {
       logWrites = logWrites.then(() => logEvent(runId, "info", line, prRef)).catch(() => {});
     },
-  });
+  };
+  type BuildResult = Awaited<ReturnType<typeof runSandboxBuild>>;
+  type PreviewResult = Awaited<ReturnType<typeof runSandboxPreview>>;
+  let result: BuildResult | PreviewResult;
+  try {
+    result = hasStartScript
+      ? await runSandboxPreview(buildSpec)
+      : await runSandboxBuild(buildSpec);
+  } catch (err) {
+    await logWrites;
+    await db.update(previews).set({ status: "failed", url: null, expiresAt: null, finishedAt: new Date() })
+      .where(eq(previews.id, preview.id));
+    throw err;
+  }
   await logWrites;
+  const liveUrl = "url" in result ? result.url ?? null : null;
+  const expiresAt = "expiresAt" in result ? result.expiresAt ?? null : null;
+  const currentPr = (await db.select({ status: pullRequests.status }).from(pullRequests)
+    .where(eq(pullRequests.id, prBase.id)).limit(1))[0];
+  if (liveUrl && currentPr?.status !== "open") {
+    const { stopDockerPreview } = await import("@forge/sandbox");
+    await stopDockerPreview(preview.id);
+  }
+  const closedDuringBuild = Boolean(liveUrl && currentPr?.status !== "open");
+  const status = closedDuringBuild ? "exited" : result.ok ? (liveUrl ? "running" : "succeeded") : "failed";
   await db.update(previews).set({
-    status: result.ok ? "succeeded" : "failed",
+    status,
     exitCode: result.exitCode ?? null,
     durationMs: result.durationMs,
     finishedAt: new Date(),
     adapter: result.adapter,
+    url: closedDuringBuild ? null : liveUrl,
+    expiresAt: closedDuringBuild ? null : expiresAt,
   }).where(eq(previews.id, preview.id));
-  return { ok: result.ok, exitCode: result.exitCode, adapter: result.adapter };
+  ssePublish(`${prRef.org}/${prRef.repo}/pr-${prRef.number}`, "preview", { previewId: preview.id, status });
+  return { ok: result.ok, exitCode: result.exitCode, adapter: result.adapter, status, live: Boolean(liveUrl) };
 }

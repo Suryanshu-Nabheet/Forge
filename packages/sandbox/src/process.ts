@@ -12,6 +12,9 @@ export interface BuildSpec {
   gitDir: string;
   commitSha: string;
   previewId?: number;
+  /** Keep a bounded Docker workspace volume mounted for a live runtime. */
+  preserveWorkspace?: boolean;
+  workspaceVolume?: string;
   onLog: (line: string) => void;
 }
 
@@ -21,6 +24,8 @@ export interface BuildResult {
   durationMs: number;
   adapter: "process" | "docker";
   output: string;
+  workspaceVolume?: string;
+  keeperName?: string;
 }
 
 const MAX_CONCURRENT = 4;

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db, pullRequests, activities, intents } from "@forge/db";
 import { requireWritableRepo } from "@/server/authz";
+import { stopPullRequestPreviews } from "@/server/previews";
 
 export async function POST(req: Request, { params }: { params: Promise<{ org: string; repo: string; number: string }> }) {
   const { org, repo, number } = await params;
@@ -38,5 +39,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     type: next === "closed" ? "pr_closed" : "pr_reopened",
     data: { number: num, title: pr.title },
   });
+  if (next === "closed") await stopPullRequestPreviews(pr.id);
   return NextResponse.json({ ok: true, status: next });
 }

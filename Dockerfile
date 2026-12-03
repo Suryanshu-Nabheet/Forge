@@ -1,11 +1,16 @@
+# syntax=docker/dockerfile:1
 # Forge — production image.
 # Multi-stage: install + next build in the builder, then a slim runtime
 # with git (needed for the transports), the workspace source (the custom
 # server runs via tsx), and the prebuilt .next output.
 
+# ---------- Docker CLI ----------
+FROM docker:29-cli AS docker-cli
+
 # ---------- builder ----------
 FROM node:22-slim AS builder
 RUN corepack enable
+ENV NODE_USE_ENV_PROXY=1
 WORKDIR /app
 
 # Workspace manifests first for install caching.
@@ -18,7 +23,11 @@ COPY packages/git/package.json packages/git/package.json
 COPY packages/jobs/package.json packages/jobs/package.json
 COPY packages/ai/package.json packages/ai/package.json
 COPY packages/sandbox/package.json packages/sandbox/package.json
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=secret,id=codex-proxy-cert,target=/run/forge-proxy-ca.pem,required=false \
+  if [ -f /run/forge-proxy-ca.pem ]; then \
+    export NODE_EXTRA_CA_CERTS=/run/forge-proxy-ca.pem npm_config_cafile=/run/forge-proxy-ca.pem; \
+  fi; \
+  pnpm install --frozen-lockfile
 
 # Sources + build the Next.js output.
 COPY . .
@@ -29,6 +38,7 @@ FROM node:22-slim AS runtime
 RUN corepack enable && apt-get update \
   && apt-get install -y --no-install-recommends git curl \
   && rm -rf /var/lib/apt/lists/*
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /app
 ENV NODE_ENV=production FORGE_PORT=3000 FORGE_SSH_PORT=2222 FORGE_STORAGE_ROOT=/data
 

@@ -101,6 +101,9 @@ FORGE_SECRET=…            # AES key for TOTP secrets — set in production
 FORGE_EXTERNAL_URL=https://forge.example.com     # behind a proxy
 FORGE_STORAGE_ROOT=./data                        # bare repos (volume in prod)
 FORGE_PORT=3000 · FORGE_SSH_PORT=2222            # listen ports
+FORGE_PREVIEW_EXTERNAL_URL=https://preview.example.com  # HTTPS host for Docker-published preview ports
+FORGE_PREVIEW_TLS_CERT=/etc/forge/preview/tls.crt       # required for production previews
+FORGE_PREVIEW_TLS_KEY=/etc/forge/preview/tls.key
 ANTHROPIC_API_KEY=…                              # Claude review/QA/plans (else deterministic)
 REDIS_URL=…                                      # shared limiter + SSE fanout (multi-replica)
 FORGE_EMBEDDINGS_URL=…                           # OpenAI-compatible endpoint; index and queries share its model
@@ -135,6 +138,18 @@ Semantic search migrations enable PostgreSQL's `cube` extension and build a GiST
 - **2FA**: `FORGE_SECRET` must be stable across restarts or TOTP enrollment resets.
 - **Backups**: `pnpm backup` (see [docs/backup.md](./docs/backup.md) for restore order).
 
+### Live PR previews
+
+When Docker is available, a PR commit with a root `package.json` `start` script launches a live preview with `PORT=3000` and `HOST=0.0.0.0`. The app runs in an isolated network with no internet access, CPU/memory/process limits, and a one-hour access link. Build-only commits still show a build check. Yarn/Bun, private or Git package sources, and repository Dockerfiles receive compatibility guidance instead of a live preview.
+
+Production previews are opt-in because Docker socket access gives Forge control over that daemon. The default Compose file does not mount the socket. To enable previews, set `FORGE_PREVIEW_HOST_WORK_ROOT` to an absolute writable path visible to the Docker host, provide `FORGE_PREVIEW_EXTERNAL_URL`, `FORGE_PREVIEW_TLS_CERT`, and `FORGE_PREVIEW_TLS_KEY`, then run:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.previews.yml up -d --build
+```
+
+Use a dedicated rootless Docker daemon where possible. The certificate files must be readable by Forge and visible to the Docker daemon. Docker assigns each preview a dynamic host port, so the Docker host firewall and any network proxy must pass those published ports to the preview host. A fixed-port-only ingress cannot route these links as configured. `FORGE_PREVIEW_BIND` defaults to `0.0.0.0`; `FORGE_PREVIEW_PUBLIC_HOST` is only needed when the hostname differs from the external URL.
+
 ## Architecture
 
 ```
@@ -160,7 +175,7 @@ Deep dive: [ARCHITECTURE.md](./ARCHITECTURE.md) · Security audit history: three
 `pnpm test` runs the end-to-end and unit suites. The integration flows boot real servers and drive real `git`:
 
 - clone → push → **auto-PR with self-drafted title** → AI review posts findings → preview build → squash merge
-- sandboxed PR build checks support npm (with or without a lockfile) and pnpm (frozen lockfile, runner-pinned pnpm 9.15.4). Yarn/Bun lockfiles, private or Git package sources, and repository Dockerfile builds are blocked with next steps in the PR build log. A successful build check does not launch a live app preview.
+- sandboxed PR builds support npm (with or without a lockfile) and pnpm (frozen lockfile, runner-pinned pnpm 9.15.4). Docker-backed live previews require a root start script. Preview links are token-gated, expire, isolate app cookies per preview, and block app network egress. Yarn/Bun lockfiles, private or Git package sources, and repository Dockerfile builds are blocked with next steps in the PR build log.
 - **empty-repo first push** → PR against a not-yet-existing base → merge creates `main`
 - CODEOWNERS assignment from the PR head; reviewer inbox queue; non-member requests rejected
 - branch protection: direct pushes, force-pushes, deletions all refused; merge requires non-author approval

@@ -160,6 +160,7 @@ export const previews = pgTable(
     url: text("url"),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
   (t) => [index("previews_pr_idx").on(t.prId)],
 );

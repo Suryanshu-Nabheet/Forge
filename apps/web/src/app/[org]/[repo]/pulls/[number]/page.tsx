@@ -87,11 +87,11 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         </div>
       )}
 
-      {/* Build check card */}
+      {/* Build and live preview card */}
       {latestPreview && (
         <div className="card p-4 mb-4">
           <div className="flex items-center gap-2 text-[13px]">
-            <span className="font-medium">{latestPreview.url ? "Preview" : "Build check"}</span>
+            <span className="font-medium">{latestPreview.url ? "Live preview" : latestPreview.status === "building" ? "Preview build" : "Build check"}</span>
             <PreviewStatus status={latestPreview.status} adapter={latestPreview.adapter} />
             <span className="flex-1" />
             <span className="mono text-xs text-[var(--text-faint)]">{latestPreview.commitSha.slice(0, 7)}</span>
@@ -100,13 +100,28 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
             )}
           </div>
           {latestPreview.url ? (
-            <a className="text-xs text-[var(--purple)]" href={latestPreview.url} target="_blank" rel="noreferrer">Open preview</a>
+            <div className="mt-1 flex items-center gap-3">
+              <a className="text-xs text-[var(--purple)]" href={latestPreview.url} target="_blank" rel="noreferrer">Open live preview</a>
+              {latestPreview.expiresAt && <span className="text-[11px] text-[var(--text-faint)]">Expires {new Date(latestPreview.expiresAt).toLocaleTimeString()}</span>}
+            </div>
+          ) : latestPreview.status === "exited" && latestPreview.expiresAt ? (
+            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This live preview has expired.</p>
+          ) : latestPreview.status === "exited" && pr.status !== "open" ? (
+            <p className="mt-1 text-[11px] text-[var(--text-faint)]">The live preview stopped when this pull request closed.</p>
+          ) : latestPreview.status === "exited" ? (
+            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This live preview is no longer running.</p>
+          ) : latestPreview.status === "building" ? (
+            <p className="mt-1 text-[11px] text-[var(--text-faint)]">The build is running in an isolated preview environment.</p>
+          ) : latestPreview.status === "failed" ? (
+            <p className="mt-1 text-[11px] text-[var(--text-faint)]">The build or app startup failed. See the logs below.</p>
           ) : (
-            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This runs the repository build. It does not start a live app preview.</p>
+            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This commit has a build check but no live start script.</p>
           )}
-          <LiveLogs org={org} repo={repo} prNumber={pr.number} initial={jobEvents.map((e) => ({ id: e.id, level: e.level, message: e.message }))} />
         </div>
       )}
+      <div className="card p-4 mb-4">
+        <LiveLogs org={org} repo={repo} prNumber={pr.number} initial={jobEvents.map((e) => ({ id: e.id, level: e.level, message: e.message }))} />
+      </div>
 
       {/* Actions */}
       <PrActions org={org} repo={repo} number={pr.number} status={pr.status} approvals={approvals} />

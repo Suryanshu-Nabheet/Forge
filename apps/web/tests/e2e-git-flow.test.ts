@@ -12,6 +12,7 @@ import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
 import { freePort } from "./free-port";
 import { stopTestServer } from "./server-process";
+import { dockerSandboxAvailable, stopDockerPreview } from "@forge/sandbox";
 
 const exec = promisify(execFile);
 
@@ -22,6 +23,7 @@ const ROOT = process.cwd();
 const DATA = path.join(ROOT, `data-git-flow-test-${process.pid}`);
 const NEXT_DIST = `.next-git-flow-test-${process.pid}`;
 const HOOK_TOKEN = "git-flow-hook-token";
+const LIVE_PREVIEW_DOCKER_AVAILABLE = await dockerSandboxAvailable();
 
 let server: ReturnType<typeof spawn> | null = null;
 let work = "";
@@ -122,6 +124,9 @@ beforeAll(async () => {
       ...process.env,
       FORGE_PORT: String(PORT),
       FORGE_SSH_PORT: "0",
+      FORGE_PREVIEW_BIND: "127.0.0.1",
+      FORGE_PREVIEW_EXTERNAL_URL: `http://localhost:${PORT}`,
+      FORGE_PREVIEW_PROTOCOL: "http",
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
       FORGE_NEXT_DIST_DIR: NEXT_DIST,
@@ -289,7 +294,7 @@ describe("git over HTTP", () => {
     expect(prHtml).toContain("heuristic mode");
     expect(prHtml).toContain("Build check");
     expect(prHtml).toContain("succeeded");
-    expect(prHtml).toContain("does not start a live app preview");
+    expect(prHtml).toContain("no live start script");
   }, 210_000);
 
   it("repairs intent links on a repeated hook without repeating checks", async () => {
@@ -354,6 +359,16 @@ describe("git over HTTP", () => {
     // Push a plain feature branch with a commit.
     await git(["checkout", "-q", "-b", "feature-plain"], { cwd: freshDir });
     await exec("bash", ["-c", `echo 'export const plain = 1;' > ${freshDir}/plain.ts`]);
+    await writeFile(path.join(freshDir, "package.json"), JSON.stringify({
+      name: "fresh-live-preview",
+      version: "1.0.0",
+      scripts: { start: "node server.js" },
+    }));
+    await writeFile(path.join(freshDir, "server.js"), `
+      const http = require("node:http");
+      http.createServer((_req, res) => res.end("forge-live-preview-ready"))
+        .listen(Number(process.env.PORT || 3000), process.env.HOST || "0.0.0.0");
+    `);
     await git(["add", "."], { cwd: freshDir });
     await git(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "feat: plain branch"], { cwd: freshDir });
     await git(["push", "-q", `http://ada:${pat}@localhost:${PORT}/git/acme2/fresh.git`, "HEAD:feature-plain"], { cwd: freshDir });
@@ -379,6 +394,48 @@ describe("git over HTTP", () => {
     // The manual PR got AI review + preview jobs too.
     await waitJobCount("pr_review", 2);
     await waitJobCount("preview_build", 2, 190_000);
+
+    const previews = await db.query<{ id: number; status: string; url: string | null; expires_at: Date | null }>(
+      `SELECT id, status, url, expires_at FROM previews ORDER BY id DESC LIMIT 1`,
+    );
+    expect(previews.rows).toHaveLength(1);
+    const preview = previews.rows[0]!;
+
+    if (!LIVE_PREVIEW_DOCKER_AVAILABLE) {
+      expect(preview.status).toBe("failed");
+      expect(preview.url).toBeNull();
+      return;
+    }
+
+    try {
+      expect(preview.status).toBe("running");
+      expect(preview.url !== null).toBe(true);
+      expect(preview.expires_at !== null && preview.expires_at.getTime() > Date.now()).toBe(true);
+      const previewUrl = new URL(preview.url!);
+      expect(previewUrl.searchParams.has("access")).toBe(true);
+
+      const grant = await fetch(previewUrl, { redirect: "manual" });
+      expect(grant.status).toBe(303);
+      expect(grant.headers.get("location")).toBe("/");
+      const previewCookie = (grant.headers.get("set-cookie") ?? "").split(";")[0]!;
+      expect(previewCookie.startsWith(`forge_preview_${preview.id}_access=`)).toBe(true);
+      const page = await fetch(new URL("/", previewUrl), { headers: { cookie: previewCookie } });
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("forge-live-preview-ready");
+
+      const prPage = await sfetch(`/acme2/fresh/pulls/${data.number}`);
+      const prHtml = await prPage.text();
+      expect(prHtml.includes("Live preview")).toBe(true);
+      expect(prHtml.includes("Open live preview")).toBe(true);
+      expect(prHtml.includes("Expires")).toBe(true);
+    } finally {
+      await stopDockerPreview(preview.id);
+      await db.query(`UPDATE previews SET status = 'exited', url = NULL, expires_at = NULL, finished_at = now() WHERE id = $1`, [preview.id]);
+    }
+
+    const stoppedPreviewPage = await sfetch(`/acme2/fresh/pulls/${data.number}`);
+    const stoppedPreviewHtml = await stoppedPreviewPage.text();
+    expect(stoppedPreviewHtml.includes("This live preview is no longer running.")).toBe(true);
   }, 210_000);
 
   it("rejects a manual PR with no diff (head == base)", async () => {

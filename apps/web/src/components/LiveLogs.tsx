@@ -4,6 +4,7 @@
 // seeded with the initial events rendered server-side.
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 export interface LogEvent {
   id: number;
@@ -17,9 +18,15 @@ export function LiveLogs({ org, repo, prNumber, initial }: {
   const [events, setEvents] = useState<LogEvent[]>(initial);
   const [live, setLive] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     const es = new EventSource(`/api/sse/${org}/${repo}/pr-${prNumber}`);
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshPage = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => router.refresh(), 250);
+    };
     es.addEventListener("open", () => setLive(true));
     es.addEventListener("log", (ev) => {
       try {
@@ -27,10 +34,14 @@ export function LiveLogs({ org, repo, prNumber, initial }: {
         setEvents((prev) => [...prev.slice(-200), { id: Date.now() + Math.random(), level: data.level, message: data.message }]);
       } catch { /* malformed frame */ }
     });
-    es.addEventListener("tick", () => setLive(true));
+    es.addEventListener("tick", () => { setLive(true); refreshPage(); });
+    es.addEventListener("preview", refreshPage);
     es.onerror = () => setLive(false);
-    return () => es.close();
-  }, [org, repo, prNumber]);
+    return () => {
+      es.close();
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [org, repo, prNumber, router]);
 
   useEffect(() => {
     boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight });

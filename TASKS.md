@@ -65,9 +65,9 @@
 
 ## Phase 8 — Remaining product readiness
 
-These items are still open; the checked phases above describe implemented features, not a claim that every production use case is finished.
+Checked items describe implemented and tested slices; deployment constraints remain documented per feature.
 
-- [ ] 8.1 Secure live PR previews: launch each app in an isolated runtime; route to a short-lived, access-controlled URL; enforce network and resource limits; stop previews on PR close, timeout, or cleanup; test hostile apps and concurrent users.
+- [x] 8.1 Secure live PR previews: isolated runtime; short-lived access-controlled URL; network and resource limits; stop on PR close, timeout, or cleanup; hostile-app and concurrent-preview tests.
 - [x] 8.2 Embedding index lifecycle: record provider/model/dimension per repo and branch; rebuild indexes atomically when configuration changes; detect stale or mixed vectors and show a recovery action.
 - [x] 8.3 Permission model: define read/write/admin roles, enforce them consistently across pages, APIs, Git HTTP/SSH, and SSE, and document the role matrix.
 - [x] 8.4 Automated browser coverage: add repeatable browser tests for sign-in/2FA, repo setup, PR review/merge, issues, search, settings, and common failure states; include keyboard and narrow-screen checks.

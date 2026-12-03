@@ -1,0 +1,17 @@
+# Optional live previews. This grants the Forge container control over the
+# configured Docker daemon; use a dedicated rootless daemon where possible.
+services:
+  web:
+    environment:
+      FORGE_PREVIEW_EXTERNAL_URL: "${FORGE_PREVIEW_EXTERNAL_URL:?Set the public HTTPS preview origin}"
+      FORGE_PREVIEW_PROTOCOL: "${FORGE_PREVIEW_PROTOCOL:-https}"
+      FORGE_PREVIEW_BIND: "${FORGE_PREVIEW_BIND:-0.0.0.0}"
+      FORGE_PREVIEW_TLS_CERT: "${FORGE_PREVIEW_TLS_CERT:?Set an absolute host certificate path}"
+      FORGE_PREVIEW_TLS_KEY: "${FORGE_PREVIEW_TLS_KEY:?Set an absolute host key path}"
+      FORGE_PREVIEW_WORK_ROOT: /preview-work
+      FORGE_PREVIEW_DOCKER_WORK_ROOT: "${FORGE_PREVIEW_HOST_WORK_ROOT:?Set an absolute host-visible preview work path}"
+    volumes:
+      - "${FORGE_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock"
+      - "${FORGE_PREVIEW_HOST_WORK_ROOT:?Set an absolute host-visible preview work path}:/preview-work"
+      - "${FORGE_PREVIEW_TLS_CERT:?Set an absolute host certificate path}:${FORGE_PREVIEW_TLS_CERT:?Set an absolute host certificate path}:ro"
+      - "${FORGE_PREVIEW_TLS_KEY:?Set an absolute host key path}:${FORGE_PREVIEW_TLS_KEY:?Set an absolute host key path}:ro"

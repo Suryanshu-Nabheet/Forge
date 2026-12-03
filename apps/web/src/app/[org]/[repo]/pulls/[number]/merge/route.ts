@@ -11,6 +11,7 @@ import path from "node:path";
 import { db, repositories, pullRequests, branches, activities, intents, prApprovals, recordAudit } from "@forge/db";
 import { repoGitDir, revParse } from "@forge/git";
 import { dispatchWebhookEvent } from "@forge/jobs";
+import { stopPullRequestPreviews } from "@/server/previews";
 
 const exec = promisify(execFile);
 
@@ -101,6 +102,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       mergedAt: new Date(),
       updatedAt: new Date(),
     }).where(eq(pullRequests.id, pr.id));
+    await stopPullRequestPreviews(pr.id);
 
     const baseSha = await revParse(gitDir, pr.baseBranch);
     if (baseSha) {

@@ -166,6 +166,24 @@ describe("stale preview jobs", () => {
     `, [repoId, userId]);
     const prId = inserted.rows[0]!.id;
 
+    const livePreviewId = Math.floor(Date.now() % 1_000_000_000) + 1;
+    await db.query(`UPDATE pull_requests SET status = 'open' WHERE id = $1`, [prId]);
+    await db.query(`
+      INSERT INTO previews (id, repo_id, pr_id, branch, commit_sha, status, url, expires_at)
+      VALUES ($1, $2, $3, 'feature', $4, 'running', 'http://127.0.0.1:12345/?access=test-token', now() + interval '1 hour')
+    `, [livePreviewId, repoId, prId, "a".repeat(40)]);
+    const close = await sfetch("/api/preview-guard/demo/pulls/1/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "closed" }),
+    });
+    expect(close.ok, await close.clone().text()).toBe(true);
+    const closedPreview = await db.query<{ status: string; url: string | null; expires_at: Date | null }>(`
+      SELECT status, url, expires_at FROM previews WHERE id = $1
+    `, [livePreviewId]);
+    expect(closedPreview.rows[0]).toMatchObject({ status: "exited", url: null, expires_at: null });
+    await db.query(`DELETE FROM previews WHERE id = $1`, [livePreviewId]);
+
     for (const status of ["closed", "merged"] as const) {
       await db.query(`UPDATE pull_requests SET status = $1 WHERE id = $2`, [status, prId]);
       const payload = { repoId, prId, commitSha: "a".repeat(40), branch: "feature" };
