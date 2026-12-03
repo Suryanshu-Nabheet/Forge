@@ -45,8 +45,8 @@ async function main() {
     [org] = await db.insert(organizations).values({ slug: "acme", name: "ACME Corp", ownerId: ada.id })
       .returning();
   }
-  // Org membership: ada (owner) + grace (member) — required by the authz layer.
-  for (const [uid, role] of [[ada.id, "owner"] as const, [grace.id, "member"] as const]) {
+  // Org membership: ada (admin) + grace (write) — required by the authz layer.
+  for (const [uid, role] of [[ada.id, "admin"] as const, [grace.id, "write"] as const]) {
     await db.insert(orgMembers).values({ orgId: org.id, userId: uid, role })
       .onConflictDoNothing();
   }

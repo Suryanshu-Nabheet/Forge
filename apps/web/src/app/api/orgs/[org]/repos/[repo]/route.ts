@@ -1,4 +1,4 @@
-// DELETE /api/orgs/:org/repos/:repo — delete a repository (owner-only).
+// DELETE /api/orgs/:org/repos/:repo — delete a repository (admin-only).
 // Removes the bare git directory and DB rows (cascades).
 
 import { NextResponse } from "next/server";
@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import { and, eq } from "drizzle-orm";
 import { db, organizations, repositories, recordAudit } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
-import { roleInOrg } from "@/server/authz";
+import { roleCanAdmin, roleInOrg } from "@/server/authz";
 import { repoGitDir } from "@forge/git";
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
@@ -22,8 +22,8 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ org:
     .limit(1))[0];
   if (!rows) return NextResponse.json({ error: "repo not found" }, { status: 404 });
 
-  if ((await roleInOrg(rows.orgId, user.id)) !== "owner") {
-    return NextResponse.json({ error: "only org owners can delete repositories" }, { status: 403 });
+  if (!roleCanAdmin(await roleInOrg(rows.orgId, user.id))) {
+    return NextResponse.json({ error: "only org admins can delete repositories" }, { status: 403 });
   }
 
   // Remove DB rows first (cascades to branches/commits/PRs/embeddings…),

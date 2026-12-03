@@ -261,15 +261,38 @@ describe("authorization perimeter", () => {
     expect(afterKeys.some((k) => k.id === id)).toBe(false);
   });
 
-  it("org member added by owner gains read access to the private repo", async () => {
-    // Owner adds mallory to org_members directly via SQL (admin action).
+  it("read role can fetch a private repo but cannot create repos or push", async () => {
+    // Seed the lowest role directly to cover the policy independently of the UI.
     await db.query(
       `INSERT INTO org_members (org_id, user_id, role)
-       SELECT o.id, u.id, 'member' FROM organizations o, users u
+       SELECT o.id, u.id, 'read' FROM organizations o, users u
        WHERE o.slug='secorg' AND u.handle='mallory'`,
     );
     const res = await jarFetch(mallory)("/secorg/secret");
     expect(res.status).toBe(200);
+
+    const create = await jarFetch(mallory)("/api/repos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgSlug: "secorg", name: "read-cannot-create" }),
+    });
+    expect(create.status).toBe(403);
+
+    const patResponse = await jarFetch(mallory)("/api/pats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "read-only-role-check", scopes: ["repo:read", "repo:write"] }),
+    });
+    const { token } = (await patResponse.json()) as { token: string };
+    const authorization = `Basic ${Buffer.from(`mallory:${token}`).toString("base64")}`;
+    const fetchRefs = await fetch(`${BASE}/git/secorg/secret.git/info/refs?service=git-upload-pack`, {
+      headers: { authorization },
+    });
+    expect(fetchRefs.status).toBe(200);
+    const pushRefs = await fetch(`${BASE}/git/secorg/secret.git/info/refs?service=git-receive-pack`, {
+      headers: { authorization },
+    });
+    expect(pushRefs.status).toBe(403);
   });
 });
 
@@ -438,34 +461,107 @@ describe("org member management", () => {
 
   it("owner lists members with roles", async () => {
     const res = await jarFetch(ada)("/api/orgs/secorg/members");
-    const data = (await res.json()) as { members: Array<{ handle: string; role: string }>; you: string };
+    const data = (await res.json()) as { members: Array<{ handle: string; role: string; isOwner: boolean }>; you: string };
     expect(res.ok).toBe(true);
-    expect(data.you).toBe("owner");
-    expect(data.members.some((m) => m.role === "owner")).toBe(true);
+    expect(data.you).toBe("admin");
+    expect(data.members.some((m) => m.isOwner && m.role === "admin")).toBe(true);
   });
 
-  it("owner adds eve2; eve2 gains private-repo access", async () => {
+  it("owner can assign read access and read members can view private repos", async () => {
+    const run = (await db.query(
+      `INSERT INTO job_runs (type, repo_id, payload)
+       SELECT 'preview_build', r.id, '{}'::jsonb
+       FROM repositories r JOIN organizations o ON o.id = r.org_id
+       WHERE o.slug='secorg' AND r.name='secret'
+       RETURNING id`,
+    )).rows[0] as { id: number };
+    const deniedStream = await jarFetch(eve)(`/api/sse/job-${run.id}`);
+    expect(deniedStream.status).toBe(401);
+
     const add = await jarFetch(ada)("/api/orgs/secorg/members", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ handle: "eve2" }),
+      body: JSON.stringify({ handle: "eve2", role: "read" }),
     });
     expect(add.ok).toBe(true);
 
     const page = await jarFetch(eve)("/secorg/secret");
     expect(page.status).toBe(200);
+    const memberList = await jarFetch(eve)("/api/orgs/secorg/members");
+    const memberData = (await memberList.json()) as { you: string };
+    expect(memberData.you).toBe("read");
+    const allowedStream = await jarFetch(eve)(`/api/sse/job-${run.id}`);
+    expect(allowedStream.status).toBe(200);
+    await allowedStream.body?.cancel();
+
+    const create = await jarFetch(eve)("/api/repos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgSlug: "secorg", name: "read-cannot-create-either" }),
+    });
+    expect(create.status).toBe(403);
   });
 
-  it("non-owner cannot add or remove members", async () => {
+  it("read members cannot manage the roster or change branch protection", async () => {
     const add = await jarFetch(eve)("/api/orgs/secorg/members", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ handle: "mallory" }),
     });
     expect(add.status).toBe(403);
+
+    const mallory = (await db.query(`SELECT id FROM users WHERE handle='mallory'`)).rows[0] as { id: number };
+    const remove = await jarFetch(eve)("/api/orgs/secorg/members", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: mallory.id }),
+    });
+    expect(remove.status).toBe(403);
+
+    const settings = await jarFetch(eve)("/api/secorg/secret/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ protectedBranches: ["main"] }),
+    });
+    expect(settings.status).toBe(403);
   });
 
-  it("owner cannot be removed; members can", async () => {
+  it("write role can create repos but cannot manage protection; admins can manage roles", async () => {
+    const eve2 = (await db.query(`SELECT id FROM users WHERE handle='eve2'`)).rows[0] as { id: number };
+    const promoteWrite = await jarFetch(ada)("/api/orgs/secorg/members", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: eve2.id, role: "write" }),
+    });
+    expect(promoteWrite.ok).toBe(true);
+
+    const create = await jarFetch(eve)("/api/repos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgSlug: "secorg", name: "write-can-create" }),
+    });
+    expect(create.ok).toBe(true);
+    const writeSettings = await jarFetch(eve)("/api/secorg/secret/settings");
+    const writeSettingsData = (await writeSettings.json()) as { canManageProtection: boolean; canManageWebhooks: boolean };
+    expect(writeSettingsData.canManageProtection).toBe(false);
+    expect(writeSettingsData.canManageWebhooks).toBe(true);
+
+    const promoteAdmin = await jarFetch(ada)("/api/orgs/secorg/members", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: eve2.id, role: "admin" }),
+    });
+    expect(promoteAdmin.ok).toBe(true);
+    const mallory = (await db.query(`SELECT id FROM users WHERE handle='mallory'`)).rows[0] as { id: number };
+    const adminRoleChange = await jarFetch(eve)("/api/orgs/secorg/members", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: mallory.id, role: "write" }),
+    });
+    expect(adminRoleChange.ok).toBe(true);
+  });
+
+  it("owner role is fixed; admins can remove members", async () => {
     const owner = (await db.query(`SELECT owner_id FROM organizations WHERE slug='secorg'`)).rows[0] as { owner_id: number };
     const delOwner = await jarFetch(ada)("/api/orgs/secorg/members", {
       method: "DELETE",
@@ -473,6 +569,13 @@ describe("org member management", () => {
       body: JSON.stringify({ userId: owner.owner_id }),
     });
     expect(delOwner.status).toBe(400);
+
+    const changeOwner = await jarFetch(ada)("/api/orgs/secorg/members", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: owner.owner_id, role: "read" }),
+    });
+    expect(changeOwner.status).toBe(400);
 
     const eve2 = (await db.query(`SELECT id FROM users WHERE handle='eve2'`)).rows[0] as { id: number };
     const del = await jarFetch(ada)("/api/orgs/secorg/members", {

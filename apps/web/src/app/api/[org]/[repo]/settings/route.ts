@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { db, repositories, recordAudit } from "@forge/db";
 import { currentUser } from "@/server/session";
 import { findVisibleRepo } from "@/server/authz";
-import { roleInOrg } from "@/server/authz";
+import { roleCanAdmin, roleCanWrite, roleInOrg } from "@/server/authz";
 import { repoGitDir, setProtectedBranches } from "@forge/git";
 
 const BRANCH_NAME_RE = /^[a-z0-9][a-z0-9_./-]{0,99}$/i;
@@ -25,8 +25,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ org: st
   return NextResponse.json({
     ...(rows[0] ?? { protectedBranches: [], visibility: r.visibility }),
     authenticated: Boolean(user),
-    canManageProtection: role === "owner",
-    canManageWebhooks: role !== "none",
+    canManageProtection: roleCanAdmin(role),
+    canManageWebhooks: roleCanWrite(role),
   });
 }
 
@@ -36,10 +36,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ org: str
   if (!user) return NextResponse.json({ error: "authentication required" }, { status: 401 });
   const r = await findVisibleRepo(org, repo);
   if (!r) return NextResponse.json({ error: "repo not found" }, { status: 404 });
-  // Only org owners manage protection.
+  // Only org admins manage branch protection.
   const role = await roleInOrg(r.orgId, user.id);
-  if (role !== "owner") {
-    return NextResponse.json({ error: "only org owners can change protection" }, { status: 403 });
+  if (!roleCanAdmin(role)) {
+    return NextResponse.json({ error: "only org admins can change protection" }, { status: 403 });
   }
 
   const body = (await req.json().catch(() => ({}))) as { protectedBranches?: string[] };

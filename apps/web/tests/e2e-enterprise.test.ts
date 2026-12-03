@@ -162,7 +162,7 @@ describe("rebase merge strategy", () => {
     const samCookie = (reg2.headers.get("set-cookie") ?? "").split(";")[0]!;
     const orgIdRow = await db.query(`SELECT id FROM organizations WHERE slug = 'corp'`);
     const orgId = (orgIdRow.rows[0] as { id: number }).id;
-    await db.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, (SELECT id FROM users WHERE handle = 'sam'), 'member')`, [orgId]);
+    await db.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, (SELECT id FROM users WHERE handle = 'sam'), 'write')`, [orgId]);
     const approve = await fetch(`${BASE}/api/corp/widget/pulls/${prBody.number}/approvals`, {
       method: "POST",
       headers: { "Content-Type": "application/json", cookie: samCookie },
@@ -960,7 +960,7 @@ describe("CODEOWNERS review auto-assignment", () => {
     // Manual add/remove works for org members. tess needs corp membership
     // first (sam is already the CODEOWNERS assignee on this PR).
     const tessOrgId = (await db.query(`SELECT id FROM organizations WHERE slug = 'corp'`)).rows[0] as { id: number };
-    await db.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, (SELECT id FROM users WHERE handle = 'tess'), 'member') ON CONFLICT DO NOTHING`, [tessOrgId.id]);
+    await db.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, (SELECT id FROM users WHERE handle = 'tess'), 'write') ON CONFLICT DO NOTHING`, [tessOrgId.id]);
     const add = await sfetch(`/api/corp/grep-repo/pulls/${prNum}/reviewers`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

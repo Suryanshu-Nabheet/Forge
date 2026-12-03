@@ -9,7 +9,7 @@ import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { db, organizations, repositories, orgMembers, forkedRepos, branches, commits } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
-import { findVisibleRepo, roleInOrg } from "@/server/authz";
+import { findVisibleRepo, roleCanWrite, roleInOrg } from "@/server/authz";
 import { reposRoot, repoGitDir, setProtectedBranches, gitIn } from "@forge/git";
 
 const exec = promisify(execFile);
@@ -30,6 +30,9 @@ export async function POST(_req: Request, { params }: { params: Promise<{ org: s
     if (role === "none") {
       return NextResponse.json({ error: "you are not a member of this organization" }, { status: 403 });
     }
+    if (!roleCanWrite(role)) {
+      return NextResponse.json({ error: "write access is required to create a fork here" }, { status: 403 });
+    }
     orgId = existingOrg.id;
   } else {
     const [created] = await db.insert(organizations).values({
@@ -39,7 +42,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ org: s
       description: `${user.name}'s personal org`,
     }).returning({ id: organizations.id });
     orgId = created!.id;
-    await db.insert(orgMembers).values({ orgId, userId: user.id, role: "owner" }).onConflictDoNothing();
+    await db.insert(orgMembers).values({ orgId, userId: user.id, role: "admin" }).onConflictDoNothing();
   }
 
   // Name: same as upstream unless taken, then name-2, name-3, …

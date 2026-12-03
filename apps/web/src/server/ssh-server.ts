@@ -16,6 +16,7 @@ import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { db, sshKeys, organizations, repositories, orgMembers, users } from "@forge/db";
 import { repoGitDir } from "@forge/git";
+import { roleCanRead, roleCanWrite } from "./role-policy";
 import ssh2 from "ssh2";
 import type { ParsedKey, Server, ServerChannel } from "ssh2";
 
@@ -88,24 +89,25 @@ async function authorizeRepo(
   if (!repo) return { ok: false, reason: "repository not found" };
   const gitDir = repoGitDir(orgSlug, repoName);
 
-  // Membership: org owner or org_members row.
+  // Any org role can fetch private repositories; only write/admin can push.
   const member = await db
-    .select({ id: orgMembers.id })
+    .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(and(eq(orgMembers.orgId, repo.orgId), eq(orgMembers.userId, userId)))
     .limit(1);
-  const isMember = member.length > 0 || repo.ownerId === userId;
+  const role = repo.ownerId === userId ? "admin" : member[0]?.role ?? "none";
 
   // Fetch: public → anyone with a valid key; private → members only.
   if (command === "git-upload-pack") {
-    if (repo.visibility === "private" && !isMember) {
+    if (repo.visibility === "private" && !roleCanRead(role)) {
       return { ok: false, reason: "access denied: not a member of this organization" };
     }
     return { ok: true, gitDir };
   }
 
-  // Push: members only (mirrors the HTTP transport's write policy).
-  if (!isMember) return { ok: false, reason: "access denied: not a member of this organization" };
+  if (!roleCanWrite(role)) {
+    return { ok: false, reason: "access denied: write access required" };
+  }
   return { ok: true, gitDir };
 }
 

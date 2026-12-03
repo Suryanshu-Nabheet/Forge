@@ -3,19 +3,22 @@
 
 import { and, eq } from "drizzle-orm";
 import { db, organizations, repositories, orgMembers } from "@forge/db";
+import type { OrgMemberRole } from "@forge/db";
 import { currentUser, type AuthUser } from "./session";
+import { roleCanRead, roleCanWrite } from "./role-policy";
+export { roleCanAdmin, roleCanRead, roleCanWrite } from "./role-policy";
 
-export type Role = "owner" | "member" | "none";
+export type Role = OrgMemberRole | "none";
 
-/** Org membership lookup (owner implied for org.ownerId). */
+/** Org role lookup. The organization owner always has admin access. */
 export async function roleInOrg(orgId: number, userId: number): Promise<Role> {
   if (!userId) return "none";
   const org = (await db.select({ ownerId: organizations.ownerId }).from(organizations)
     .where(eq(organizations.id, orgId)).limit(1))[0];
-  if (org && org.ownerId === userId) return "owner";
-  const member = (await db.select({ id: orgMembers.id }).from(orgMembers)
+  if (org && org.ownerId === userId) return "admin";
+  const member = (await db.select({ role: orgMembers.role }).from(orgMembers)
     .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId))).limit(1))[0];
-  return member ? "member" : "none";
+  return member?.role ?? "none";
 }
 
 /** Repo read policy: public → everyone; private → org member (or owner). */
@@ -28,14 +31,14 @@ export async function canReadRepo(
   if (visibility === "public") return true;
   if (!userId) return false;
   const role = await roleInOrg(orgId, userId);
-  return role !== "none";
+  return roleCanRead(role);
 }
 
-/** Repo write policy: any org member/owner for now; refine per-role later. */
+/** Repo write policy: write and admin roles. */
 export async function canWriteRepo(orgId: number, userId: number | null): Promise<boolean> {
   if (!userId) return false;
   const role = await roleInOrg(orgId, userId);
-  return role !== "none";
+  return roleCanWrite(role);
 }
 
 /** Full repo lookup + read gate for pages/routes: returns repo info or null (404). */

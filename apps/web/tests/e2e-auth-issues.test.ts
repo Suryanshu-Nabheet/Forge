@@ -321,7 +321,7 @@ describe("repository + intent + PR lifecycle", () => {
     const ritaCookie = (reg.headers.get("set-cookie") ?? "").split(";")[0]!;
     await sql(
       `INSERT INTO org_members (org_id, user_id, role)
-       SELECT o.id, u.id, 'member' FROM organizations o, users u
+       SELECT o.id, u.id, 'write' FROM organizations o, users u
        WHERE o.slug='zoecorp' AND u.handle='rita'`,
     );
     const approve = await fetch(`${BASE}/api/zoecorp/widgets/pulls/1/approvals`, {

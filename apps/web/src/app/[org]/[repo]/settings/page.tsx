@@ -80,7 +80,7 @@ export default function RepoSettingsPage() {
         <h2 className="text-lg font-semibold mb-1">Branch protection</h2>
         <p className="text-[13px] text-[var(--text-dim)] mb-3">
           Protected branches reject force-pushes and deletions. Merging into a protected branch
-          requires at least one approving review. Owner only. Comma-separated list.
+          requires at least one approving review. Admins only. Comma-separated list.
         </p>
         {settings.canManageProtection ? (
           <div className="card p-4 space-y-3">
@@ -104,7 +104,7 @@ export default function RepoSettingsPage() {
         ) : (
           <div className="card p-4 text-[13px] text-[var(--text-dim)]">
             <p>Protected branches: <span className="mono">{settings.protectedBranches.join(", ") || "none"}</span></p>
-            <p className="mt-2">Only organization owners can change branch protection.</p>
+            <p className="mt-2">Only organization admins can change branch protection.</p>
           </div>
         )}
       </section>

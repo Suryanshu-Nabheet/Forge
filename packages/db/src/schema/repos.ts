@@ -10,7 +10,9 @@ import {
   jsonb,
   index,
   uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import type { Visibility } from "@forge/shared";
 import { users } from "./auth";
 
@@ -28,6 +30,8 @@ export const organizations = pgTable(
   },
 );
 
+export type OrgMemberRole = "admin" | "write" | "read";
+
 export const orgMembers = pgTable(
   "org_members",
   {
@@ -38,12 +42,13 @@ export const orgMembers = pgTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    role: text("role").$type<"owner" | "member">().notNull().default("member"),
+    role: text("role").$type<OrgMemberRole>().notNull().default("write"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("org_members_org_user_idx").on(t.orgId, t.userId),
     index("org_members_user_idx").on(t.userId),
+    check("org_members_role_check", sql`${t.role} in ('read', 'write', 'admin')`),
   ],
 );
 

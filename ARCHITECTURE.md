@@ -94,7 +94,7 @@ A second listener (`ssh-server.ts`, `ssh2` server) speaks the standard git-over-
 convention: the client sends `git-upload-pack '/org/repo.git'` (or `git-receive-pack`)
 as an exec request. Auth is public-key only: the presented key blob must byte-match a
 stored `ssh_keys` row (identity → user), and the SSH signature is verified against the
-session blob. ACL mirrors HTTP: fetch = public-or-member, push = member. The request is
+session blob. ACL mirrors HTTP: fetch = public-or-any-org-role, push = write/admin. The request is
 piped to the real `git-upload-pack`/`git-receive-pack` with the bare repo as cwd, so the
 same `pre-receive`/`post-receive` hook chain fires (branch protection, DB sync, auto-PR,
 webhooks). Git protocol v2 is negotiated via the `SendEnv=GIT_PROTOCOL` session env.
@@ -276,7 +276,7 @@ all fixed and pinned by regression tests:
   - **unit-queue-sse**: SKIP-LOCKED claim exclusivity, retry-until-max-attempts, sandbox host-execution refusal, `curl|sh` postinstall blocking, `git archive` extraction fidelity
   - **e2e-git-flow**: register→PAT, repo create, empty-repo clone → first push, intent API, `i1-*` branch push → auto-PR, manual PR open + duplicate 409 + no-diff 400, AI review comments, preview build, anonymous push rejected (no keychain replay), squash merge, semantic index + Q&A citations
   - **e2e-auth-issues**: anonymous 401s, register/login/logout, weak-password rejection, session-scoped keys/PATs, UI page rendering (dashboard/org/repo/file view), PR close/reopen → intent status sync, human comments, merge → intent done
-  - **e2e-security**: private-repo page gating (anon + non-member), search leakage, org takeover 403, forged hook-token 403, webhook private-target rejection, SSE session required, PAT create→use→revoke→rejected, SSH key delete, member promotion grants access, branch protection (direct push/force-push/deletion rejected, unprotected allowed, owner settings API), login brute-force lockout (429 + Retry-After)
+  - **e2e-security**: private-repo page gating (anon + non-member), search leakage, org takeover 403, forged hook-token 403, webhook private-target rejection, SSE session required, PAT create→use→revoke→rejected, SSH key delete, read/write/admin role enforcement across private reads, repo creation, Git HTTP push, member management, and branch protection, login brute-force lockout (429 + Retry-After)
   - **e2e-new-features**: star/watch toggles + counts + 401s, fork mirrors git data with lineage + collision suffixing, commits list/detail/compare pages, SSH transport (clone, push→DB sync, unknown-key rejection, private-repo ACL), webhooks (ping/push HMAC signatures, delivery log, non-http rejection, delete stops delivery)
   - **e2e-enterprise**: rebase merge through the protected-branch approval gate, intent plan/scaffold pipeline incl. idempotency and branch DB sync, webhook failure delivery recording, queue-reaper recovery of stale-active jobs, repo deletion removing the on-disk bare repo, audit-log coverage and scoping, and the full TOTP 2FA cycle (enroll, challenged login, wrong-code rejection, recovery-code single use, disable)
 - `pnpm typecheck` / `pnpm test` / `pnpm build` — quality gates before "done" (no ESLint config yet)

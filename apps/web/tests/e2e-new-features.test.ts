@@ -379,10 +379,7 @@ describe("SSH transport", () => {
     await rm(strangerDir, { recursive: true, force: true });
   });
 
-  it("a non-member's key cannot clone a private repo over SSH", async () => {
-    // Make a private repo owned by ada; grace's key is not a member's key…
-    // but grace IS registered with a key? No — only ada uploaded one. So:
-    // upload a key for grace, then confirm grace can't clone ada's private repo.
+  it("a non-member cannot clone; a read-role key can clone but cannot push", async () => {
     await login(ada, "ada@soc.dev");
     const af = jarFetch(ada);
     await af("/api/repos", {
@@ -406,6 +403,24 @@ describe("SSH transport", () => {
       env: { ...process.env, GIT_SSH_COMMAND: ssh },
     })).rejects.toThrow();
     await rm(work, { recursive: true, force: true }).catch(() => {});
+
+    await db.query(
+      `INSERT INTO org_members (org_id, user_id, role)
+       SELECT o.id, u.id, 'read' FROM organizations o, users u
+       WHERE o.slug='socorg' AND u.handle='grace'
+       ON CONFLICT (org_id, user_id) DO UPDATE SET role='read'`,
+    );
+    const readWork = await mkdtemp(path.join(tmpdir(), "ssh-read-role-"));
+    await exec("git", ["clone", `ssh://git@localhost:${SSH_PORT}/socorg/vault.git`, readWork], {
+      env: { ...process.env, GIT_SSH_COMMAND: ssh },
+    });
+    await writeFile(path.join(readWork, "read.txt"), "read role cannot push\n");
+    await exec("git", ["-C", readWork, "add", "."]);
+    await exec("git", ["-C", readWork, "-c", "user.name=Grace", "-c", "user.email=grace@soc.dev", "commit", "-m", "read-role push attempt"]);
+    await expect(exec("git", ["-C", readWork, "push", "origin", "HEAD:read-role-branch"], {
+      env: { ...process.env, GIT_SSH_COMMAND: ssh },
+    })).rejects.toThrow();
+    await rm(readWork, { recursive: true, force: true }).catch(() => {});
     await rm(gk, { recursive: true, force: true }).catch(() => {});
   });
 });

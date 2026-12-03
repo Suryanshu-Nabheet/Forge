@@ -402,7 +402,7 @@ describe("merge", () => {
     const graceCookie = (reg.headers.get("set-cookie") ?? "").split(";")[0]!;
     await db.query(
       `INSERT INTO org_members (org_id, user_id, role)
-       SELECT o.id, u.id, 'member' FROM organizations o, users u
+       SELECT o.id, u.id, 'write' FROM organizations o, users u
        WHERE o.slug='acme2' AND u.handle='grace'`,
     );
 

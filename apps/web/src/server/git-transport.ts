@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { and, eq } from "drizzle-orm";
 import { db, verifyPat } from "@forge/db";
 import { organizations, repositories, orgMembers } from "@forge/db";
+import { roleCanRead, roleCanWrite } from "./role-policy";
 
 const CANDIDATE_BACKENDS = [
   "/opt/homebrew/opt/git/libexec/git-core/git-http-backend",
@@ -130,9 +131,8 @@ export async function handleGitRequest(req: IncomingMessage, res: ServerResponse
     return true;
   }
 
-  // Private repos: PAT holder must be a member of the owning org.
-  // Pushes require org membership for every repo (public or private),
-  // mirroring the SSH transport's write policy.
+  // Private repos require any org role to read. Pushes to every repo require
+  // the write or admin role, regardless of repository visibility.
   if (repo.visibility === "private" || isPush) {
     if (auth.userId === null) {
       res.setHeader("WWW-Authenticate", 'Basic realm="forge-git", charset="UTF-8"');
@@ -141,12 +141,18 @@ export async function handleGitRequest(req: IncomingMessage, res: ServerResponse
       return true;
     }
     const member = await db
-      .select({ id: orgMembers.id })
+      .select({ role: orgMembers.role })
       .from(orgMembers)
       .where(and(eq(orgMembers.orgId, repo.orgId), eq(orgMembers.userId, auth.userId)))
       .limit(1);
     const isOwner = repo.ownerId === auth.userId;
-    if (member.length === 0 && !isOwner) {
+    const role = isOwner ? "admin" : member[0]?.role ?? "none";
+    if (isPush && !roleCanWrite(role)) {
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      res.end("access denied: write access required");
+      return true;
+    }
+    if (repo.visibility === "private" && !roleCanRead(role)) {
       res.writeHead(403, { "Content-Type": "text/plain" });
       res.end("access denied: not a member of this organization");
       return true;

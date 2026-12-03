@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { db, organizations, repositories, orgMembers, recordAudit } from "@forge/db";
 import { initBareRepo, repoGitDir, setProtectedBranches } from "@forge/git";
 import { requireUser, unauthorized } from "@/server/session";
-import { roleInOrg } from "@/server/authz";
+import { roleCanWrite, roleInOrg } from "@/server/authz";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}$/;
 
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   if (!SLUG_RE.test(orgSlug)) return NextResponse.json({ error: "invalid org slug" }, { status: 400 });
   if (!SLUG_RE.test(name)) return NextResponse.json({ error: "invalid repo name" }, { status: 400 });
 
-  // Org: reuse if the caller is a member/owner; otherwise create with caller
+  // Org: reuse if the caller can write; otherwise create with caller
   // as owner. On a concurrent-create conflict, re-check membership on the
   // winner's org — the caller may NOT have created it.
   const existingOrg = (await db.select().from(organizations).where(eq(organizations.slug, orgSlug)).limit(1))[0];
@@ -30,6 +30,9 @@ export async function POST(req: Request) {
     const role = await roleInOrg(existingOrg.id, user.id);
     if (role === "none") {
       return NextResponse.json({ error: "you are not a member of this organization" }, { status: 403 });
+    }
+    if (!roleCanWrite(role)) {
+      return NextResponse.json({ error: "write access is required to create repositories" }, { status: 403 });
     }
     orgId = existingOrg.id;
   } else {
@@ -58,9 +61,12 @@ export async function POST(req: Request) {
     if (role === "none") {
       return NextResponse.json({ error: "you are not a member of this organization" }, { status: 403 });
     }
+    if (!roleCanWrite(role)) {
+      return NextResponse.json({ error: "write access is required to create repositories" }, { status: 403 });
+    }
     // The caller owns or is a member of the resolved org; ensure the
     // membership row exists (owner gets it here, pre-existing member keeps theirs).
-    await db.insert(orgMembers).values({ orgId, userId: user.id, role: "owner" }).onConflictDoNothing();
+    await db.insert(orgMembers).values({ orgId, userId: user.id, role: "admin" }).onConflictDoNothing();
   }
 
   const protectedBranches = ["main"];

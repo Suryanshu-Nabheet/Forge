@@ -4,6 +4,7 @@
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import nextFactory from "next";
+import { roleCanRead } from "./role-policy";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -367,14 +368,13 @@ async function authorizeSseRepo(
 ): Promise<boolean> {
   if (!repo) return false;
   if (repo.visibility === "public") return true;
-  // Same predicate as roleInOrg: org owner or org_members row.
-  if (repo.ownerId === userId) return true;
+  if (repo.ownerId === userId) return roleCanRead("admin");
   const member = await db
-    .select({ id: orgMembers.id })
+    .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(and(eq(orgMembers.orgId, repo.orgId), eq(orgMembers.userId, userId)))
     .limit(1);
-  return member.length > 0;
+  return member.length > 0 && roleCanRead(member[0]!.role);
 }
 
 async function handleSse(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, pathname: string) {

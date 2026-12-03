@@ -20,13 +20,23 @@ map of what is enforced and where.
 
 ## Authorization
 
-One module (`apps/web/src/server/authz.ts`) defines every policy and is
-used by pages, API routes, both git transports, and SSE:
+`apps/web/src/server/role-policy.ts` defines the shared read/write/admin rules;
+`authz.ts`, Git HTTP, Git SSH, and SSE apply those rules at their entry points:
 
-- Read: public repos → everyone; private → org members and the org owner.
-- Write: org members/owner. Owner-only: settings, member management, repo deletion.
-- Git push additionally requires org membership on **all** repos (HTTP and SSH parity).
-- SSE channels resolve their subject to a repo and apply the read policy.
+| Role | Private repo read and clone | Repo changes and Git push | Membership and protection settings |
+| --- | --- | --- | --- |
+| `read` | Yes | No | No |
+| `write` | Yes | Yes | No |
+| `admin` | Yes | Yes | Yes |
+| No org role | Public repositories only | No | No |
+
+The organization owner always acts as an admin and cannot be removed or
+demoted. Public repositories remain readable without an account. Git pushes
+require a PAT with `repo:write` over HTTP or a registered SSH key, plus an org
+`write` or `admin` role. Write and admin roles can manage webhooks; only admins
+can manage membership, branch protection, or delete repositories. Read access
+to private repositories also permits their private SSE channels;
+`pr-activity` carries only contentless ticks.
 
 ## Git transport hardening
 

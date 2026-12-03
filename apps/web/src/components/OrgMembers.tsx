@@ -1,20 +1,23 @@
 "use client";
 
-// Org members panel: list + owner-only add/remove.
+// Organization access panel: list roles; admins can add, change, and remove members.
 
 import { useEffect, useState } from "react";
+import type { OrgMemberRole } from "@forge/db";
 
 interface Member {
   id: number;
   userId: number;
-  role: string;
+  role: OrgMemberRole;
   name: string;
   handle: string;
+  isOwner: boolean;
 }
 
 export function OrgMembers({ org, you }: { org: string; you: string }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [handle, setHandle] = useState("");
+  const [newRole, setNewRole] = useState<OrgMemberRole>("write");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -35,11 +38,27 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
       const res = await fetch(`/api/orgs/${org}/members`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ handle }),
+        body: JSON.stringify({ handle, role: newRole }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       setHandle("");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+
+  async function changeRole(userId: number, role: OrgMemberRole) {
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch(`/api/orgs/${org}/members`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, role }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -62,7 +81,7 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
     } finally { setBusy(false); }
   }
 
-  const isOwner = you === "owner";
+  const isAdmin = you === "admin";
 
   return (
     <div className="mt-8">
@@ -76,16 +95,30 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
             <span className="text-[13px] font-medium">{m.name}</span>
             <span className="mono text-xs text-[var(--text-faint)]">@{m.handle}</span>
             <span className={`text-[10px] uppercase tracking-wide border rounded-full px-1.5 py-px ${
-              m.role === "owner" ? "border-[var(--purple)] text-[var(--purple)]" : "border-[var(--border-strong)] text-[var(--text-faint)]"
-            }`}>{m.role}</span>
+              m.role === "admin" ? "border-[var(--purple)] text-[var(--purple)]" : "border-[var(--border-strong)] text-[var(--text-faint)]"
+            }`}>{m.isOwner ? "admin · owner" : m.role}</span>
             <span className="flex-1" />
-            {isOwner && m.role !== "owner" && (
-              <button className="btn text-xs" disabled={busy} onClick={() => void remove(m.userId)}>Remove</button>
+            {isAdmin && !m.isOwner && (
+              <>
+                <label className="sr-only" htmlFor={`member-role-${m.userId}`}>Role for @{m.handle}</label>
+                <select
+                  id={`member-role-${m.userId}`}
+                  className="input !w-auto !py-1 text-xs"
+                  value={m.role}
+                  disabled={busy}
+                  onChange={(e) => void changeRole(m.userId, e.target.value as OrgMemberRole)}
+                >
+                  <option value="read">Read</option>
+                  <option value="write">Write</option>
+                  <option value="admin">Admin</option>
+                </select>
+                <button className="btn text-xs" disabled={busy} onClick={() => void remove(m.userId)}>Remove</button>
+              </>
             )}
           </div>
         ))}
       </div>
-      {isOwner && (
+      {isAdmin && (
         <div className="card p-4 mt-3 flex gap-2 items-center">
           <input
             className="input"
@@ -93,6 +126,18 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
             value={handle}
             onChange={(e) => setHandle(e.target.value)}
           />
+          <label className="sr-only" htmlFor="new-member-role">New member role</label>
+          <select
+            id="new-member-role"
+            className="input !w-auto text-xs"
+            value={newRole}
+            disabled={busy}
+            onChange={(e) => setNewRole(e.target.value as OrgMemberRole)}
+          >
+            <option value="read">Read</option>
+            <option value="write">Write</option>
+            <option value="admin">Admin</option>
+          </select>
           <button className="btn btn-primary text-xs" disabled={busy || !handle.trim()} onClick={() => void add()}>
             {busy ? "…" : "Add member"}
           </button>
