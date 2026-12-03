@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
+import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel, aiProviderTimeoutMs, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
 import type { CodeChunk } from "@forge/shared";
 
 const chunk: CodeChunk = {
@@ -44,6 +44,15 @@ describe("configured embedding provider", () => {
     expect(embeddingProviderModel()).toBe("local-hash-v1");
   });
 
+  it("uses a bounded configurable timeout and classifies provider limits", () => {
+    vi.stubEnv("FORGE_AI_TIMEOUT_MS", "900000");
+    expect(aiProviderTimeoutMs()).toBe(120_000);
+    expect(isAiProviderTimeout({ name: "APIConnectionTimeoutError", message: "timed out" })).toBe(true);
+    expect(isAiProviderTimeout({ name: "AbortError", message: "aborted" })).toBe(true);
+    expect(isAiProviderRateLimit({ status: 429 })).toBe(true);
+    expect(isAiProviderRateLimit(new Error("embeddings API request failed with status 429"))).toBe(true);
+  });
+
   it("uses the same model and vector space for indexing and queries", async () => {
     vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
     vi.stubEnv("FORGE_EMBEDDINGS_MODEL", "test-model");
@@ -81,6 +90,18 @@ describe("configured embedding provider", () => {
 
     await expect(embedChunks([chunk])).rejects.toThrow("embeddings API request failed with status 503");
     await expect(embedQuery("question")).rejects.toThrow("embeddings API request failed with status 503");
+  });
+
+  it("applies the configured timeout to external embedding calls", async () => {
+    vi.stubEnv("FORGE_AI_TIMEOUT_MS", "20");
+    vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(embedQuery("question")).rejects.toSatisfy((error: unknown) => isAiProviderTimeout(error));
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("rejects vectors that do not match the configured dimension", async () => {

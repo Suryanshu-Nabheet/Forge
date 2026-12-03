@@ -4,6 +4,7 @@ import type { ImplementationPlan } from "@forge/shared";
 import type { EmbeddedChunk } from "./embeddings";
 import { embedQuery, rankChunksByVector, cosine } from "./embeddings";
 import { aiMode } from "./client";
+import { isAiProviderRateLimit, isAiProviderTimeout } from "./errors";
 
 export interface PlanInput {
   title: string;
@@ -18,6 +19,7 @@ export async function generatePlan(input: PlanInput, chunks: EmbeddedChunk[], qu
     try {
       return await claudePlan(input, ranked, vector);
     } catch (err) {
+      if (isAiProviderTimeout(err) || isAiProviderRateLimit(err)) throw err;
       console.warn("[ai] claude plan failed, falling back to heuristic:", err);
     }
   }

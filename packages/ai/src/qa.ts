@@ -3,6 +3,7 @@
 
 import type { QaAnswer } from "@forge/shared";
 import { aiMode } from "./client";
+import { isAiProviderRateLimit, isAiProviderTimeout } from "./errors";
 import { cosine, embedQuery, rankChunksByVector, type EmbeddedChunk } from "./embeddings";
 
 // The local hash embedder can assign a small positive similarity to unrelated
@@ -38,6 +39,7 @@ export async function answerQuestion(question: string, chunks: EmbeddedChunk[], 
     try {
       return await claudeQa(question, top);
     } catch (err) {
+      if (isAiProviderTimeout(err) || isAiProviderRateLimit(err)) throw err;
       console.warn("[ai] claude QA failed, falling back to heuristic:", err);
     }
   }

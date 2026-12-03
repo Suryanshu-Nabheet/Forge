@@ -8,6 +8,7 @@ import {
   timestamp,
   integer,
   real,
+  date,
   jsonb,
   index,
   primaryKey,
@@ -47,6 +48,21 @@ export const embeddings = pgTable(
     index("emb_path_idx").on(t.repoId, t.path),
     index("emb_search_cube_idx").using("gist", t.searchEmbedding),
   ],
+);
+
+/** Estimated daily AI usage for each authenticated user, keyed by UTC date. */
+export const aiUsageDaily = pgTable(
+  "ai_usage_daily",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    usageDate: date("usage_date", { mode: "string" }).notNull(),
+    requestCount: integer("request_count").notNull().default(0),
+    estimatedTokens: integer("estimated_tokens").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.usageDate] })],
 );
 
 export const embeddingIndexes = pgTable(

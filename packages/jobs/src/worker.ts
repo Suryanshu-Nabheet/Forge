@@ -6,7 +6,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@forge/db";
 import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, embeddingIndexes, branches, previews, organizations, intents } from "@forge/db";
 import { repoGitDir } from "@forge/git";
-import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQuery, embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
+import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQuery, embeddingProviderKey, embeddingProviderModel, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
 import { diffCommits, revParse, catFileText, lsTree } from "@forge/git";
 import type { DiffFile, CodeChunk } from "@forge/shared";
 
@@ -644,10 +644,15 @@ async function runIntentPlan(payload: { repoId: number; intentId: number }, runI
       throw new Error("semantic index dimension does not match the active query provider; rebuild the index");
     }
     const plan = await generatePlan({ title: intent.title, description: intent.description ?? "" }, chunks as never, queryVector);
-    await db.update(intents).set({ plan, planState: "ready" }).where(eq(intents.id, payload.intentId));
+    await db.update(intents).set({ plan, planState: "ready", planError: null }).where(eq(intents.id, payload.intentId));
     return { steps: plan.steps.length };
   } catch (error) {
-    await db.update(intents).set({ planState: "failed" }).where(eq(intents.id, payload.intentId));
+    const planError = isAiProviderTimeout(error)
+      ? "The AI provider timed out while drafting this plan. Please retry."
+      : isAiProviderRateLimit(error)
+        ? "The AI provider is rate-limiting plan requests. Please retry shortly."
+        : "Plan generation failed. Retry; if it continues, check the semantic index and AI provider settings.";
+    await db.update(intents).set({ planState: "failed", planError }).where(eq(intents.id, payload.intentId));
     throw error;
   }
 }

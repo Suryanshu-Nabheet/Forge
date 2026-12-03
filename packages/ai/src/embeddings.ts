@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type { CodeChunk } from "@forge/shared";
+import { aiProviderTimeoutMs } from "./config";
 
 export const EMBED_DIM = 256;
 
@@ -147,7 +148,7 @@ async function embedViaApi(inputs: string[]): Promise<number[][]> {
         model: process.env.FORGE_EMBEDDINGS_MODEL,
         input: batch,
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(aiProviderTimeoutMs()),
     });
     if (!res.ok) throw new Error(`embeddings API request failed with status ${res.status}`);
     const data = (await res.json()) as { data?: Array<{ embedding?: unknown; index?: unknown }> };

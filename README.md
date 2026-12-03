@@ -108,6 +108,9 @@ FORGE_EMBEDDINGS_MODEL=text-embedding-3-small    # set the provider's model name
 FORGE_EMBEDDINGS_DIM=1536                        # set the returned vector size; omit to infer it
 FORGE_SEARCH_NEIGHBORS=300                       # indexed candidates reranked by exact cosine (max 2000)
 FORGE_SEARCH_ANON_PER_MIN=10                     # anonymous searches allowed per process per minute
+FORGE_AI_REQUESTS_PER_USER_DAY=100               # authenticated semantic search, Q&A, and plans (UTC day)
+FORGE_AI_TOKENS_PER_USER_DAY=100000              # conservative estimated tokens per user and UTC day
+FORGE_AI_TIMEOUT_MS=30000                        # Claude and external embedding calls (maximum 120000)
 FORGE_WEBHOOK_EGRESS=public|private-allow|allowlist  # hook egress policy
 ```
 

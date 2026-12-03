@@ -21,6 +21,7 @@ const BASE = `http://localhost:${PORT}`;
 const TEST_DB = "forge_test5";
 const ROOT = process.cwd();
 const DATA = path.join(ROOT, "data-test5");
+const NEXT_DIST = `.next-enterprise-test-${process.pid}`;
 
 let server: ReturnType<typeof spawn> | null = null;
 let work = "";
@@ -89,7 +90,10 @@ beforeAll(async () => {
       FORGE_PORT: String(PORT),
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
+      FORGE_NEXT_DIST_DIR: NEXT_DIST,
       FORGE_SSH_PORT: "0",
+      ANTHROPIC_API_KEY: "",
+      FORGE_EMBEDDINGS_URL: "",
       // The failure-path webhook test needs to register a localhost target.
       FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS: "1",
     },
@@ -107,6 +111,7 @@ afterAll(async () => {
   await stopTestServer(server);
   if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
   await rm(DATA, { recursive: true, force: true }).catch(() => {});
+  await rm(path.join(ROOT, NEXT_DIST), { recursive: true, force: true }).catch(() => {});
   await db.end().catch(() => {});
 });
 
@@ -204,7 +209,7 @@ describe("intent plan + scaffold pipeline", () => {
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    expect(plan.ok).toBe(true);
+    expect(plan.ok, await plan.clone().text()).toBe(true);
     await waitJobCount("intent_plan", 1);
 
     const intentRow = await db.query(

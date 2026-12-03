@@ -24,6 +24,7 @@ const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB4 ?? "forge_test4";
 const ROOT = process.cwd();
 const DATA = `${ROOT}/data-test4`;
+const NEXT_DIST = `.next-features-test-${process.pid}`;
 
 let server: ReturnType<typeof spawn> | null = null;
 let hookServer: Server | null = null;
@@ -106,6 +107,7 @@ beforeAll(async () => {
       ...process.env,
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
+      FORGE_NEXT_DIST_DIR: NEXT_DIST,
       FORGE_PORT: String(PORT),
       FORGE_SSH_PORT: String(SSH_PORT),
       FORGE_HOOK_TOKEN: "test-hook-token-123",
@@ -126,6 +128,7 @@ afterAll(async () => {
   await stopTestServer(server);
   await new Promise((r) => setTimeout(r, 300));
   await exec("rm", ["-rf", DATA]).catch(() => {});
+  await exec("rm", ["-rf", path.join(ROOT, NEXT_DIST)]).catch(() => {});
 });
 
 describe("stars, watchers, forks", () => {

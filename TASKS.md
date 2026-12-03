@@ -75,4 +75,4 @@ These items are still open; the checked phases above describe implemented featur
 - [x] 8.6 Build compatibility: support Yarn/Bun and private registry setups with pinned versions and explicit egress rules, or provide clear actionable UI guidance when a repo cannot be built.
 - [x] 8.7 Scale search and data views: replace the fixed 2,000-row semantic-search candidate scan with indexed retrieval, and add pagination or cursor loading for growing lists.
 - [x] 8.8 AI quality checks: keep a representative review/search/triage evaluation set, measure false positives and citation quality, and show which AI mode produced each result.
-- [ ] 8.9 AI usage controls: set per-user request and token budgets, timeouts, and clear limit responses for authenticated search, Q&A, planning, and external embedding calls.
+- [x] 8.9 AI usage controls: set per-user request and token budgets, timeouts, and clear limit responses for authenticated search, Q&A, planning, and external embedding calls.

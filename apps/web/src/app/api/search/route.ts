@@ -6,9 +6,11 @@
 import { NextResponse } from "next/server";
 import { eq, inArray, or, and, desc, count, sql } from "drizzle-orm";
 import { db, embeddings, embeddingIndexes, branches, repositories, organizations, orgMembers } from "@forge/db";
-import { embedQuery, cosine, embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
+import { embedQuery, cosine, embeddingProviderKey, embeddingProviderModel, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
 import { currentUser } from "@/server/session";
 import { rankSearchHits } from "@/server/search-results";
+import { consumeAiUsage } from "@forge/db";
+import { aiProviderFailureResponse, aiUsageLimitResponse, estimateAiTokens } from "@/server/ai-usage";
 
 const configuredNeighbors = Number(process.env.FORGE_SEARCH_NEIGHBORS ?? 300);
 const MAX_NEIGHBORS = Number.isSafeInteger(configuredNeighbors) && configuredNeighbors > 0
@@ -77,6 +79,18 @@ async function grepAcrossVisible(q: string, regex: boolean, visFilter: ReturnTyp
 interface GrepMatch { path: string; line: number; content: string }
 
 export async function POST(req: Request) {
+  const body = (await req.json().catch(() => null)) as { q?: unknown; repoId?: unknown; mode?: unknown; regex?: unknown } | null;
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "invalid request body" }, { status: 400 });
+  const q = typeof body.q === "string" ? body.q.trim() : "";
+  if (!q) return NextResponse.json({ results: [] });
+  if (q.length > 4_000) return NextResponse.json({ error: "query must be at most 4,000 characters" }, { status: 400 });
+  const repoId = body.repoId === undefined
+    ? undefined
+    : typeof body.repoId === "number" && Number.isSafeInteger(body.repoId) && body.repoId > 0
+      ? body.repoId
+      : null;
+  if (repoId === null) return NextResponse.json({ error: "repoId must be a positive integer" }, { status: 400 });
+
   const user = await currentUser();
   if (!user && !anonAllowed()) {
     return NextResponse.json(
@@ -84,9 +98,6 @@ export async function POST(req: Request) {
       { status: 429, headers: { "Retry-After": "60" } },
     );
   }
-  const body = (await req.json().catch(() => ({}))) as { q?: string; repoId?: number; mode?: string; regex?: boolean };
-  const q = (body.q ?? "").trim();
-  if (!q) return NextResponse.json({ results: [] });
 
   // Literal/regex mode: grep the most recently updated visible repos
   // (bounded), returning per-file matches. Semantic mode continues below.
@@ -95,11 +106,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "pattern may not start with '-'" }, { status: 400 });
     }
     const filter = visFilterFor(user);
-    return grepAcrossVisible(q, body.regex === true, filter, body.repoId);
+    return grepAcrossVisible(q, body.regex === true, filter, repoId);
+  }
+
+  if (user) {
+    const usage = await consumeAiUsage(user.id, estimateAiTokens(q));
+    if (!usage.allowed) return aiUsageLimitResponse(usage);
   }
 
   const visFilter = visFilterFor(user);
-  const repoScope = body.repoId ? and(eq(repositories.id, body.repoId), visFilter) : visFilter;
+  const repoScope = repoId ? and(eq(repositories.id, repoId), visFilter) : visFilter;
   const providerKey = embeddingProviderKey();
   const staleIndexFilter = and(
     sql`${branches.commitSha} IS NOT NULL AND ${branches.commitSha} <> ''`,
@@ -157,6 +173,7 @@ export async function POST(req: Request) {
     qv = await embedQuery(q);
   } catch (error) {
     console.error("[search] query embedding failed:", error);
+    if (isAiProviderTimeout(error) || isAiProviderRateLimit(error)) return aiProviderFailureResponse(error, "semantic search");
     return NextResponse.json({ error: "semantic search is temporarily unavailable" }, { status: 503 });
   }
 

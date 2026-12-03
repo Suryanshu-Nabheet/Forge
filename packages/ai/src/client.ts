@@ -3,6 +3,7 @@
 
 import type { DiffFile, ReviewAnalysis, QaAnswer, ImplementationPlan, CodeChunk } from "@forge/shared";
 import type Anthropic from "@anthropic-ai/sdk";
+import { aiProviderTimeoutMs } from "./config";
 
 export type AiMode = "claude" | "heuristic";
 
@@ -21,7 +22,7 @@ export async function getClaude(): Promise<Anthropic | null> {
   }
   try {
     const mod = await import("@anthropic-ai/sdk");
-    claudeClient = new mod.default({ apiKey: process.env.ANTHROPIC_API_KEY });
+    claudeClient = new mod.default({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: aiProviderTimeoutMs() });
   } catch {
     claudeClient = null;
   }
@@ -41,3 +42,5 @@ export { analyzeDiffForReview, triageLabels } from "./review";
 export { answerQuestion } from "./qa";
 export { generatePlan } from "./plan";
 export { embedChunks } from "./embeddings";
+export { aiProviderTimeoutMs } from "./config";
+export { aiProviderFailureMessage, isAiProviderRateLimit, isAiProviderTimeout } from "./errors";

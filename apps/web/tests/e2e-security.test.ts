@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import path from "node:path";
 import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
 import { freePort } from "./free-port";
@@ -16,6 +17,7 @@ const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB3 ?? "forge_test3";
 const ROOT = process.cwd();
 const DATA = `${ROOT}/data-test3`;
+const NEXT_DIST = `.next-security-test-${process.pid}`;
 
 let server: ReturnType<typeof spawn> | null = null;
 let hookToken = "";
@@ -66,9 +68,12 @@ beforeAll(async () => {
       ...process.env,
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
+      FORGE_NEXT_DIST_DIR: NEXT_DIST,
       FORGE_PORT: String(PORT),
       FORGE_SSH_PORT: "0",
       FORGE_HOOK_TOKEN: "test-hook-token-123",
+      ANTHROPIC_API_KEY: "",
+      FORGE_EMBEDDINGS_URL: "",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -83,6 +88,7 @@ afterAll(async () => {
   await stopTestServer(server);
   await new Promise((r) => setTimeout(r, 300));
   await exec("rm", ["-rf", DATA]).catch(() => {});
+  await exec("rm", ["-rf", path.join(ROOT, NEXT_DIST)]).catch(() => {});
 });
 
 describe("authorization perimeter", () => {
@@ -157,6 +163,7 @@ describe("authorization perimeter", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ q: "anything" }),
     });
+    expect(outsider.status, await outsider.clone().text()).toBe(200);
     const hits2 = (await outsider.json()) as { results: Array<{ repo: string }> };
     expect(hits2.results.filter((r) => r.repo === "secorg/secret")).toHaveLength(0);
   });

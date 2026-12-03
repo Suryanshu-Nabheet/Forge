@@ -76,10 +76,13 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
       <div className="mb-4">
         <div className="flex items-center justify-between mb-2">
           <h2 className="text-base font-semibold">Implementation plan</h2>
-          <PlanActions org={org} repo={repo} number={num} hasPlan={intent.planState === "ready"} />
+          <PlanActions org={org} repo={repo} number={num} hasPlan={intent.planState === "ready"} planState={intent.planState} />
         </div>
         {intent.planState === "drafting" && (
           <div className="card p-4 text-[13px] text-[var(--yellow)]">⟳ Drafting plan… (background worker running)</div>
+        )}
+        {intent.planState === "failed" && intent.planError && (
+          <div className="card p-4 text-[13px] text-[var(--red)]" role="status">{intent.planError}</div>
         )}
         {intent.plan && (
           <div className="card p-4 text-[13px] space-y-3">
@@ -151,6 +154,8 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
   );
 }
 
-function PlanActions({ org, repo, number, hasPlan }: { org: string; repo: string; number: number; hasPlan: boolean }) {
-  return <PlanActionsClient org={org} repo={repo} number={number} hasPlan={hasPlan} />;
+function PlanActions({ org, repo, number, hasPlan, planState }: {
+  org: string; repo: string; number: number; hasPlan: boolean; planState: string | null;
+}) {
+  return <PlanActionsClient org={org} repo={repo} number={number} hasPlan={hasPlan} planState={planState} />;
 }

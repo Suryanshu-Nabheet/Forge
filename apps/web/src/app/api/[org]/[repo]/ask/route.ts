@@ -4,16 +4,21 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db, embeddings, embeddingIndexes } from "@forge/db";
-import { answerQuestion, embedQuery, embeddingProviderKey } from "@forge/ai";
+import { aiMode, answerQuestion, embedQuery, embeddingProviderKey, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
 import { repoGitDir, revParse } from "@forge/git";
 import type { EmbeddedChunk } from "@forge/ai";
 import { findVisibleRepo } from "@/server/authz";
+import { consumeAiUsage } from "@forge/db";
+import { aiProviderFailureResponse, aiUsageLimitResponse, estimateAiTokens } from "@/server/ai-usage";
+import { currentUser } from "@/server/session";
 
 export async function POST(req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
   const { org, repo } = await params;
-  const body = (await req.json().catch(() => ({}))) as { question?: string; branch?: string };
-  const question = (body.question ?? "").trim();
+  const body = (await req.json().catch(() => null)) as { question?: unknown; branch?: unknown } | null;
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "invalid request body" }, { status: 400 });
+  const question = typeof body.question === "string" ? body.question.trim() : "";
   if (!question) return NextResponse.json({ error: "question required" }, { status: 400 });
+  if (question.length > 4_000) return NextResponse.json({ error: "question must be at most 4,000 characters" }, { status: 400 });
 
   const r = await findVisibleRepo(org, repo);
   if (!r) return NextResponse.json({ error: "repo not found" }, { status: 404 });
@@ -53,6 +58,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     }, { status: 409 });
   }
 
+  const user = await currentUser();
+  if (user) {
+    const estimatedTokens = estimateAiTokens(question) + (aiMode() === "claude" && chunks.length > 0
+      ? estimateAiTokens("x".repeat(8 * 1_500)) + 2_000
+      : 0);
+    const usage = await consumeAiUsage(user.id, estimatedTokens);
+    if (!usage.allowed) return aiUsageLimitResponse(usage);
+  }
+
   try {
     const queryVector = chunks.length > 0 ? await embedQuery(question) : undefined;
     if (queryVector && queryVector.length !== profile.dimension) {
@@ -66,6 +80,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     return NextResponse.json(answer);
   } catch (error) {
     console.error("[ask] query embedding failed:", error);
+    if (isAiProviderTimeout(error) || isAiProviderRateLimit(error)) return aiProviderFailureResponse(error, "codebase answers");
     return NextResponse.json({ error: "codebase answers are temporarily unavailable" }, { status: 503 });
   }
 }

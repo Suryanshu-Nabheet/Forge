@@ -4,7 +4,9 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
+import { rm } from "node:fs/promises";
 import { promisify } from "node:util";
+import path from "node:path";
 import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
 import { freePort } from "./free-port";
@@ -17,6 +19,7 @@ const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB2 ?? "forge_test2";
 const ROOT = process.cwd();
 const DATA = `${ROOT}/data-test2`;
+const NEXT_DIST = `.next-auth-issues-test-${process.pid}`;
 
 let server: ReturnType<typeof spawn> | null = null;
 const db = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
@@ -78,6 +81,7 @@ beforeAll(async () => {
       FORGE_SSH_PORT: "0",
       DATABASE_URL: testDbDsn(TEST_DB),
       FORGE_STORAGE_ROOT: DATA,
+      FORGE_NEXT_DIST_DIR: NEXT_DIST,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -102,6 +106,7 @@ afterAll(async () => {
     }
   }
   await admin.end().catch(() => {});
+  await rm(path.join(ROOT, NEXT_DIST), { recursive: true, force: true }).catch(() => {});
 }, 60_000);
 
 describe("auth flows", () => {

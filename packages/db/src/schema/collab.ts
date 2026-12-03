@@ -126,6 +126,7 @@ export const intents = pgTable(
     linkedPrId: integer("linked_pr_id"),
     plan: jsonb("plan").$type<ImplementationPlan | null>(),
     planState: text("plan_state"), // none | drafting | ready | failed
+    planError: text("plan_error"),
     priority: integer("priority").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

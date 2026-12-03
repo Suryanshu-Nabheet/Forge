@@ -4,21 +4,36 @@
 // scaffold via fetch, with inline status + error display (no page-navigating
 // form posts to JSON endpoints).
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function PlanActionsClient({ org, repo, number, hasPlan }: {
-  org: string; repo: string; number: number; hasPlan: boolean;
+export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
+  org: string; repo: string; number: number; hasPlan: boolean; planState: string | null;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<"plan" | "scaffold" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [refreshUntil, setRefreshUntil] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (refreshUntil === null) return;
+    if (planState === "ready" || planState === "failed") {
+      setRefreshUntil(null);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      router.refresh();
+      if (Date.now() >= refreshUntil) setRefreshUntil(null);
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [planState, refreshUntil, router]);
 
   async function run(action: "plan" | "scaffold") {
     setBusy(action);
     setError(null);
     setNotice(null);
+    setRefreshUntil(null);
     try {
       const res = await fetch(`/api/${org}/${repo}/issues/${number}/${action}`, {
         method: "POST",
@@ -34,6 +49,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan }: {
             ? `Branch already exists: ${data.branch}`
             : `Scaffold branch created: ${data.branch}`,
       );
+      if (action === "plan" && data.queued) setRefreshUntil(Date.now() + 120_000);
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

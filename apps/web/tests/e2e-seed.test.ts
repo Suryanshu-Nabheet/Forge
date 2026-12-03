@@ -16,6 +16,7 @@ const WEB = process.cwd();
 const TSX = path.join(WEB, "node_modules/tsx/dist/cli.mjs");
 const TEST_DB = `forge_seed_${process.pid}`;
 const DATA = path.join(WEB, `data-seed-test-${process.pid}`);
+const NEXT_DIST = `.next-seed-test-${process.pid}`;
 const PASSWORD = "seed-test-password";
 const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
@@ -24,6 +25,7 @@ const db = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
 let server: ChildProcess | null = null;
 let firstPat = "";
 let secondPat = "";
+let sessionCookie = "";
 
 function testEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
@@ -32,7 +34,10 @@ function testEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     DATABASE_URL: testDbDsn(TEST_DB),
     FORGE_STORAGE_ROOT: DATA,
+    FORGE_NEXT_DIST_DIR: NEXT_DIST,
     FORGE_DEMO_PASSWORD: PASSWORD,
+    FORGE_AI_REQUESTS_PER_USER_DAY: "2",
+    FORGE_AI_TOKENS_PER_USER_DAY: "100",
   };
 }
 
@@ -100,6 +105,7 @@ afterAll(async () => {
   await stopTestServer(server);
   await db.end().catch(() => {});
   await exec("rm", ["-rf", DATA]).catch(() => {});
+  await exec("rm", ["-rf", path.join(WEB, NEXT_DIST)]).catch(() => {});
   const admin = new pg.Client({ connectionString: adminDsn() });
   await admin.connect().catch(() => {});
   await admin.query(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE);`).catch(() => {});
@@ -197,7 +203,10 @@ describe("first-run demo seed", () => {
       body: JSON.stringify({ email: "ada@acme.dev", password: PASSWORD }),
     });
     expect(login.status).toBe(200);
-    expect(login.headers.get("set-cookie")).toContain("forge_session=");
+    const cookieHeader = login.headers.get("set-cookie") ?? "";
+    expect(cookieHeader).toContain("forge_session=");
+    sessionCookie = cookieHeader.match(/forge_session=[^;]+/)?.[0] ?? "";
+    expect(sessionCookie).toMatch(/^forge_session=.+/);
   });
 
   it("pages organization and dashboard repositories without skipping cursor ties", async () => {
@@ -246,7 +255,7 @@ describe("first-run demo seed", () => {
     }
   });
 
-  it("finds semantic matches beyond the previous 2,000-row scan", async () => {
+  it("finds semantic matches and enforces authenticated AI usage budgets atomically", async () => {
     const repo = await db.query<{ id: number }>(`
       INSERT INTO repositories (org_id, name, visibility, default_branch)
       SELECT id, 'search-index-fixture', 'public', 'main'
@@ -286,13 +295,40 @@ describe("first-run demo seed", () => {
     `, [arrayLiteral(queryVector)]);
     expect(plan.rows.map((row) => row["QUERY PLAN"]).join("\n")).toContain("emb_search_cube_idx");
 
-    const response = await fetch(`${BASE}/api/search`, {
+    const literal = await fetch(`${BASE}/api/search`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ q: query, repoId }),
+      headers: { "Content-Type": "application/json", Cookie: sessionCookie },
+      body: JSON.stringify({ q: "unlikely-literal-search-no-match", mode: "literal" }),
     });
-    const responseBody = await response.text();
-    expect(response.status, responseBody).toBe(200);
+    expect(literal.status).toBe(200);
+    const unchargedLiteral = await db.query("SELECT request_count FROM ai_usage_daily WHERE user_id = (SELECT id FROM users WHERE email = 'ada@acme.dev')");
+    expect(unchargedLiteral.rows).toHaveLength(0);
+
+    const oversized = await fetch(`${BASE}/api/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: sessionCookie },
+      body: JSON.stringify({ q: "x".repeat(400) }),
+    });
+    expect(oversized.status).toBe(429);
+    expect(oversized.headers.get("retry-after")).toBeTruthy();
+    const oversizedBody = await oversized.json() as { code: string; error: string; usage: { requestsUsed: number } };
+    expect(oversizedBody.code).toBe("AI_DAILY_TOKEN_LIMIT");
+    expect(oversizedBody.error).toContain("estimated tokens per day");
+    expect(oversizedBody.usage.requestsUsed).toBe(0);
+
+    const searchRequests = await Promise.all(Array.from({ length: 5 }, () => fetch(`${BASE}/api/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: sessionCookie },
+      body: JSON.stringify({ q: query, repoId }),
+    })));
+    const requestSummaries = await Promise.all(searchRequests.map(async (response) => ({
+      status: response.status,
+      body: (await response.clone().text()).slice(0, 300),
+    })));
+    expect(searchRequests.filter((response) => response.status === 200), JSON.stringify(requestSummaries)).toHaveLength(2);
+    expect(searchRequests.filter((response) => response.status === 429), JSON.stringify(requestSummaries)).toHaveLength(3);
+    const successfulResponse = searchRequests.find((response) => response.status === 200)!;
+    const responseBody = await successfulResponse.text();
     const result = JSON.parse(responseBody) as {
       mode: string;
       embeddingModel: string;
@@ -304,5 +340,9 @@ describe("first-run demo seed", () => {
     expect(result.results[0]?.path).toBe("semantic/needle.ts");
     expect(result.results[0]?.score).toBeGreaterThan(0.99);
     expect(result.scanned).toBeLessThanOrEqual(300);
+    const limitedResponse = searchRequests.find((response) => response.status === 429)!;
+    const limitBody = await limitedResponse.json() as { code: string; usage: { requestsUsed: number } };
+    expect(limitBody.code).toBe("AI_DAILY_REQUEST_LIMIT");
+    expect(limitBody.usage.requestsUsed).toBe(2);
   });
 });
