@@ -105,7 +105,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     data: { tag: tagName, name },
   });
 
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "release.create", targetType: "release", targetId: `${org}/${repo}@${tagName}` });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "release.create", targetType: "release", targetId: `${org}/${repo}@${tagName}` });
   void dispatchWebhookEvent(r.repoId, {
     event: "release",
     repository: { org, name: repo, visibility: r.visibility },

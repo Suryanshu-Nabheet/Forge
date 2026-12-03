@@ -46,7 +46,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     .set({ resolvedAt: resolved ? new Date() : null, resolvedBy: resolved ? user.id : null })
     .where(eq(reviewComments.id, root.id));
 
-  void recordAudit({
+  await recordAudit({
     actorId: user.id,
     actorHandle: user.handle,
     action: resolved ? "review_thread.resolve" : "review_thread.unresolve",

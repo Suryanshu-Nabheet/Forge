@@ -71,7 +71,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   // Ping the new hook (fire-and-forget; delivery logged in webhook_deliveries).
   void dispatchWebhookEvent(info.repoId, pingPayload(org, repo, info.visibility)).catch(() => {});
 
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "webhook.create", targetType: "webhook", targetId: `${org}/${repo}#${row!.id}`, data: { events } });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "webhook.create", targetType: "webhook", targetId: `${org}/${repo}#${row!.id}`, data: { events } });
   // The delivery engine resolves and pins the address again at delivery time.
   return NextResponse.json({
     id: row!.id,
@@ -96,7 +96,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ org: 
   const body = (await req.json().catch(() => ({}))) as { id?: number };
   if (!body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
   await db.delete(webhooks).where(and(eq(webhooks.id, body.id), eq(webhooks.repoId, info.repoId)));
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "webhook.delete", targetType: "webhook", targetId: `${org}/${repo}#${body.id}` });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "webhook.delete", targetType: "webhook", targetId: `${org}/${repo}#${body.id}` });
   return NextResponse.json({ ok: true });
 }
 
@@ -128,6 +128,6 @@ export async function PUT(req: Request, { params }: { params: Promise<{ org: str
 
   const { redeliverWebhook } = await import("@forge/jobs");
   const newId = await redeliverWebhook(body.deliveryId);
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "webhook.redeliver", targetType: "webhook_delivery", targetId: `${org}/${repo}#${body.deliveryId}→${newId}` });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "webhook.redeliver", targetType: "webhook_delivery", targetId: `${org}/${repo}#${body.deliveryId}→${newId}` });
   return NextResponse.json({ ok: true, deliveryId: newId });
 }

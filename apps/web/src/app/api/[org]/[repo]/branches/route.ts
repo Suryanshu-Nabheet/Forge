@@ -63,7 +63,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     type: "branch_deleted",
     data: { branch },
   });
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "branch.delete", targetType: "branch", targetId: `${org}/${repo}@${branch}` });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "branch.delete", targetType: "branch", targetId: `${org}/${repo}@${branch}` });
 
   return NextResponse.json({ ok: true });
 }

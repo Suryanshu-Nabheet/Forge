@@ -85,6 +85,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     });
   }
 
-  void recordAudit({ actorId: gate.user.id, actorHandle: gate.user.handle, action: state === "approved" ? "pr.approve" : "pr.request_changes", targetType: "pr", targetId: `${org}/${repo}#${num}` });
+  await recordAudit({ actorId: gate.user.id, actorHandle: gate.user.handle, action: state === "approved" ? "pr.approve" : "pr.request_changes", targetType: "pr", targetId: `${org}/${repo}#${num}` });
   return NextResponse.json({ ok: true, state });
 }

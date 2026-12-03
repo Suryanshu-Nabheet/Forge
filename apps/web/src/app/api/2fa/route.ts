@@ -47,7 +47,7 @@ export async function POST(req: Request) {
       totpEnabledAt: new Date(),
       recoveryCodes: stored,
     }).where(eq(users.id, user.id));
-    void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.enable", targetType: "account", targetId: user.handle });
+    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.enable", targetType: "account", targetId: user.handle });
     return NextResponse.json({ ok: true, recoveryCodes: codes });
   }
 
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
       // A current code cannot be verified against it, so the user is stuck —
       // allow an authenticated disable (the session already proves identity)
       // rather than a raw 500 and permanent lockout.
-      void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.disable", targetType: "account", targetId: user.handle, data: { reason: "secret_undecryptable" } });
+      await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.disable", targetType: "account", targetId: user.handle, data: { reason: "secret_undecryptable" } });
       await db.update(users).set({ totpSecret: null, totpEnabledAt: null, recoveryCodes: null })
         .where(eq(users.id, user.id));
       return NextResponse.json({ ok: true, note: "2FA was reset because its secret could no longer be decrypted (FORGE_SECRET changed). Re-enroll." });
@@ -80,7 +80,7 @@ export async function POST(req: Request) {
     }
     await db.update(users).set({ totpSecret: null, totpEnabledAt: null, recoveryCodes: null })
       .where(eq(users.id, user.id));
-    void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.disable", targetType: "account", targetId: user.handle });
+    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.disable", targetType: "account", targetId: user.handle });
     return NextResponse.json({ ok: true });
   }
 

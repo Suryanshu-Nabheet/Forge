@@ -94,6 +94,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "failed to initialize repository storage" }, { status: 500 });
   }
 
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "repo.create", targetType: "repo", targetId: `${orgSlug}/${name}`, data: { visibility: body.visibility === "private" ? "private" : "public" } });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "repo.create", targetType: "repo", targetId: `${orgSlug}/${name}`, data: { visibility: body.visibility === "private" ? "private" : "public" } });
   return NextResponse.json({ id: repo!.id, orgSlug, name });
 }

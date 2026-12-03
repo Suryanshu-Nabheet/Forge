@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   try {
     const user = await registerUser(email, name, handle, password);
     const token = await createSession(user.id);
-    void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.register", targetType: "account", targetId: user.handle });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.register", targetType: "account", targetId: user.handle });
     const res = NextResponse.json({ ok: true, user });
     res.cookies.set("forge_session", token, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 30 * 86400 });
     return res;

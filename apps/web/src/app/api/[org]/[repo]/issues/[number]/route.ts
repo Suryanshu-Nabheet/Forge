@@ -116,7 +116,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ org: s
       data: { title: intent.title, number: num },
     });
   }
-  void recordAudit({
+  await recordAudit({
     actorId: user.id,
     actorHandle: user.handle,
     action: body.status !== undefined ? "intent.status_update" : "intent.edit",

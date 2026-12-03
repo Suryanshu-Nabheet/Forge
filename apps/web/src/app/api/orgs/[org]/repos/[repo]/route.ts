@@ -35,6 +35,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ org:
   } catch (err) {
     console.error(`[repos] delete: bare repo cleanup failed for ${orgSlug}/${repoName}:`, err);
   }
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "repo.delete", targetType: "repo", targetId: `${orgSlug}/${repoName}` });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "repo.delete", targetType: "repo", targetId: `${orgSlug}/${repoName}` });
   return NextResponse.json({ ok: true });
 }

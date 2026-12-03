@@ -160,7 +160,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       pullRequest: { number: pr.number, title: pr.title, base: pr.baseBranch, head: pr.headBranch, status: "merged" },
     }).catch(() => {});
 
-    void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "pr.merge", targetType: "pr", targetId: `${org}/${repo}#${pr.number}`, data: { strategy } });
+    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "pr.merge", targetType: "pr", targetId: `${org}/${repo}#${pr.number}`, data: { strategy } });
     return NextResponse.json({ ok: true, merged: mergeSha, strategy });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "merge failed" }, { status: 500 });

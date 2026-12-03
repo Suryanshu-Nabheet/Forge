@@ -56,6 +56,6 @@ export async function PUT(req: Request, { params }: { params: Promise<{ org: str
 
   await db.update(repositories).set({ protectedBranches: branches }).where(eq(repositories.id, r.repoId));
   await setProtectedBranches(repoGitDir(org, repo), branches);
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "repo.settings_update", targetType: "repo", targetId: `${org}/${repo}`, data: { protectedBranches: branches } });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "repo.settings_update", targetType: "repo", targetId: `${org}/${repo}`, data: { protectedBranches: branches } });
   return NextResponse.json({ ok: true, protectedBranches: branches });
 }

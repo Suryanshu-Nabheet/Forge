@@ -29,7 +29,7 @@ export async function POST(req: Request) {
   const ip = "login"; // single bucket; see note above
 
   if (await loginBlockedAsync(email, ip)) {
-    void recordAudit({ actorId: null, actorHandle: email, action: "auth.login_locked", targetType: "account", targetId: email, ip: clientIp(req) });
+    await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_locked", targetType: "account", targetId: email, ip: clientIp(req) });
     return NextResponse.json(
       { error: "too many attempts — wait a minute and try again" },
       { status: 429, headers: { "Retry-After": "60" } },
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
       const last = row.totpLastCounter ?? null;
       if (counter === null || (last !== null && counter <= last)) {
         await recordLoginFailureAsync(email, ip);
-        void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
         return NextResponse.json({ error: "invalid code" }, { status: 401 });
       }
       await db.update(users).set({ totpLastCounter: counter }).where(eq(users.id, user.id));
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
       const remaining = consumeRecoveryCode(row.recoveryCodes, String(body.recoveryCode));
       if (remaining === null) {
         await recordLoginFailureAsync(email, ip);
-        void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
         return NextResponse.json({ error: "invalid recovery code" }, { status: 401 });
       }
       // Conditional update guards the single-use guarantee against a
@@ -92,11 +92,11 @@ export async function POST(req: Request) {
         await recordLoginFailureAsync(email, ip);
         return NextResponse.json({ error: "invalid recovery code" }, { status: 401 });
       }
-      void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_used", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+      await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_used", targetType: "account", targetId: user.handle, ip: clientIp(req) });
     }
 
     await clearLoginFailuresAsync(email, ip);
-    void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
     const token = await createSession(user.id);
     const res = NextResponse.json({ ok: true, user });
     res.cookies.set("forge_session", token, {
@@ -112,7 +112,7 @@ export async function POST(req: Request) {
   const user = await loginUser(email, body.password ?? "");
   if (!user) {
     await recordLoginFailureAsync(email, ip);
-    void recordAudit({ actorId: null, actorHandle: email, action: "auth.login_failed", targetType: "account", targetId: email, ip: clientIp(req) });
+    await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_failed", targetType: "account", targetId: email, ip: clientIp(req) });
     return NextResponse.json({ error: "invalid credentials" }, { status: 401 });
   }
 
@@ -128,7 +128,7 @@ export async function POST(req: Request) {
   }
 
   await clearLoginFailuresAsync(email, ip);
-  void recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
   const token = await createSession(user.id);
   const res = NextResponse.json({ ok: true, user });
   res.cookies.set("forge_session", token, {
