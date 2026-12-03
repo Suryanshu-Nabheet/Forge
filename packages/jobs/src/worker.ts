@@ -687,13 +687,18 @@ async function runPreviewBuild(payload: { repoId: number; prId: number; commitSh
   const repo = repoRows[0];
   if (!repo) throw new Error(`repo ${payload.repoId} not found`);
   const prRows = await db
-    .select({ id: pullRequests.id, number: pullRequests.number })
+    .select({ id: pullRequests.id, number: pullRequests.number, status: pullRequests.status })
     .from(pullRequests)
     .where(eq(pullRequests.id, payload.prId))
     .limit(1);
   const prBase = prRows[0];
   if (!prBase) throw new Error(`pr ${payload.prId} not found`);
   const prRef = { id: prBase.id, number: prBase.number, org: repo.slug, repo: repo.name };
+  if (prBase.status !== "open") {
+    await logEvent(runId, "info", `Skipped preview build for ${prBase.status} pull request #${prBase.number}.`, prRef);
+    return { skipped: true, reason: `pull_request_${prBase.status}` };
+  }
+
   const gitDir = repoGitDir(repo.slug, repo.name);
   const { runSandboxBuild } = await import("@forge/sandbox");
   const [preview] = await db.insert(previews).values({

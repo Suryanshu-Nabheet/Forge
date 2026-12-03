@@ -18,7 +18,7 @@ const exec = promisify(execFile);
 
 const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
-const TEST_DB = "forge_test5";
+const TEST_DB = process.env.FORGE_TEST_DB ?? "forge_test5";
 const ROOT = process.cwd();
 const DATA = path.join(ROOT, "data-test5");
 const NEXT_DIST = `.next-enterprise-test-${process.pid}`;
@@ -59,6 +59,21 @@ async function waitJobCount(queue: string, minDone: number, timeoutMs = 60_000):
     await new Promise((res) => setTimeout(res, 400));
   }
   throw new Error(`job ${queue} did not reach ${minDone} completions`);
+}
+
+async function waitForJobStatus(jobId: number, timeoutMs = 30_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const r = await db.query<{ status: string; error: string | null }>(
+      `SELECT status, error FROM job_queue WHERE id = $1`,
+      [jobId],
+    );
+    const job = r.rows[0];
+    if (job?.status === "done") return;
+    if (job?.status === "failed") throw new Error(`job ${jobId} failed: ${job.error ?? "unknown error"}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`job ${jobId} did not complete in time`);
 }
 
 async function git(args: string[], opts?: { cwd?: string }) {
@@ -113,6 +128,71 @@ afterAll(async () => {
   await rm(DATA, { recursive: true, force: true }).catch(() => {});
   await rm(path.join(ROOT, NEXT_DIST), { recursive: true, force: true }).catch(() => {});
   await db.end().catch(() => {});
+});
+
+describe("stale preview jobs", () => {
+  it("skips builds for closed and merged pull requests", async () => {
+    const reg = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "preview-guard@corp.dev",
+        name: "Preview Guard",
+        handle: "previewguard",
+        password: "longpassword1",
+      }),
+    });
+    expect(reg.ok, await reg.clone().text()).toBe(true);
+    cookie = (reg.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    const create = await sfetch("/api/repos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgSlug: "preview-guard", name: "demo", visibility: "public" }),
+    });
+    expect(create.ok, await create.clone().text()).toBe(true);
+
+    const ids = await db.query<{ repo_id: number; user_id: number }>(`
+      SELECT r.id AS repo_id, u.id AS user_id
+      FROM repositories r CROSS JOIN users u
+      WHERE r.name = 'demo' AND u.handle = 'previewguard'
+    `);
+    expect(ids.rows).toHaveLength(1);
+    const { repo_id: repoId, user_id: userId } = ids.rows[0]!;
+    const inserted = await db.query<{ id: number }>(`
+      INSERT INTO pull_requests (repo_id, number, title, base_branch, head_branch, status, author_id)
+      VALUES ($1, 1, 'Stale preview', 'main', 'feature', 'closed', $2)
+      RETURNING id
+    `, [repoId, userId]);
+    const prId = inserted.rows[0]!.id;
+
+    for (const status of ["closed", "merged"] as const) {
+      await db.query(`UPDATE pull_requests SET status = $1 WHERE id = $2`, [status, prId]);
+      const payload = { repoId, prId, commitSha: "a".repeat(40), branch: "feature" };
+      const queued = await db.query<{ id: number }>(`
+        INSERT INTO job_queue (queue, payload, status, run_at, max_attempts)
+        VALUES ('preview_build', $1, 'queued', now(), 1)
+        RETURNING id
+      `, [payload]);
+      const jobId = queued.rows[0]!.id;
+      await waitForJobStatus(jobId);
+
+      const run = await db.query<{ status: string; result: { skipped?: boolean; reason?: string } }>(`
+        SELECT jr.status, jr.result FROM job_runs jr WHERE jr.job_queue_id = $1
+      `, [jobId]);
+      expect(run.rows).toHaveLength(1);
+      expect(run.rows[0]).toMatchObject({ status: "done", result: { skipped: true, reason: `pull_request_${status}` } });
+
+      const event = await db.query<{ message: string }>(`
+        SELECT je.message FROM job_events je JOIN job_runs jr ON jr.id = je.job_run_id
+        WHERE jr.job_queue_id = $1
+      `, [jobId]);
+      expect(event.rows.map((row) => row.message)).toContain(`Skipped preview build for ${status} pull request #1.`);
+    }
+
+    const previewRows = await db.query<{ count: number }>(`SELECT count(*)::int AS count FROM previews WHERE pr_id = $1`, [prId]);
+    expect(previewRows.rows[0]?.count).toBe(0);
+  }, 30_000);
 });
 
 describe("rebase merge strategy", () => {
