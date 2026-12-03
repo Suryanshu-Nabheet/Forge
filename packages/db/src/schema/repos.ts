@@ -67,7 +67,11 @@ export const repositories = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("repos_org_name_idx").on(t.orgId, t.name)],
+  (t) => [
+    uniqueIndex("repos_org_name_idx").on(t.orgId, t.name),
+    index("repos_updated_at_id_idx").on(t.updatedAt, t.id),
+    index("repos_org_updated_at_id_idx").on(t.orgId, t.updatedAt, t.id),
+  ],
 );
 
 export const branches = pgTable(

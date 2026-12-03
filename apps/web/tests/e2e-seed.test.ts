@@ -13,8 +13,8 @@ import { stopTestServer } from "./server-process";
 const exec = promisify(execFile);
 const WEB = process.cwd();
 const TSX = path.join(WEB, "node_modules/tsx/dist/cli.mjs");
-const TEST_DB = "forge_seed_test";
-const DATA = path.join(WEB, "data-seed-test");
+const TEST_DB = `forge_seed_${process.pid}`;
+const DATA = path.join(WEB, `data-seed-test-${process.pid}`);
 const PASSWORD = "seed-test-password";
 const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
@@ -45,6 +45,19 @@ async function runSeed(nodeEnv = "test") {
 function patFrom(output: string): string {
   const match = /PAT:\s+(forge_pat_[^\s]+)/.exec(output);
   if (!match) throw new Error("seed output did not include a PAT");
+  return match[1]!;
+}
+
+function cursorPageUrl(html: string, path: string, direction: "older" | "newer"): string {
+  const escapedPath = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`href="(${escapedPath}\\?direction=${direction}&amp;cursor=[^"]+)"`).exec(html);
+  if (!match) throw new Error(`missing ${direction} pagination link for ${path}`);
+  return new URL(match[1]!.replaceAll("&amp;", "&"), BASE).toString();
+}
+
+function mainContent(html: string): string {
+  const match = /<main\b[^>]*>([\s\S]*?)<\/main>/.exec(html);
+  if (!match) throw new Error("rendered page is missing its main content");
   return match[1]!;
 }
 
@@ -183,5 +196,51 @@ describe("first-run demo seed", () => {
     });
     expect(login.status).toBe(200);
     expect(login.headers.get("set-cookie")).toContain("forge_session=");
+  });
+
+  it("pages organization and dashboard repositories without skipping cursor ties", async () => {
+    await db.query(`
+      INSERT INTO repositories (org_id, name, visibility, default_branch, updated_at)
+      SELECT o.id, 'cursor-page-' || lpad(n::text, 2, '0'), 'public', 'main',
+             now() + interval '1 day'
+      FROM organizations o CROSS JOIN generate_series(1, 35) AS n
+      WHERE o.slug = 'acme'
+    `);
+    await db.query(`
+      INSERT INTO repositories (org_id, name, visibility, default_branch, updated_at)
+      SELECT id, 'cursor-private', 'private', 'main', now() + interval '2 days'
+      FROM organizations WHERE slug = 'acme'
+    `);
+
+    for (const path of ["/acme", "/"]) {
+      const firstResponse = await fetch(`${BASE}${path}`);
+      expect(firstResponse.status).toBe(200);
+      const firstPage = await firstResponse.text();
+      const firstContent = mainContent(firstPage);
+      expect(firstContent).toContain("cursor-page-35");
+      expect(firstContent).not.toContain("cursor-page-01");
+      expect(firstContent).not.toContain("cursor-private");
+
+      const malformedCursorResponse = await fetch(`${BASE}${path}?direction=newer&cursor=invalid`);
+      expect(malformedCursorResponse.status).toBe(200);
+      const malformedCursorPage = await malformedCursorResponse.text();
+      const malformedCursorContent = mainContent(malformedCursorPage);
+      expect(malformedCursorContent).toContain("cursor-page-35");
+      expect(malformedCursorContent).not.toContain("cursor-page-01");
+
+      const secondResponse = await fetch(cursorPageUrl(firstPage, path, "older"));
+      expect(secondResponse.status).toBe(200);
+      const secondPage = await secondResponse.text();
+      const secondContent = mainContent(secondPage);
+      expect(secondContent).toContain("cursor-page-01");
+      expect(secondContent).not.toContain("cursor-page-35");
+
+      const previousResponse = await fetch(cursorPageUrl(secondPage, path, "newer"));
+      expect(previousResponse.status).toBe(200);
+      const previousPage = await previousResponse.text();
+      const previousContent = mainContent(previousPage);
+      expect(previousContent).toContain("cursor-page-35");
+      expect(previousContent).not.toContain("cursor-page-01");
+    }
   });
 });

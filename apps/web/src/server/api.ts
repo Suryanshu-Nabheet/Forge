@@ -1,7 +1,7 @@
 // Server-side data access for UI pages + REST API routes.
 // One module so both React server components and route handlers share logic.
 
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import { db } from "@forge/db";
 import {
   users, organizations, repositories, branches, commits,
@@ -59,6 +59,122 @@ export async function listRepos(userId: number | null, limit = 100): Promise<Rep
     openIntentCount: Number(r.openIntentCount),
     updatedAt: r.updatedAt?.toISOString() ?? null,
   }));
+}
+
+export interface RepoListCursor {
+  /** Exact PostgreSQL timestamp text keeps keyset paging stable below millisecond precision. */
+  updatedAt: string;
+  id: number;
+}
+
+export interface RepoListPage {
+  repos: RepoSummary[];
+  hasOlder: boolean;
+  hasNewer: boolean;
+  olderCursor: RepoListCursor | null;
+  newerCursor: RepoListCursor | null;
+}
+
+export interface RepoListPageOptions {
+  cursor?: RepoListCursor;
+  direction?: "older" | "newer";
+  limit?: number;
+}
+
+/**
+ * Paginate repositories visible to the user, ordered by most recently updated.
+ * The extra row tells the caller whether another page exists without running
+ * an unbounded count query.
+ */
+export async function listReposPage(userId: number | null, options: RepoListPageOptions = {}): Promise<RepoListPage> {
+  const visible = or(
+    eq(repositories.visibility, "public"),
+    userId === null
+      ? sql`false`
+      : or(
+          eq(organizations.ownerId, userId),
+          sql`EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = ${repositories.orgId} AND m.user_id = ${userId})`,
+        ),
+  );
+  return pageRepos(visible!, options);
+}
+
+/** Paginate public or member-visible repositories within an organization. */
+export async function listOrgReposPage(
+  orgId: number,
+  includePrivate: boolean,
+  options: RepoListPageOptions = {},
+): Promise<RepoListPage> {
+  return pageRepos(
+    and(eq(repositories.orgId, orgId), includePrivate ? undefined : eq(repositories.visibility, "public"))!,
+    options,
+  );
+}
+
+async function pageRepos(where: NonNullable<ReturnType<typeof and>>, options: RepoListPageOptions): Promise<RepoListPage> {
+  const limit = Number.isSafeInteger(options.limit) && options.limit! > 0
+    ? Math.min(options.limit!, 100)
+    : 30;
+  const direction = options.direction ?? "older";
+  const cursor = options.cursor;
+  const timestamp = cursor ? sql`${cursor.updatedAt}::timestamptz` : undefined;
+  const cursorFilter = cursor && timestamp
+    ? direction === "newer"
+      ? or(
+          sql`${repositories.updatedAt} > ${timestamp}`,
+          and(sql`${repositories.updatedAt} = ${timestamp}`, gt(repositories.id, cursor.id)),
+        )
+      : or(
+          sql`${repositories.updatedAt} < ${timestamp}`,
+          and(sql`${repositories.updatedAt} = ${timestamp}`, lt(repositories.id, cursor.id)),
+        )
+    : undefined;
+  const rows = await db
+    .select({
+      id: repositories.id,
+      orgSlug: organizations.slug,
+      name: repositories.name,
+      description: repositories.description,
+      visibility: repositories.visibility,
+      defaultBranch: repositories.defaultBranch,
+      updatedAt: repositories.updatedAt,
+      cursorUpdatedAt: sql<string>`${repositories.updatedAt}::text`,
+      openPrCount: sql<number>`(SELECT count(*) FROM pull_requests pr WHERE pr.repo_id = ${repositories.id} AND pr.status = 'open')`,
+      openIntentCount: sql<number>`(SELECT count(*) FROM intents i WHERE i.repo_id = ${repositories.id} AND i.status NOT IN ('done','closed'))`,
+    })
+    .from(repositories)
+    .innerJoin(organizations, eq(organizations.id, repositories.orgId))
+    .where(and(where, cursorFilter))
+    .orderBy(
+      direction === "newer" ? asc(repositories.updatedAt) : desc(repositories.updatedAt),
+      direction === "newer" ? asc(repositories.id) : desc(repositories.id),
+    )
+    .limit(limit + 1);
+
+  const hasExtra = rows.length > limit;
+  const pageRows = rows.slice(0, limit);
+  if (direction === "newer") pageRows.reverse();
+  const repos = pageRows.map((r) => ({
+    id: r.id,
+    orgSlug: r.orgSlug,
+    name: r.name,
+    description: r.description,
+    visibility: r.visibility,
+    defaultBranch: r.defaultBranch,
+    openPrCount: Number(r.openPrCount),
+    openIntentCount: Number(r.openIntentCount),
+    updatedAt: r.updatedAt.toISOString(),
+  }));
+  const makeCursor = (row: (typeof pageRows)[number] | undefined): RepoListCursor | null =>
+    row ? { updatedAt: row.cursorUpdatedAt, id: row.id } : null;
+
+  return {
+    repos,
+    hasOlder: direction === "newer" ? Boolean(cursor) : hasExtra,
+    hasNewer: direction === "older" ? Boolean(cursor) : hasExtra,
+    olderCursor: makeCursor(pageRows.at(-1)),
+    newerCursor: makeCursor(pageRows[0]),
+  };
 }
 
 export async function findRepo(orgSlug: string, repoName: string) {

@@ -1,11 +1,27 @@
-import { listRepos, recentActivity } from "@/server/api";
+import { listReposPage, recentActivity } from "@/server/api";
 import { currentUser } from "@/server/session";
+import { encodeRepoCursor, parseRepoCursor } from "@/server/repo-cursor";
 
 export const dynamic = "force-dynamic";
 
-export default async function Dashboard() {
+const PAGE_SIZE = 30;
+
+function pageHref(cursor: Parameters<typeof encodeRepoCursor>[0], direction: "older" | "newer"): string {
+  return `/?direction=${direction}&cursor=${encodeRepoCursor(cursor)}`;
+}
+
+export default async function Dashboard({ searchParams }: {
+  searchParams: Promise<{ cursor?: string; direction?: string }>;
+}) {
+  const params = await searchParams;
   const user = await currentUser();
-  const [repos, activity] = await Promise.all([listRepos(user?.id ?? null), recentActivity(15, user?.id ?? null)]);
+  const cursor = parseRepoCursor(params.cursor);
+  const direction = cursor && params.direction === "newer" ? "newer" : "older";
+  const [repoPage, activity] = await Promise.all([
+    listReposPage(user?.id ?? null, { cursor, direction, limit: PAGE_SIZE }),
+    recentActivity(15, user?.id ?? null),
+  ]);
+  const repos = repoPage.repos;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -14,12 +30,16 @@ export default async function Dashboard() {
           <h1 className="text-lg font-semibold">Repositories</h1>
           <a href="/new" className="btn btn-primary">New repository</a>
         </div>
-        {repos.length === 0 ? (
+        {repos.length === 0 && !cursor ? (
           <div className="card empty-state">
             <div className="glyph">⬡</div>
             <h3>No repositories yet</h3>
             <p>Create your first repository, then <code className="mono">git push</code> to it — the autonomous pipeline takes over from there.</p>
             <div className="mt-4"><a href="/new" className="btn btn-primary">New repository</a></div>
+          </div>
+        ) : repos.length === 0 ? (
+          <div className="card p-6 text-center text-[13px] text-[var(--text-dim)]">
+            No repositories on this page. <a className="text-[var(--accent)] hover:underline" href="/">Return to the newest repositories.</a>
           </div>
         ) : (
           <div className="card divide-y">
@@ -42,6 +62,16 @@ export default async function Dashboard() {
               </a>
             ))}
           </div>
+        )}
+        {repos.length > 0 && (repoPage.hasNewer || repoPage.hasOlder) && (
+          <nav aria-label="Repository pages" className="mt-4 flex justify-between text-[13px]">
+            {repoPage.hasNewer && repoPage.newerCursor ? (
+              <a className="text-[var(--accent)] hover:underline" href={pageHref(repoPage.newerCursor, "newer")}>← Newer repositories</a>
+            ) : <span />}
+            {repoPage.hasOlder && repoPage.olderCursor ? (
+              <a className="text-[var(--accent)] hover:underline" href={pageHref(repoPage.olderCursor, "older")}>Older repositories →</a>
+            ) : <span />}
+          </nav>
         )}
       </section>
 

@@ -1,0 +1,2 @@
+CREATE INDEX "repos_updated_at_id_idx" ON "repositories" USING btree ("updated_at","id");--> statement-breakpoint
+CREATE INDEX "repos_org_updated_at_id_idx" ON "repositories" USING btree ("org_id","updated_at","id");
