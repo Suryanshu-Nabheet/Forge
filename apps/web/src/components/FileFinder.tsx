@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileCode2, FileText, Search } from "lucide-react";
+import { File, FileArchive, FileAudio, FileCode2, FileImage, FileJson2, FileText, FileVideo, Search } from "lucide-react";
+import { fileTreeIconKind } from "@/components/repo-tree";
 
 interface FileFinderProps {
   org: string;
@@ -189,8 +190,14 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
 }
 
 function iconForPath(path: string) {
-  const extension = path.split(".").pop()?.toLowerCase() ?? "";
-  return ["md", "mdx", "txt", "csv", "log"].includes(extension)
-    ? <FileText size={16} aria-hidden="true" />
-    : <FileCode2 size={16} aria-hidden="true" />;
+  const iconClass = "tree-icon";
+  const kind = fileTreeIconKind(path);
+  if (kind === "code") return <FileCode2 size={16} aria-hidden="true" className={`${iconClass} is-code`} />;
+  if (kind === "config") return <FileJson2 size={16} aria-hidden="true" className={`${iconClass} is-config`} />;
+  if (kind === "text") return <FileText size={16} aria-hidden="true" className={iconClass} />;
+  if (kind === "image") return <FileImage size={16} aria-hidden="true" className={`${iconClass} is-image`} />;
+  if (kind === "video") return <FileVideo size={16} aria-hidden="true" className={iconClass} />;
+  if (kind === "audio") return <FileAudio size={16} aria-hidden="true" className={iconClass} />;
+  if (kind === "archive") return <FileArchive size={16} aria-hidden="true" className={iconClass} />;
+  return <File size={16} aria-hidden="true" className={iconClass} />;
 }
