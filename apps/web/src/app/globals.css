@@ -399,6 +399,8 @@ body {
 }
 .repo-tab:hover { color: var(--text); text-decoration: none; background: var(--bg-hover); }
 .repo-tab.is-active { color: var(--text); }
+.repo-tab-count { min-width: 18px; padding: 2px 5px; border-radius: 999px; background: var(--bg-hover); color: var(--text-faint); font: 9px var(--font-mono); text-align: center; }
+.repo-tab.is-active .repo-tab-count { background: color-mix(in srgb, var(--accent) 13%, var(--bg)); color: var(--accent); }
 .repo-tab.is-active::after {
   content: "";
   position: absolute;

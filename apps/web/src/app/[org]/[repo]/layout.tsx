@@ -1,5 +1,5 @@
 import { findVisibleRepo } from "@/server/authz";
-import { repoSocial, forkParent } from "@/server/api";
+import { repoSocial, forkParent, repoOpenCounts } from "@/server/api";
 import { currentUser } from "@/server/session";
 import { RepoSocialButtons } from "@/components/RepoSocialButtons";
 import { RepoTabs } from "@/components/RepoTabs";
@@ -18,9 +18,10 @@ export default async function RepoLayout({
     return <div className="p-8 text-center text-[var(--text-dim)]">Repository not found: {org}/{repo}</div>;
   }
   const user = await currentUser();
-  const [social, forkedFrom] = await Promise.all([
+  const [social, forkedFrom, openCounts] = await Promise.all([
     repoSocial(info.repoId, user?.id ?? null),
     forkParent(info.repoId),
+    repoOpenCounts(info.repoId),
   ]);
   return (
     <div>
@@ -53,7 +54,7 @@ export default async function RepoLayout({
           </p>
         )}
         {info.description && <p className="text-[13px] text-[var(--text-dim)] mt-2">{info.description}</p>}
-        <RepoTabs org={org} repo={repo} />
+        <RepoTabs org={org} repo={repo} openCounts={openCounts} />
       </div>
       {children}
     </div>

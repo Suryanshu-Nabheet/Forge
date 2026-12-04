@@ -1,34 +1,48 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
 import {
-  Activity, Bot, Code2, GitBranch, GitCommitHorizontal, GitPullRequest,
+  Bot, CircleDot, Code2, GitBranch, GitCommitHorizontal, GitPullRequest,
   Settings2, Tag,
 } from "lucide-react";
 
 const tabs = [
   { slug: "", label: "Code", Icon: Code2 },
+  { slug: "issues", label: "Issues", Icon: CircleDot },
+  { slug: "pulls", label: "Pull requests", Icon: GitPullRequest },
   { slug: "commits", label: "Commits", Icon: GitCommitHorizontal },
   { slug: "branches", label: "Branches", Icon: GitBranch },
-  { slug: "pulls", label: "Pull requests", Icon: GitPullRequest },
   { slug: "releases", label: "Releases", Icon: Tag },
-  { slug: "issues", label: "Intents", Icon: Activity },
   { slug: "ask", label: "Ask AI", Icon: Bot },
   { slug: "settings", label: "Settings", Icon: Settings2 },
 ];
 
-export function RepoTabs({ org, repo }: { org: string; repo: string }) {
+export function RepoTabs({ org, repo, openCounts }: {
+  org: string;
+  repo: string;
+  openCounts: { issues: number; pullRequests: number };
+}) {
   const pathname = usePathname();
+  const router = useRouter();
+  const previousPath = useRef(pathname);
+  useEffect(() => {
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    router.refresh();
+  }, [pathname, router]);
   const base = "/" + org + "/" + repo;
   return (
     <nav aria-label="Repository navigation" className="repo-tabs">
       {tabs.map(({ slug, label, Icon }) => {
         const href = slug ? base + "/" + slug : base;
         const active = slug ? pathname === href || pathname.startsWith(href + "/") : pathname === base;
+        const count = slug === "issues" ? openCounts.issues : slug === "pulls" ? openCounts.pullRequests : 0;
         return (
           <Link key={slug || "code"} href={href} aria-current={active ? "page" : undefined} className={"repo-tab" + (active ? " is-active" : "")}>
             <Icon size={15} aria-hidden="true" /><span>{label}</span>
+            {count > 0 && <span className="repo-tab-count" aria-label={`${count} open`}>{count}</span>}
           </Link>
         );
       })}

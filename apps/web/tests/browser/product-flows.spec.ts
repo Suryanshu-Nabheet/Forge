@@ -63,6 +63,8 @@ test.describe("Forge browser product flows", () => {
     await page.goto(`/${org}/${repo}`);
     await expect(page.getByText("search-target.txt")).toBeVisible();
     await expect(page.locator(".latest-commit-summary")).toContainText("Add browser project overview");
+    await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link"))
+      .toHaveText(["Code", "Issues", "Pull requests", "Commits", "Branches", "Releases", "Ask AI", "Settings"]);
     await expect(page.getByRole("link", { name: "History" })).toHaveAttribute("href", `/${org}/${repo}/commits`);
     const searchTargetRow = page.locator(".file-tree-row").filter({ hasText: "search-target.txt" });
     await expect(searchTargetRow.locator(".file-tree-commit")).toHaveText("Seed browser search content");
@@ -189,6 +191,7 @@ test.describe("Forge browser product flows", () => {
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
     await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+    await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Issues 1 open" })).toBeVisible();
     await expect(page.locator(".intent-detail-author")).toContainText("Opened by");
     await expect(page.locator(".intent-detail-author")).toContainText("Browser Owner");
     await page.getByLabel("Write a comment").fill("Browser issue discussion comment.");
@@ -277,6 +280,7 @@ test.describe("Forge browser product flows", () => {
     await page.unroute(newPrEndpoint);
     await page.getByRole("button", { name: "Create pull request" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
+    await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Pull requests 1 open" })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();

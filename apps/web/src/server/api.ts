@@ -508,6 +508,22 @@ export async function repoSocial(repoId: number, userId: number | null): Promise
   };
 }
 
+/** Open issue and pull request totals shown in repository navigation. */
+export async function repoOpenCounts(repoId: number): Promise<{ issues: number; pullRequests: number }> {
+  const [counts] = await db
+    .select({
+      issues: sql<number>`(SELECT count(*)::int FROM intents WHERE repo_id = ${repoId} AND status NOT IN ('done', 'closed'))`,
+      pullRequests: sql<number>`(SELECT count(*)::int FROM pull_requests WHERE repo_id = ${repoId} AND status = 'open')`,
+    })
+    .from(repositories)
+    .where(eq(repositories.id, repoId))
+    .limit(1);
+  return {
+    issues: Number(counts?.issues ?? 0),
+    pullRequests: Number(counts?.pullRequests ?? 0),
+  };
+}
+
 /** Fork lineage info for a repo: where it forked from (if anywhere). */
 export async function forkParent(repoId: number): Promise<{ orgSlug: string; name: string } | null> {
   const rows = await db
