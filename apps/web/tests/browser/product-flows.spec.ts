@@ -203,6 +203,17 @@ test.describe("Forge browser product flows", () => {
     await page.goto(`/${org}/${repo}/issues`);
     await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+    const issueFilters = page.getByRole("navigation", { name: "Issue filters" });
+    await issueFilters.getByRole("link", { name: /Open/ }).click();
+    await expect(page).toHaveURL(/state=open/);
+    await expect(page.locator(".intent-list-row")).toHaveCount(1);
+    const issueSearch = page.getByRole("searchbox", { name: "Search issues on this page" });
+    await issueSearch.fill("no matching issue");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page).toHaveURL(/q=no\+matching\+issue/);
+    await expect(page.getByText("No issues match these filters")).toBeVisible();
+    await page.getByRole("link", { name: "Clear issue filters" }).click();
+    await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
 
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
@@ -271,6 +282,12 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
     await expect(page.locator(".pull-status-pill")).toHaveText("Open");
+    const pullFilters = page.getByRole("navigation", { name: "Pull request filters" });
+    await pullFilters.getByRole("link", { name: /Closed/ }).click();
+    await expect(page).toHaveURL(/state=closed/);
+    await expect(page.locator(".pull-list-empty")).toContainText("No pull requests match these filters");
+    await page.getByRole("link", { name: "Clear pull request filters" }).click();
+    await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
 
     await reviewerPage.goto(`/${org}/${repo}/pulls/1`);
     await reviewerPage.getByRole("button", { name: "Approve" }).click();
