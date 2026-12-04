@@ -1,19 +1,26 @@
 import { findVisibleRepo } from "@/server/authz";
 import { listBranchesDb, resolveBranchSha, repoCommits } from "@/server/api";
 import { repoGitDir, listTags } from "@forge/git";
+import { BranchSwitcher } from "@/components/BranchSwitcher";
 import Link from "next/link";
-import { ArrowRight, GitBranch, GitCommitHorizontal, GitCompareArrows, Tag } from "lucide-react";
+import { ArrowRight, GitCommitHorizontal, GitCompareArrows, Tag } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ org: string; repo: string }>;
-  searchParams: Promise<{ ref?: string }>;
+  searchParams: Promise<{ ref?: string; page?: string }>;
 }
+
+const PAGE_SIZE = 100;
+const MAX_PAGE = 1_001;
 
 export default async function CommitsPage({ params, searchParams }: PageProps) {
   const { org, repo } = await params;
-  const { ref: refParam } = await searchParams;
+  const { ref: refParam, page: pageParam } = await searchParams;
+  const requestedPage = pageParam && /^\d+$/.test(pageParam) ? Number(pageParam) : 1;
+  const pageNumber = Number.isSafeInteger(requestedPage) ? Math.min(Math.max(requestedPage, 1), MAX_PAGE) : 1;
+  const skip = (pageNumber - 1) * PAGE_SIZE;
   const info = await findVisibleRepo(org, repo);
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
   const gitDir = repoGitDir(org, repo);
@@ -21,29 +28,32 @@ export default async function CommitsPage({ params, searchParams }: PageProps) {
   const branches = await listBranchesDb(info.repoId);
   const branch = refParam && branches.includes(refParam) ? refParam : info.defaultBranch;
   const sha = await resolveBranchSha(gitDir, branch, info.defaultBranch);
-  const [commits, tags] = await Promise.all([
-    sha ? repoCommits(gitDir, sha, 100) : [],
+  const [pageCommits, tags] = await Promise.all([
+    sha ? repoCommits(gitDir, sha, PAGE_SIZE + 1, skip) : [],
     listTags(gitDir),
   ]);
+  const hasOlder = pageCommits.length > PAGE_SIZE;
+  const commits = pageCommits.slice(0, PAGE_SIZE);
+  const hasNewer = pageNumber > 1;
   const tagBySha = new Map(tags.map((t) => [t.sha, t.name]));
+  const rangeStart = skip + 1;
+  const rangeEnd = skip + commits.length;
+  const historySummary = commits.length === 0
+    ? pageNumber > 1 ? `No commits are available at this position on ${branch}.` : `No commits on ${branch} yet.`
+    : pageNumber === 1
+      ? `${hasOlder ? "Latest " : ""}${commits.length} ${commits.length === 1 ? "commit" : "commits"} on ${branch}.`
+      : `Commits ${rangeStart}–${rangeEnd} on ${branch}.`;
 
   return (
     <div className="history-page">
       <header className="page-heading history-heading">
         <div>
           <h1>Commit history</h1>
-          <p>{commits.length ? <>{commits.length === 100 ? "Latest 100 commits" : `${commits.length} ${commits.length === 1 ? "commit" : "commits"}`} on <code className="mono">{branch}</code></> : `No commits on ${branch} yet.`}</p>
+          <p>{historySummary}</p>
         </div>
         <div className="history-controls">
           <Link href={`/${org}/${repo}/compare`} className="btn"><GitCompareArrows size={14} aria-hidden="true" />Compare</Link>
-          <form action={`/${org}/${repo}/commits`} method="get" className="history-branch-form">
-            <label className="sr-only" htmlFor="commit-branch">Select branch</label>
-            <GitBranch size={14} aria-hidden="true" />
-            <select id="commit-branch" name="ref" defaultValue={branch} className="input">
-              {(branches.length ? branches : [branch]).map((name) => <option key={name} value={name}>{name}</option>)}
-            </select>
-            <button className="btn" type="submit">View</button>
-          </form>
+          <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} path="" destination={`/${org}/${repo}/commits`} />
         </div>
       </header>
 
@@ -64,8 +74,9 @@ export default async function CommitsPage({ params, searchParams }: PageProps) {
       {commits.length === 0 ? (
         <div className="history-empty card">
           <span className="history-empty-icon"><GitCommitHorizontal size={22} aria-hidden="true" /></span>
-          <h2>No commits on this branch</h2>
-          <p>Push a commit to <code className="mono">{branch}</code> to start the repository history.</p>
+          <h2>{pageNumber > 1 ? "No commits on this page" : "No commits on this branch"}</h2>
+          <p>{pageNumber > 1 ? "There are no commits at this position in the branch history." : <>Push a commit to <code className="mono">{branch}</code> to start the repository history.</>}</p>
+          {pageNumber > 1 && <Link className="history-page-link" href={historyPageHref(org, repo, branch, 1)}>Return to latest commits<ArrowRight size={14} aria-hidden="true" /></Link>}
         </div>
       ) : (
         <section className="history-list card" aria-label={`Commits on ${branch}`}>
@@ -91,8 +102,21 @@ export default async function CommitsPage({ params, searchParams }: PageProps) {
           })}
         </section>
       )}
+
+      {(hasNewer || hasOlder) && (
+        <nav aria-label="Commit history pages" className="history-pagination">
+          {hasNewer ? <Link href={historyPageHref(org, repo, branch, pageNumber - 1)}>← Newer commits</Link> : <span />}
+          {hasOlder ? <Link href={historyPageHref(org, repo, branch, pageNumber + 1)}>Older commits →</Link> : <span />}
+        </nav>
+      )}
     </div>
   );
+}
+
+function historyPageHref(org: string, repo: string, branch: string, page: number): string {
+  const params = new URLSearchParams({ ref: branch });
+  if (page > 1) params.set("page", String(page));
+  return `/${org}/${repo}/commits?${params.toString()}`;
 }
 
 function firstLine(message: string): string {

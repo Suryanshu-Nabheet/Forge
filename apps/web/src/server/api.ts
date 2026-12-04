@@ -221,8 +221,8 @@ export async function repoBlob(gitDir: string, sha: string, path: string): Promi
 
 // ---------- commits ----------
 
-export async function repoCommits(gitDir: string, branchSha: string, limit = 30): Promise<CommitInfo[]> {
-  const raw = await revListCommits(gitDir, branchSha, limit);
+export async function repoCommits(gitDir: string, branchSha: string, limit = 30, skip = 0): Promise<CommitInfo[]> {
+  const raw = await revListCommits(gitDir, branchSha, limit, skip);
   return raw.map((c) => ({
     sha: c.sha,
     message: c.message,

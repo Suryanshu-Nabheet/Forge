@@ -225,10 +225,13 @@ function parseRevList(out: string, fullMessage: boolean): RawCommit[] {
 }
 
 /** Commits in a range, newest first. Use "%B" variant for full bodies. */
-export async function revListCommits(gitDir: string, range: string, limit?: number): Promise<RawCommit[]> {
+export async function revListCommits(gitDir: string, range: string, limit?: number, skip = 0): Promise<RawCommit[]> {
+  const boundedSkip = Number.isSafeInteger(skip) && skip > 0 ? skip : 0;
   const out = await gitIn(gitDir, [
-    "rev-list", `--pretty=format:${REV_FORMAT}`, range,
+    "rev-list", `--pretty=format:${REV_FORMAT}`,
     ...(limit ? ["--max-count", String(limit)] : []),
+    ...(boundedSkip > 0 ? ["--skip", String(boundedSkip)] : []),
+    range,
   ]);
   return parseRevList(out, false);
 }

@@ -10,9 +10,10 @@ interface BranchSwitcherProps {
   branch: string;
   branches: string[];
   path: string;
+  destination?: string;
 }
 
-export function BranchSwitcher({ org, repo, branch, branches, path }: BranchSwitcherProps) {
+export function BranchSwitcher({ org, repo, branch, branches, path, destination }: BranchSwitcherProps) {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -62,7 +63,8 @@ export function BranchSwitcher({ org, repo, branch, branches, path }: BranchSwit
     if (selected === branch) return;
     const params = new URLSearchParams({ ref: selected });
     if (path) params.set("path", path);
-    startTransition(() => router.push(`/${encodeURIComponent(org)}/${encodeURIComponent(repo)}?${params.toString()}`, { scroll: false }));
+    const target = destination ?? `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
+    startTransition(() => router.push(`${target}?${params.toString()}`, { scroll: false }));
   };
 
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
