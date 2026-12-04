@@ -329,6 +329,16 @@ test.describe("Forge browser product flows", () => {
     await expect(accountMenu).toHaveAttribute("aria-expanded", "false");
     await expect(accountMenu).toBeFocused();
 
+    await accountMenu.click();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Account settings" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(accountMenu).toHaveAttribute("aria-expanded", "false");
+
     await page.route("**/api/auth/logout", async (route) => route.fulfill({ status: 503, body: "" }));
     await accountMenu.click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();

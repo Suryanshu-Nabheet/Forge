@@ -49,7 +49,14 @@ export function SignOutButton({ name, handle }: { name: string; handle: string }
   }
 
   return (
-    <div className="account-menu" ref={rootRef}>
+    <div
+      className="account-menu"
+      ref={rootRef}
+      onBlur={(event) => {
+        if (busy) return;
+        if (!(event.relatedTarget instanceof Node) || !rootRef.current?.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
       <button
         ref={triggerRef}
         type="button"
