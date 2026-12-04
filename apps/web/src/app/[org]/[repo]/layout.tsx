@@ -2,6 +2,9 @@ import { findVisibleRepo } from "@/server/authz";
 import { repoSocial, forkParent } from "@/server/api";
 import { currentUser } from "@/server/session";
 import { RepoSocialButtons } from "@/components/RepoSocialButtons";
+import { RepoTabs } from "@/components/RepoTabs";
+import { ForgeMark } from "@/components/ForgeBrand";
+import { Globe2, LockKeyhole } from "lucide-react";
 
 export default async function RepoLayout({
   children,
@@ -22,16 +25,20 @@ export default async function RepoLayout({
   ]);
   return (
     <div>
-      <div className="mb-5">
-        <div className="flex items-baseline gap-2 flex-wrap">
-          <h1 className="text-lg">
-            <a href={`/${org}`} className="text-[var(--text-dim)] hover:text-[var(--text)]">{org}</a>
-            <span className="text-[var(--text-faint)]"> / </span>
-            <a href={`/${org}/${repo}`} className="font-semibold">{repo}</a>
-          </h1>
-          <span className="text-[10px] uppercase tracking-wide border border-[var(--border-strong)] rounded-full px-1.5 py-px text-[var(--text-faint)]">
-            {info.visibility}
-          </span>
+      <div className="repo-heading">
+        <div className="repo-heading-top flex items-center gap-3 flex-wrap">
+          <ForgeMark size={34} />
+          <div>
+            <h1 className="repo-title">
+              <a href={`/${org}`} className="text-[var(--text-dim)] hover:text-[var(--text)]">{org}</a>
+              <span className="text-[var(--text-faint)]"> / </span>
+              <a href={`/${org}/${repo}`} className="font-semibold">{repo}</a>
+            </h1>
+            <span className="repo-visibility">
+              {info.visibility === "public" ? <Globe2 size={12} aria-hidden="true" /> : <LockKeyhole size={12} aria-hidden="true" />}
+              {info.visibility}
+            </span>
+          </div>
           <span className="flex-1" />
           <RepoSocialButtons
             org={org}
@@ -49,28 +56,10 @@ export default async function RepoLayout({
             </a>
           </p>
         )}
-        {info.description && <p className="text-[13px] text-[var(--text-dim)] mt-1">{info.description}</p>}
-        <nav className="flex gap-1 mt-3 text-[13px]">
-          <RepoTab org={org} repo={repo} tab="">Code</RepoTab>
-          <RepoTab org={org} repo={repo} tab="commits">Commits</RepoTab>
-          <RepoTab org={org} repo={repo} tab="branches">Branches</RepoTab>
-          <RepoTab org={org} repo={repo} tab="pulls">Pull requests</RepoTab>
-          <RepoTab org={org} repo={repo} tab="releases">Releases</RepoTab>
-          <RepoTab org={org} repo={repo} tab="issues">Intents</RepoTab>
-          <RepoTab org={org} repo={repo} tab="ask">Ask AI</RepoTab>
-          <RepoTab org={org} repo={repo} tab="settings">Settings</RepoTab>
-        </nav>
+        {info.description && <p className="text-[13px] text-[var(--text-dim)] mt-2">{info.description}</p>}
+        <RepoTabs org={org} repo={repo} />
       </div>
       {children}
     </div>
-  );
-}
-
-function RepoTab({ org, repo, tab, children }: { org: string; repo: string; tab: string; children: React.ReactNode }) {
-  const href = tab ? `/${org}/${repo}/${tab}` : `/${org}/${repo}`;
-  return (
-    <a href={href} className="px-3 py-1.5 rounded-md text-[13px] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--bg-hover)] transition-colors border-b-2 border-transparent hover:border-[var(--border-strong)]">
-      {children}
-    </a>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Eye, GitFork, Star } from "lucide-react";
 
 interface Social {
   stars: number;
@@ -66,7 +67,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="repo-social">
       {error && <span className="text-xs text-[var(--red)]">{error}</span>}
       <button
         className="btn text-xs flex items-center gap-1.5"
@@ -74,7 +75,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
         onClick={() => void toggle("star")}
         title={state.starred ? "Unstar" : "Star"}
       >
-        <span>{state.starred ? "★" : "☆"}</span>
+        <Star size={14} aria-hidden="true" className={state.starred ? "text-[var(--yellow)]" : ""} />
         {state.starred ? "Starred" : "Star"}
         <span className="mono text-[10px] text-[var(--text-faint)] border border-[var(--border-strong)] rounded-full px-1.5">
           {state.stars}
@@ -86,7 +87,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
         onClick={() => void toggle("watch")}
         title={state.watching ? "Unwatch" : "Watch"}
       >
-        <span>{state.watching ? "👁" : "○"}</span>
+        <Eye size={14} aria-hidden="true" />
         {state.watching ? "Watching" : "Watch"}
         <span className="mono text-[10px] text-[var(--text-faint)] border border-[var(--border-strong)] rounded-full px-1.5">
           {state.watchers}
@@ -98,7 +99,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
         onClick={() => void fork()}
         title={forkedFrom ? "This repo is a fork" : "Fork this repository"}
       >
-        <span>⑂</span>
+        <GitFork size={14} aria-hidden="true" />
         Fork
         <span className="mono text-[10px] text-[var(--text-faint)] border border-[var(--border-strong)] rounded-full px-1.5">
           {state.forks}

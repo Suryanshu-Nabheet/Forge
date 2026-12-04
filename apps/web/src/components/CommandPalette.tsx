@@ -63,8 +63,13 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
         setOpen(true);
       }
     };
+    const onOpen = () => setOpen(true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("forge:open-command-palette", onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("forge:open-command-palette", onOpen);
+    };
   }, []);
 
   useEffect(() => {

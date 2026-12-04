@@ -1,6 +1,8 @@
 import { listReposPage, recentActivity } from "@/server/api";
 import { currentUser } from "@/server/session";
 import { encodeRepoCursor, parseRepoCursor } from "@/server/repo-cursor";
+import { Activity, FolderGit2, Plus } from "lucide-react";
+import { ForgeMark } from "@/components/ForgeBrand";
 
 export const dynamic = "force-dynamic";
 
@@ -24,15 +26,22 @@ export default async function Dashboard({ searchParams }: {
   const repos = repoPage.repos;
 
   return (
+    <div>
+    <div className="page-heading flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1>Your workspace</h1>
+        <p>Repositories and recent work across your Forge account.</p>
+      </div>
+      <a href="/new" className="btn btn-primary min-h-9 px-3"><Plus size={16} aria-hidden="true" />New repository</a>
+    </div>
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <section className="lg:col-span-2">
         <div className="flex items-center justify-between mb-4">
-          <h1 className="text-lg font-semibold">Repositories</h1>
-          <a href="/new" className="btn btn-primary">New repository</a>
+          <h2 className="text-base font-semibold flex items-center gap-2"><FolderGit2 size={17} aria-hidden="true" />Repositories</h2>
         </div>
         {repos.length === 0 && !cursor ? (
           <div className="card empty-state">
-            <div className="glyph">⬡</div>
+            <div className="glyph flex justify-center"><ForgeMark size={38} /></div>
             <h3>No repositories yet</h3>
             <p>Create your first repository, then <code className="mono">git push</code> to it — the autonomous pipeline takes over from there.</p>
             <div className="mt-4"><a href="/new" className="btn btn-primary">New repository</a></div>
@@ -76,7 +85,7 @@ export default async function Dashboard({ searchParams }: {
       </section>
 
       <section>
-        <h2 className="text-lg font-semibold mb-4">Activity</h2>
+        <h2 className="text-base font-semibold mb-4 flex items-center gap-2"><Activity size={17} aria-hidden="true" />Activity</h2>
         <div className="card divide-y">
           {activity.length === 0 ? (
             <div className="p-4 text-[var(--text-dim)] text-[13px] text-center">Quiet for now — pushes, PRs, and releases will appear here.</div>
@@ -90,6 +99,7 @@ export default async function Dashboard({ searchParams }: {
           )}
         </div>
       </section>
+    </div>
     </div>
   );
 }

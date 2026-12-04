@@ -109,7 +109,7 @@ test.describe("Forge browser product flows", () => {
     expect(logout.ok()).toBe(true);
     await page.goto("/new");
     await expect(page.getByText("Sign in to create a repository.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login?next=%2Fnew");
+    await expect(page.getByRole("main").getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login?next=%2Fnew");
   });
 
   test("opens a pull request, approves it as a reviewer, and merges it", async ({ page, browser }) => {
@@ -151,6 +151,14 @@ test.describe("Forge browser product flows", () => {
     await palette.press("Enter");
     await expect(page).toHaveURL(`${baseURL}/settings`);
     await expect(page.getByRole("heading", { name: "Two-factor authentication" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/light/);
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(/light/);
+    await expect(page.getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
 
     const dimensions = await page.evaluate(() => ({
       viewport: document.documentElement.clientWidth,

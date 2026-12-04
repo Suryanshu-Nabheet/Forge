@@ -1,9 +1,14 @@
 import { findVisibleRepo } from "@/server/authz";
 import { listBranchesDb, resolveBranchSha, repoTree, repoBlob, repoCommits } from "@/server/api";
 import { repoGitDir } from "@forge/git";
-import Link from "next/link";
 import { Markdown } from "@/components/Markdown";
 import { highlightCode, langFor } from "@/server/highlight";
+import { CopyButton } from "@/components/CopyButton";
+import {
+  ChevronUp, File, FileArchive, FileAudio, FileCode2, FileImage,
+  FileJson2, FileText, FileVideo, Folder, GitBranch,
+  GitCommitHorizontal, GitPullRequest, LockKeyhole, Globe2,
+} from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -49,16 +54,14 @@ export default async function CodePage({ params, searchParams }: PageProps) {
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
+    <div className="code-layout">
       {/* left: branch + tree */}
-      <section className="lg:col-span-3">
-        <div className="flex items-center gap-3 mb-3 flex-wrap">
+      <section className="min-w-0">
+        <div className="code-toolbar">
           <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} />
           <span className="text-xs text-[var(--text-faint)] mono">{sha?.slice(0, 7) ?? "empty"}</span>
           <span className="flex-1" />
-          <span className="text-xs text-[var(--text-faint)] mono">
-            git clone {cloneBase()}/git/{org}/{repo}.git
-          </span>
+          <CloneControl url={cloneBase() + "/git/" + org + "/" + repo + ".git"} />
         </div>
 
         {isFile && blob ? (
@@ -95,8 +98,8 @@ export default async function CodePage({ params, searchParams }: PageProps) {
           </div>
         )}
 
-        <h2 className="text-base font-semibold mt-6 mb-2">Recent commits</h2>
-        <div className="card divide-y">
+        <h2 className="text-base font-semibold mt-6 mb-2 flex items-center gap-2"><GitCommitHorizontal size={17} aria-hidden="true" />Recent commits</h2>
+        <div className="card divide-y overflow-hidden">
           {commits.length === 0 && <div className="px-4 py-4 text-[13px] text-[var(--text-dim)]">No commits yet.</div>}
           {commits.map((c) => (
             <a key={c.sha} href={`/${org}/${repo}/commits/${c.sha}`} className="block px-4 py-2.5 hover:bg-[var(--bg-hover)]">
@@ -109,6 +112,35 @@ export default async function CodePage({ params, searchParams }: PageProps) {
           ))}
         </div>
       </section>
+      <aside className="code-sidebar">
+        <section className="sidebar-panel">
+          <h2>About</h2>
+          <div className="sidebar-panel-body">
+            <p>{info.description || "No repository description has been added yet."}</p>
+            <div className="sidebar-detail"><span>Visibility</span><strong className="inline-flex items-center gap-1.5">{info.visibility === "public" ? <Globe2 size={13} aria-hidden="true" /> : <LockKeyhole size={13} aria-hidden="true" />}{info.visibility}</strong></div>
+            <div className="sidebar-detail"><span>Default branch</span><strong className="inline-flex items-center gap-1.5 mono text-[11px]"><GitBranch size={13} aria-hidden="true" />{info.defaultBranch}</strong></div>
+            <div className="sidebar-detail"><span>Branches</span><strong>{branches.length}</strong></div>
+            <div className="sidebar-detail"><span>Latest commit</span><strong className="mono text-[11px]">{sha?.slice(0, 7) ?? "—"}</strong></div>
+          </div>
+        </section>
+        <section className="sidebar-panel">
+          <h2>Explore this repository</h2>
+          <div className="sidebar-panel-body p-2">
+            <a href={"/" + org + "/" + repo + "/commits"} className="sidebar-link"><GitCommitHorizontal size={15} aria-hidden="true" />Commits<ChevronUp className="rotate-90 ml-auto" size={14} aria-hidden="true" /></a>
+            <a href={"/" + org + "/" + repo + "/branches"} className="sidebar-link"><GitBranch size={15} aria-hidden="true" />Branches<ChevronUp className="rotate-90 ml-auto" size={14} aria-hidden="true" /></a>
+            <a href={"/" + org + "/" + repo + "/pulls"} className="sidebar-link"><GitPullRequest size={15} aria-hidden="true" />Pull requests<ChevronUp className="rotate-90 ml-auto" size={14} aria-hidden="true" /></a>
+          </div>
+        </section>
+      </aside>
+    </div>
+  );
+}
+
+function CloneControl({ url }: { url: string }) {
+  return (
+    <div className="clone-control" aria-label="Clone repository">
+      <code title={url}>git clone {url}</code>
+      <CopyButton value={"git clone " + url} label="Copy clone command" />
     </div>
   );
 }
@@ -116,7 +148,7 @@ export default async function CodePage({ params, searchParams }: PageProps) {
 function BranchSwitcher({ org, repo, branch, branches }: { org: string; repo: string; branch: string; branches: string[] }) {
   return (
     <form action={`/${org}/${repo}`} method="get" className="flex items-center gap-2">
-      <label className="text-xs text-[var(--text-faint)]">branch</label>
+      <label className="text-xs text-[var(--text-faint)] inline-flex items-center gap-1.5"><GitBranch size={14} aria-hidden="true" />Branch</label>
       <select name="ref" defaultValue={branch} className="input" style={{ width: "auto" }}>
         {(branches.length ? branches : [branch]).map((b) => (
           <option key={b} value={b}>{b}</option>
@@ -132,7 +164,7 @@ function UpDir({ org, repo, branch, treePath }: { org: string; repo: string; bra
   const href = `/${org}/${repo}?ref=${encodeURIComponent(branch)}${parent ? `&path=${encodeURIComponent(parent)}` : ""}`;
   return (
     <a href={href} className="block px-4 py-2 text-[13px] mono text-[var(--text-dim)] hover:bg-[var(--bg-hover)]">
-      ../
+      <span className="inline-flex items-center gap-2"><ChevronUp size={14} aria-hidden="true" />..</span>
     </a>
   );
 }
@@ -145,14 +177,36 @@ function TreeRow({ org, repo, branch, entry, treePath }: {
   const childPath = treePath ? `${treePath}/${name}` : name;
   const href = `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(childPath)}`;
   return (
-    <div className="flex items-center px-4 py-2 text-[13px] hover:bg-[var(--bg-hover)]">
-      <span className="mr-2.5 w-4 text-center">{isTree ? "📁" : "📄"}</span>
+    <div className="file-tree-row flex items-center px-4 py-2 text-[13px] hover:bg-[var(--bg-hover)]">
+      <TreeEntryIcon path={name} isDirectory={isTree} />
       <a href={href} className="flex-1">{name}</a>
       {entry.size !== undefined && (
         <span className="text-xs text-[var(--text-faint)] mono">{entry.size > 1024 ? `${Math.round(entry.size / 1024)} KB` : `${entry.size} B`}</span>
       )}
     </div>
   );
+}
+
+function TreeEntryIcon({ path, isDirectory }: { path: string; isDirectory: boolean }) {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const iconClass = "tree-icon" + (isDirectory ? " is-folder" : "");
+  if (isDirectory) return <Folder size={16} aria-hidden="true" className={iconClass} />;
+  if (["ts", "tsx", "js", "jsx", "css", "scss", "html", "py", "go", "rs", "java", "c", "cpp", "sh"].includes(ext)) {
+    return <FileCode2 size={16} aria-hidden="true" className={iconClass + " is-code"} />;
+  }
+  if (["json", "jsonc", "yaml", "yml", "toml", "xml"].includes(ext)) {
+    return <FileJson2 size={16} aria-hidden="true" className={iconClass} />;
+  }
+  if (["md", "mdx", "txt", "log", "csv"].includes(ext)) {
+    return <FileText size={16} aria-hidden="true" className={iconClass} />;
+  }
+  if (["png", "jpg", "jpeg", "gif", "svg", "webp", "ico"].includes(ext)) {
+    return <FileImage size={16} aria-hidden="true" className={iconClass + " is-image"} />;
+  }
+  if (["mp4", "mov", "webm", "mkv"].includes(ext)) return <FileVideo size={16} aria-hidden="true" className={iconClass} />;
+  if (["mp3", "wav", "ogg", "flac"].includes(ext)) return <FileAudio size={16} aria-hidden="true" className={iconClass} />;
+  if (["zip", "gz", "tar", "7z", "rar"].includes(ext)) return <FileArchive size={16} aria-hidden="true" className={iconClass} />;
+  return <File size={16} aria-hidden="true" className={iconClass} />;
 }
 
 function FileView({ org, repo, branch, sha, path, blob, highlighted }: {
