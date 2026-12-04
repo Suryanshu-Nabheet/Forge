@@ -617,6 +617,50 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .repo-list-search .btn { min-height: 28px; padding: 0 9px; font-size: 10px; }
 .repo-list-row { transition: background .12s ease; }
 
+/* Organization repositories */
+.org-page { display: flex; flex-direction: column; gap: 22px; }
+.org-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.org-heading-main { display: flex; min-width: 0; align-items: center; gap: 13px; }
+.org-heading-icon { display: grid; flex: none; place-items: center; width: 46px; height: 46px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-raised); color: var(--accent); }
+.org-heading-copy { min-width: 0; }
+.org-heading-copy h1 { overflow: hidden; font-size: 22px; font-weight: 700; letter-spacing: -.035em; text-overflow: ellipsis; white-space: nowrap; }
+.org-heading-copy p { display: flex; align-items: center; gap: 7px; margin-top: 3px; color: var(--text-faint); font-size: 11px; }
+.org-heading > .btn { flex: none; min-height: 36px; font-size: 11px; }
+.org-repositories { min-width: 0; }
+.org-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.org-section-heading h2 { font-size: 15px; font-weight: 680; letter-spacing: -.015em; }
+.org-section-heading p { margin-top: 4px; color: var(--text-faint); font-size: 11px; }
+.org-repository-total { flex: none; color: var(--text-faint); font-size: 10px; }
+.org-repository-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.org-repository-toolbar .repo-list-search { width: min(100%, 420px); min-width: 0; }
+.org-clear-search { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 11px; text-decoration: none; }
+.org-clear-search:hover { text-decoration: underline; }
+.org-repository-list { overflow: hidden; }
+.org-repository-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(84px, auto) 15px; align-items: center; gap: 12px; min-height: 83px; padding: 13px 15px; color: var(--text); text-decoration: none; transition: background .12s ease; }
+.org-repository-row + .org-repository-row { border-top: 1px solid var(--border); }
+.org-repository-row:hover { background: var(--bg-hover); text-decoration: none; }
+.org-repository-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); color: var(--text-dim); }
+.org-repository-main { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.org-repository-title { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.org-repository-title strong { overflow: hidden; color: var(--accent); font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.org-visibility-badge { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-faint); font-size: 9px; text-transform: uppercase; }
+.org-repository-description { overflow: hidden; color: var(--text-dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.org-repository-meta { display: flex; flex-wrap: wrap; gap: 12px; color: var(--text-faint); font-size: 10px; }
+.org-repository-meta > span { display: inline-flex; align-items: center; gap: 4px; }
+.org-repository-counts { display: flex; justify-content: flex-end; }
+.org-repository-counts > span { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border: 1px solid color-mix(in srgb, var(--purple) 35%, var(--border)); border-radius: 999px; color: var(--purple); font-size: 10px; white-space: nowrap; }
+.org-repository-arrow { color: var(--text-faint); }
+.org-repository-row:hover .org-repository-arrow { color: var(--accent); }
+.org-empty { min-height: 210px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 26px; text-align: center; }
+.org-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 11px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-subtle); color: var(--text-faint); }
+.org-empty h3 { font-size: 14px; font-weight: 650; }
+.org-empty p { max-width: 420px; margin: 5px 0 14px; color: var(--text-dim); font-size: 11px; line-height: 1.5; }
+.org-empty .btn { min-height: 34px; font-size: 11px; }
+.org-empty-note { color: var(--text-faint); font-size: 11px; }
+.org-pagination { display: flex; justify-content: space-between; margin-top: 12px; font-size: 11px; }
+.org-pagination a { color: var(--accent); text-decoration: none; }
+.org-pagination a:hover { text-decoration: underline; }
+
 @media (max-width: 900px) {
   .site-nav { gap: 10px; }
   .site-nav-links { gap: 0; }
@@ -851,6 +895,12 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
   .workspace-repository-counts { flex-direction: column; align-items: flex-end; }
 }
 @media (max-width: 700px) {
+  .org-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .org-heading > .btn { align-self: flex-start; }
+  .org-repository-row { grid-template-columns: 32px minmax(0, 1fr) 15px; gap: 9px; padding: 11px; }
+  .org-repository-icon { width: 32px; height: 32px; }
+  .org-repository-counts { grid-column: 2; justify-content: flex-start; }
+  .org-repository-arrow { grid-column: 3; grid-row: 1; }
   .workspace-page { gap: 15px; }
   .workspace-hero { align-items: flex-start; flex-direction: column; gap: 10px; padding-bottom: 14px; }
   .workspace-hero-actions { justify-content: flex-start; }
@@ -869,6 +919,9 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
   .pull-list-chevron { grid-column: 3; grid-row: 1; }
 }
 @media (max-width: 420px) {
+  .org-repository-toolbar { align-items: flex-start; flex-direction: column; gap: 7px; }
+  .org-repository-toolbar .repo-list-search { width: 100%; }
+  .org-repository-total { align-self: flex-start; }
   .workspace-hero-actions { width: 100%; }
   .workspace-hero-actions .btn { flex: 1; justify-content: center; }
   .workspace-hero h1 { font-size: 25px; }
