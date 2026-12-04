@@ -97,7 +97,7 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
       return [
         { id: `repo-${slug}`, label: slug, group: "Repository" as const, hint: "code", run: () => router.push(`/${slug}`) },
         { id: `pr-${slug}`, label: `Pull requests — ${slug}`, group: "Repository" as const, keywords: "pr", run: () => router.push(`/${slug}/pulls`) },
-        { id: `is-${slug}`, label: `Intents — ${slug}`, group: "Repository" as const, keywords: "issues", run: () => router.push(`/${slug}/issues`) },
+        { id: `is-${slug}`, label: `Issues — ${slug}`, group: "Repository" as const, keywords: "intents", run: () => router.push(`/${slug}/issues`) },
         { id: `br-${slug}`, label: `Branches — ${slug}`, group: "Repository" as const, run: () => router.push(`/${slug}/branches`) },
         { id: `rel-${slug}`, label: `Releases — ${slug}`, group: "Repository" as const, run: () => router.push(`/${slug}/releases`) },
         { id: `ask-${slug}`, label: `Ask AI — ${slug}`, group: "Repository" as const, run: () => router.push(`/${slug}/ask`) },
@@ -145,7 +145,7 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
         <input
           ref={inputRef}
           className="w-full bg-transparent border-0 outline-none px-4 py-3 text-[14px] border-b"
-          placeholder="Jump to… (repos, pulls, intents, releases, ask)"
+          placeholder="Jump to… (repos, issues, pulls, releases, ask)"
           value={query}
           onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
           onKeyDown={onKey}

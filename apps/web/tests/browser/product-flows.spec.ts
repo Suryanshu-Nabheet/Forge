@@ -204,6 +204,8 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText("Browser issue discussion reply.", { exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/issues`);
+    await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "New issue" })).toBeVisible();
     await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
     const issueFilters = page.getByRole("navigation", { name: "Issue filters" });
@@ -318,6 +320,7 @@ test.describe("Forge browser product flows", () => {
     await mobileSearch.click();
     const mobilePalette = page.getByPlaceholder(/Jump to/);
     await expect(mobilePalette).toBeFocused();
+    await expect(mobilePalette).toHaveAttribute("placeholder", /issues/);
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 375, height: 812 });
     const dashboardWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));

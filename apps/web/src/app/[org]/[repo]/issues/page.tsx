@@ -37,10 +37,10 @@ export default async function IssuesPage({ params, searchParams }: {
     <div className="intent-page">
       <header className="page-heading intent-heading">
         <div>
-          <h1>Intents &amp; issues</h1>
-          <p>Turn a task into a plan, connect it to a branch, and follow it through review.</p>
+          <h1>Issues</h1>
+          <p>Report bugs, propose changes, and track work through planning and review.</p>
         </div>
-        <a href={`/${org}/${repo}/issues/new`} className="btn btn-primary"><Plus size={15} aria-hidden="true" />New intent</a>
+        <a href={`/${org}/${repo}/issues/new`} className="btn btn-primary"><Plus size={15} aria-hidden="true" />New issue</a>
       </header>
 
       <div className="repo-list-toolbar">
@@ -70,7 +70,7 @@ export default async function IssuesPage({ params, searchParams }: {
       </div>
 
       {pageIntents.length > 0 && (
-        <div className="intent-summary" aria-label="Intent counts on this page">
+        <div className="intent-summary" aria-label="Issue counts on this page">
           <span><Sparkles size={14} aria-hidden="true" /><strong>{plannedCount}</strong> with a plan</span>
           {(beforeNum !== undefined || pageIntents.length === PAGE_SIZE) && <span className="intent-summary-note">Counts for this page</span>}
         </div>
@@ -79,16 +79,16 @@ export default async function IssuesPage({ params, searchParams }: {
       {intents.length === 0 ? (
         <div className="intent-empty card">
           <span className="intent-empty-icon"><CircleDot size={22} aria-hidden="true" /></span>
-          <h2>{pageIntents.length > 0 ? "No issues match these filters" : beforeNum ? "No older intents on this page" : "No intents yet"}</h2>
+          <h2>{pageIntents.length > 0 ? "No issues match these filters" : beforeNum ? "No older issues on this page" : "No issues yet"}</h2>
           <p>{pageIntents.length > 0
             ? "Try another search or status, or clear the current filters."
-            : beforeNum ? "You’ve reached the end of the intent history." : "Create a work item to describe the change, draft a plan, and connect the implementation to a branch."}</p>
+            : beforeNum ? "You’ve reached the end of the issue history." : "Create an issue to plan work, propose changes, or track a bug through review."}</p>
           {pageIntents.length > 0 && <a href={issueListHref(org, repo, "all", "", beforeNum)} className="intent-text-link">Clear issue filters<ArrowRight size={14} aria-hidden="true" /></a>}
-          {pageIntents.length === 0 && !beforeNum && <a href={`/${org}/${repo}/issues/new`} className="btn btn-primary"><Plus size={15} aria-hidden="true" />Create an intent</a>}
-          {pageIntents.length === 0 && beforeNum && <a href={`/${org}/${repo}/issues`} className="intent-text-link">Return to the latest intents<ArrowRight size={14} aria-hidden="true" /></a>}
+          {pageIntents.length === 0 && !beforeNum && <a href={`/${org}/${repo}/issues/new`} className="btn btn-primary"><Plus size={15} aria-hidden="true" />Create an issue</a>}
+          {pageIntents.length === 0 && beforeNum && <a href={`/${org}/${repo}/issues`} className="intent-text-link">Return to the latest issues<ArrowRight size={14} aria-hidden="true" /></a>}
         </div>
       ) : (
-        <section className="intent-list card" aria-label="Repository intents">
+        <section className="intent-list card" aria-label="Repository issues">
           {intents.map((intent) => {
             const completed = intent.status === "done" || intent.status === "closed";
             return (
@@ -117,9 +117,9 @@ export default async function IssuesPage({ params, searchParams }: {
       )}
 
       {pageIntents.length === PAGE_SIZE && oldest !== undefined && (
-        <nav aria-label="Intent pages" className="intent-pagination">
-          {beforeNum && newest !== undefined ? <a href={issueListHref(org, repo, stateFilter, query, newest)}>← Newer intents</a> : <span />}
-          <a href={issueListHref(org, repo, stateFilter, query, oldest)}>Older intents →</a>
+        <nav aria-label="Issue pages" className="intent-pagination">
+          {beforeNum && newest !== undefined ? <a href={issueListHref(org, repo, stateFilter, query, newest)}>← Newer issues</a> : <span />}
+          <a href={issueListHref(org, repo, stateFilter, query, oldest)}>Older issues →</a>
         </nav>
       )}
     </div>

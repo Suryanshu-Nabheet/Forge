@@ -17,7 +17,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
   const info = await findVisibleRepo(org, repo);
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
   const intent = await getIntent(info.repoId, num);
-  if (!intent) return <div className="text-[var(--text-dim)]">Intent #{num} not found</div>;
+  if (!intent) return <div className="text-[var(--text-dim)]">Issue #{num} not found</div>;
   const links = await intentLinksFor(intent.id);
   const user = await currentUser();
   const canEdit = user ? await canWriteRepo(info.orgId, user.id) : false;
