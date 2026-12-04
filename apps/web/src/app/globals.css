@@ -601,6 +601,15 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .file-tree-unavailable strong { color: var(--text); font-weight: 600; }
 .file-tree-unavailable a { color: var(--accent); text-decoration: none; }
 .file-tree-unavailable a:hover { text-decoration: underline; }
+.file-code-highlighted { background: var(--bg); }
+.file-code-highlighted .shiki { min-width: max-content; margin: 0; padding: 14px 0; background: transparent !important; color: var(--text); font: 12.5px/1.6 var(--font-mono); }
+.file-code-highlighted .shiki span { color: var(--shiki-light, currentColor); }
+.dark .file-code-highlighted .shiki span { color: var(--shiki-dark, currentColor); }
+.file-code-highlighted .file-code-line { display: block; min-width: max-content; padding-right: 16px; scroll-margin-top: 76px; }
+.file-code-highlighted .file-code-line:hover { background: var(--bg-hover); }
+.file-code-highlighted .file-code-line:target { background: color-mix(in srgb, var(--accent) 13%, var(--bg)); }
+.file-code-highlighted .file-code-line-number { position: sticky; left: 0; display: inline-block; width: 54px; margin-right: 12px; padding: 0 10px 0 8px; border-right: 1px solid var(--border); background: var(--bg); color: var(--text-faint) !important; text-align: right; text-decoration: none; user-select: none; }
+.file-code-highlighted .file-code-line-number:hover { color: var(--accent) !important; text-decoration: none; }
 .empty-repository { padding: 20px 18px; font-size: 13px; }
 .empty-repository pre { margin-top: 12px; }
 .tree-icon { flex: none; color: var(--text-faint); }

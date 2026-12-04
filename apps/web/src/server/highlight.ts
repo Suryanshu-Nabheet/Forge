@@ -15,7 +15,7 @@ const LANGS = [
 export async function getHighlighter(): Promise<Highlighter> {
   if (highlighter) return highlighter;
   if (!loading) {
-    loading = createHighlighter({ themes: ["github-dark-default"], langs: LANGS });
+    loading = createHighlighter({ themes: ["github-light-default", "github-dark-default"], langs: LANGS });
   }
   highlighter = await loading;
   return highlighter;
@@ -39,7 +39,28 @@ export async function highlightCode(code: string, lang: string): Promise<string>
   if (!lang) return "";
   try {
     const hi = await getHighlighter();
-    return hi.codeToHtml(code, { lang, theme: "github-dark-default" });
+    return hi.codeToHtml(code, {
+      lang,
+      themes: { light: "github-light-default", dark: "github-dark-default" },
+      defaultColor: false,
+      transformers: [{
+        name: "forge-line-links",
+        line(element, line) {
+          element.properties.id = `L${line}`;
+          element.children.unshift({
+            type: "element",
+            tagName: "a",
+            properties: {
+              className: ["file-code-line-number"],
+              href: `#L${line}`,
+              "aria-label": `Line ${line}`,
+            },
+            children: [{ type: "text", value: String(line) }],
+          });
+          this.addClassToHast(element, "file-code-line");
+        },
+      }],
+    });
   } catch {
     return "";
   }

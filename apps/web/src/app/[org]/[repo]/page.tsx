@@ -381,9 +381,7 @@ function FileView({ org, repo, branch, sha, path, blob, highlighted }: {
           <Markdown text={blob.content} />
         </div>
       ) : highlighted ? (
-        // shiki output is theme-colored; line anchors are lost in the
-        // pre-form, so the numbered list stays available via the raw view.
-        <div className="overflow-x-auto p-4" style={{ maxHeight: "70vh" }}
+        <div className="file-code-highlighted overflow-x-auto" style={{ maxHeight: "70vh" }}
           dangerouslySetInnerHTML={{ __html: highlighted }} />
       ) : (
         <pre className="overflow-x-auto p-4 text-[12.5px] mono leading-relaxed" style={{ maxHeight: "70vh" }}>
