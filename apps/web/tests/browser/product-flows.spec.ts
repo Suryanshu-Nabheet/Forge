@@ -69,14 +69,37 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto("/settings");
     await page.getByRole("button", { name: "Enable 2FA" }).click();
-    const twoFactorSection = page.getByRole("heading", { name: "Two-factor authentication" }).locator("xpath=..");
-    const secret = (await twoFactorSection.locator(".mono").first().textContent())?.trim() ?? "";
+    const twoFactorSection = page.getByRole("heading", { name: "Two-factor authentication" }).locator("xpath=../../..");
+    const secret = (await twoFactorSection.locator(".account-settings-secret code").textContent())?.trim() ?? "";
     expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
     await page.getByLabel("Authenticator code to confirm setup").fill(totp(secret, -1));
     await page.getByRole("button", { name: "Confirm & enable" }).click();
     await expect(page.getByText("Two-factor authentication is now enabled.")).toBeVisible();
-    await expect(twoFactorSection.locator(".grid > div")).toHaveCount(8);
+    await expect(twoFactorSection.locator(".account-settings-recovery-codes > code")).toHaveCount(8);
     await page.getByRole("button", { name: "Done" }).click();
+
+    await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+    await page.getByLabel("Title", { exact: true }).fill("Browser test laptop");
+    await page.getByLabel("Public key").fill("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2b7X0vU+3x5Z2cQ8F5M6nS9rT0uV1wX2yZ3aB4cD5e browser@example.test");
+    await page.getByRole("button", { name: "Add SSH key" }).click();
+    await expect(page.locator(".account-settings-row-main").filter({ hasText: "Browser test laptop" })).toContainText("SHA256:");
+
+    await page.getByLabel("Token name").fill("Browser read-only token");
+    await page.getByLabel("Repository access").selectOption("read");
+    await page.getByRole("button", { name: "Generate token" }).click();
+    const readOnlyTokenRow = page.locator(".account-settings-token-row").filter({ hasText: "Browser read-only token" });
+    await expect(readOnlyTokenRow.getByText("Repository read", { exact: true })).toBeVisible();
+    await expect(readOnlyTokenRow.getByText("Repository write", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Copy it now. Forge will only show the full token once.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy token" })).toBeVisible();
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await readOnlyTokenRow.getByRole("button", { name: "Revoke" }).click();
+    await expect(readOnlyTokenRow).toHaveCount(0);
+    const sshKeyRow = page.locator(".account-settings-row").filter({ hasText: "Browser test laptop" });
+    page.once("dialog", (dialog) => dialog.accept());
+    await sshKeyRow.getByRole("button", { name: "Remove" }).click();
+    await expect(sshKeyRow).toHaveCount(0);
 
     const logout = await page.context().request.post(`${baseURL}/api/auth/logout`);
     expect(logout.ok()).toBe(true);
@@ -92,7 +115,7 @@ test.describe("Forge browser product flows", () => {
     await page.goto("/settings");
     await page.getByLabel("Authenticator code to disable two-factor authentication").fill(totp(secret));
     await page.getByRole("button", { name: "Disable" }).click();
-    await expect(page.getByText(/Not enabled\./)).toBeVisible();
+    await expect(page.getByText("Not enabled", { exact: true })).toBeVisible();
 
     await expect.poll(async () => {
       const response = await page.context().request.get(`${baseURL}/api/${org}/${repo}/index?branch=main`);
@@ -207,6 +230,8 @@ test.describe("Forge browser product flows", () => {
     await palette.press("Enter");
     await expect(page).toHaveURL(`${baseURL}/settings`);
     await expect(page.getByRole("heading", { name: "Two-factor authentication" })).toBeVisible();
+    const accountWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(accountWidth.document, `account settings overflow at ${accountWidth.viewport}px`).toBeLessThanOrEqual(accountWidth.viewport + 1);
 
     const logoBackground = page.locator(".forge-mark rect").first();
     const darkLogoColor = await logoBackground.evaluate((element) => getComputedStyle(element).fill);

@@ -1,15 +1,35 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { CopyButton } from "@/components/CopyButton";
+import { KeyRound, Plus, ShieldCheck, Terminal, Trash2 } from "lucide-react";
+
+type PersonalAccessToken = {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+};
+
+function formatDate(value: string | null) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+}
 
 export default function AccountSettingsPanel() {
   const [keys, setKeys] = useState<Array<{ id: number; title: string; fingerprint: string }>>([]);
-  const [pats, setPats] = useState<Array<{ id: number; name: string; prefix: string }>>([]);
+  const [pats, setPats] = useState<PersonalAccessToken[]>([]);
   const [newPat, setNewPat] = useState<string | null>(null);
   const [patName, setPatName] = useState("");
+  const [patAccess, setPatAccess] = useState<"read" | "write">("write");
   const [keyTitle, setKeyTitle] = useState("");
   const [keyBody, setKeyBody] = useState("");
   const [twoFa, setTwoFa] = useState(false);
+  const [working, setWorking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
@@ -18,11 +38,7 @@ export default function AccountSettingsPanel() {
   async function refresh() {
     setError(null);
     try {
-      const responses = await Promise.all([
-        fetch("/api/keys"),
-        fetch("/api/pats"),
-        fetch("/api/2fa"),
-      ]);
+      const responses = await Promise.all([fetch("/api/keys"), fetch("/api/pats"), fetch("/api/2fa")]);
       if (responses.some((res) => res.status === 401)) {
         setAuthRequired(true);
         return;
@@ -31,7 +47,7 @@ export default function AccountSettingsPanel() {
       if (failed) throw new Error(`Could not load account settings (${failed.status}).`);
       const [k, p, t] = await Promise.all(responses.map((res) => res.json())) as [
         { keys?: Array<{ id: number; title: string; fingerprint: string }> },
-        { pats?: Array<{ id: number; name: string; prefix: string }> },
+        { pats?: PersonalAccessToken[] },
         { enabled?: boolean },
       ];
       setKeys(k.keys ?? []);
@@ -49,7 +65,7 @@ export default function AccountSettingsPanel() {
 
   async function addKey() {
     if (!keyBody.trim()) return;
-    setError(null);
+    setWorking(true); setError(null);
     try {
       const res = await fetch("/api/keys", {
         method: "POST",
@@ -63,17 +79,19 @@ export default function AccountSettingsPanel() {
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWorking(false);
     }
   }
 
   async function makePat() {
     if (!patName.trim()) return;
-    setError(null);
+    setWorking(true); setError(null);
     try {
       const res = await fetch("/api/pats", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: patName, scopes: ["repo:read", "repo:write"] }),
+        body: JSON.stringify({ name: patName, scopes: patAccess === "read" ? ["repo:read"] : ["repo:read", "repo:write"] }),
       });
       const data = await res.json().catch(() => ({})) as { token?: string; error?: string };
       if (res.status === 401) { setAuthRequired(true); return; }
@@ -83,11 +101,16 @@ export default function AccountSettingsPanel() {
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWorking(false);
     }
   }
 
   async function revoke(kind: "keys" | "pats", id: number) {
-    setError(null);
+    const itemName = kind === "pats" ? pats.find((pat) => pat.id === id)?.name : keys.find((key) => key.id === id)?.title;
+    const itemType = kind === "pats" ? "personal access token" : "SSH key";
+    if (!window.confirm(`Remove ${itemType}${itemName ? ` “${itemName}”` : ""}? Any connected client using it will stop working.`)) return;
+    setWorking(true); setError(null);
     try {
       const res = await fetch(`/api/${kind}`, {
         method: "DELETE",
@@ -97,19 +120,23 @@ export default function AccountSettingsPanel() {
       const data = await res.json().catch(() => ({})) as { error?: string };
       if (res.status === 401) { setAuthRequired(true); return; }
       if (!res.ok) throw new Error(data.error ?? `Could not remove item (${res.status}).`);
+      if (kind === "pats") setNewPat(null);
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWorking(false);
     }
   }
 
-  if (loading) return <div className="text-[13px] text-[var(--text-dim)]">Loading account settings…</div>;
+  if (loading) return <div className="max-w-3xl" aria-live="polite"><h1 className="text-2xl font-semibold mb-2">Account settings</h1><p className="text-[13px] text-[var(--text-dim)]">Loading security and access settings…</p></div>;
   if (authRequired) {
     return (
-      <div className="max-w-xl">
-        <h1 className="text-lg font-semibold mb-2">Account settings</h1>
+      <div className="max-w-3xl">
+        <h1 className="text-2xl font-semibold mb-2">Account settings</h1>
+        <p className="text-[13px] text-[var(--text-dim)] mb-5">Manage the keys, tokens, and sign-in protection for your Forge account.</p>
         <div className="card p-5">
-          <p className="text-[13px] text-[var(--text-dim)] mb-4">Your session ended. Sign in to continue managing your account.</p>
+          <p className="text-[13px] text-[var(--text-dim)] mb-4">Your session ended. Sign in again to continue managing your account.</p>
           <a className="btn btn-primary" href="/login?next=%2Fsettings">Sign in</a>
         </div>
       </div>
@@ -117,64 +144,123 @@ export default function AccountSettingsPanel() {
   }
   if (!loaded) {
     return (
-      <div className="max-w-xl card p-5 space-y-3">
-        <p className="text-[13px] text-[var(--red)]" role="alert">{error ?? "Could not load account settings."}</p>
-        <button className="btn" onClick={() => { setLoading(true); void refresh(); }}>Try again</button>
+      <div className="max-w-3xl">
+        <h1 className="text-2xl font-semibold mb-2">Account settings</h1>
+        <p className="text-[13px] text-[var(--text-dim)] mb-5">Manage the keys, tokens, and sign-in protection for your Forge account.</p>
+        <div className="card p-5 space-y-3">
+          <p className="text-[13px] text-[var(--red)]" role="alert">{error ?? "Could not load account settings."}</p>
+          <button className="btn" onClick={() => { setLoading(true); void refresh(); }}>Try again</button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-2xl space-y-8">
-      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
+    <div className="account-settings max-w-3xl">
+      <header className="account-settings-heading">
+        <div>
+          <p className="account-settings-eyebrow">Your account</p>
+          <h1>Account settings</h1>
+          <p>Manage sign-in protection and credentials used by Git clients and automation.</p>
+        </div>
+        <div className="account-settings-shield" aria-hidden="true"><ShieldCheck size={21} /></div>
+      </header>
+
+      {error && <div className="account-settings-error" role="alert">{error}</div>}
+
       <TwoFaPanel enabled={twoFa} onChanged={() => void refresh()} onAuthExpired={() => setAuthRequired(true)} />
 
-      <section>
-        <h1 className="text-lg font-semibold mb-3">SSH keys</h1>
-        <div className="card divide-y mb-3">
-          {keys.length === 0 && <div className="px-4 py-3 text-[13px] text-[var(--text-dim)]">No SSH keys yet.</div>}
-          {keys.map((k) => (
-            <div key={k.id} className="px-4 py-2.5 flex items-center gap-3">
-              <div className="flex-1">
-                <div className="text-[13px] font-medium">{k.title}</div>
-                <div className="mono text-xs text-[var(--text-faint)]">{k.fingerprint}</div>
-              </div>
-              <button className="btn text-xs" onClick={() => void revoke("keys", k.id)}>Remove</button>
-            </div>
-          ))}
+      <section className="account-settings-section" aria-labelledby="ssh-keys-heading">
+        <div className="account-settings-section-heading">
+          <div className="account-settings-section-icon"><Terminal size={17} aria-hidden="true" /></div>
+          <div><h2 id="ssh-keys-heading">SSH keys</h2><p>Connect to Git over SSH without entering your password each time.</p></div>
+          <span className="account-settings-count">{keys.length} {keys.length === 1 ? "key" : "keys"}</span>
         </div>
-        <div className="card p-4 space-y-3">
-          <label htmlFor="ssh-key-title" className="text-[13px] text-[var(--text-dim)]">Key title</label>
-          <input id="ssh-key-title" className="input" placeholder="Work laptop" value={keyTitle} onChange={(e) => setKeyTitle(e.target.value)} />
-          <label htmlFor="ssh-key-body" className="text-[13px] text-[var(--text-dim)]">Public key</label>
-          <textarea id="ssh-key-body" className="input mono text-[12px]" rows={3} placeholder="ssh-ed25519 AAAA…" value={keyBody} onChange={(e) => setKeyBody(e.target.value)} />
-          <button className="btn" onClick={addKey}>Add SSH key</button>
+        <div className="card account-settings-card">
+          {keys.length === 0 ? (
+            <div className="account-settings-empty">
+              <KeyRound size={18} aria-hidden="true" />
+              <div><strong>No SSH keys added</strong><p>Add the public key from your computer to use SSH clone and push URLs.</p></div>
+            </div>
+          ) : (
+            <div className="account-settings-list">
+              {keys.map((key) => (
+                <div key={key.id} className="account-settings-row">
+                  <div className="account-settings-row-icon"><KeyRound size={16} aria-hidden="true" /></div>
+                  <div className="account-settings-row-main"><strong>{key.title}</strong><code>{key.fingerprint}</code></div>
+                  <button className="btn account-settings-danger" disabled={working} onClick={() => void revoke("keys", key.id)}><Trash2 size={14} aria-hidden="true" />Remove</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <form className="account-settings-form" onSubmit={(event) => { event.preventDefault(); void addKey(); }}>
+            <div className="account-settings-form-title"><Plus size={15} aria-hidden="true" /><strong>Add an SSH key</strong></div>
+            <p className="account-settings-help">Paste a <strong>public</strong> key such as <code>ssh-ed25519 …</code>. Never paste your private key here.</p>
+            <label htmlFor="ssh-key-title">Title</label>
+            <input id="ssh-key-title" className="input" placeholder="e.g. Work laptop" value={keyTitle} onChange={(e) => setKeyTitle(e.target.value)} maxLength={100} />
+            <label htmlFor="ssh-key-body">Public key</label>
+            <textarea id="ssh-key-body" className="input mono text-[12px]" rows={3} placeholder="ssh-ed25519 AAAA… device@example" value={keyBody} onChange={(e) => setKeyBody(e.target.value)} required />
+            <div className="account-settings-form-actions"><span>Keys are tied to your account and can be removed at any time.</span><button className="btn btn-primary" type="submit" disabled={working || !keyBody.trim()}>{working ? "Saving…" : "Add SSH key"}</button></div>
+          </form>
         </div>
       </section>
 
-      <section>
-        <h2 className="text-lg font-semibold mb-3">Personal access tokens</h2>
-        <div className="card divide-y mb-3">
-          {pats.length === 0 && <div className="px-4 py-3 text-[13px] text-[var(--text-dim)]">No tokens yet.</div>}
-          {pats.map((p) => (
-            <div key={p.id} className="px-4 py-2.5 flex items-center gap-3">
-              <span className="text-[13px]">{p.name}</span>
-              <span className="mono text-xs text-[var(--text-faint)]">{p.prefix}…</span>
-              <span className="flex-1" />
-              <button className="btn text-xs" onClick={() => void revoke("pats", p.id)}>Revoke</button>
-            </div>
-          ))}
+      <section className="account-settings-section" aria-labelledby="pat-heading">
+        <div className="account-settings-section-heading">
+          <div className="account-settings-section-icon"><KeyRound size={17} aria-hidden="true" /></div>
+          <div><h2 id="pat-heading">Personal access tokens</h2><p>Use a token for HTTPS Git access and scripts that call Forge.</p></div>
+          <span className="account-settings-count">{pats.length} {pats.length === 1 ? "token" : "tokens"}</span>
         </div>
-        {newPat && (
-          <div className="card p-4 mb-3 border-[var(--green)]">
-            <div className="text-[13px] mb-1">Copy this token now — it will not be shown again:</div>
-            <div className="mono text-[12px] break-all">{newPat}</div>
-          </div>
-        )}
-        <div className="card p-4 flex gap-2">
-          <label htmlFor="pat-name" className="sr-only">Token name</label>
-          <input id="pat-name" className="input" placeholder="Token name (e.g. laptop git)" value={patName} onChange={(e) => setPatName(e.target.value)} />
-          <button className="btn btn-primary" onClick={makePat}>Generate</button>
+        <div className="card account-settings-card">
+          {pats.length === 0 ? (
+            <div className="account-settings-empty">
+              <KeyRound size={18} aria-hidden="true" />
+              <div><strong>No personal access tokens</strong><p>Create a token for a Git client or automation that needs access to your repositories.</p></div>
+            </div>
+          ) : (
+            <div className="account-settings-list">
+              {pats.map((pat) => {
+                const created = formatDate(pat.createdAt);
+                const lastUsed = formatDate(pat.lastUsedAt);
+                const expires = formatDate(pat.expiresAt);
+                return (
+                  <div key={pat.id} className="account-settings-row account-settings-token-row">
+                    <div className="account-settings-row-icon"><KeyRound size={16} aria-hidden="true" /></div>
+                    <div className="account-settings-row-main">
+                      <div className="account-settings-token-title"><strong>{pat.name}</strong><code>{pat.prefix}…</code></div>
+                      <div className="account-settings-scopes">{pat.scopes.map((scope) => <span key={scope}>{scope === "repo:read" ? "Repository read" : scope === "repo:write" ? "Repository write" : scope}</span>)}</div>
+                      <p className="account-settings-token-meta">{created ? `Created ${created}` : "Creation date unavailable"} <span aria-hidden="true">·</span> {lastUsed ? `Last used ${lastUsed}` : "Not used yet"} <span aria-hidden="true">·</span> {expires ? `Expires ${expires}` : "No expiration"}</p>
+                    </div>
+                    <button className="btn account-settings-danger" disabled={working} onClick={() => void revoke("pats", pat.id)}><Trash2 size={14} aria-hidden="true" />Revoke</button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {newPat && (
+            <div className="account-settings-token-created" role="status">
+              <div><strong>Token created</strong><p>Copy it now. Forge will only show the full token once.</p><code>{newPat}</code></div>
+              <CopyButton value={newPat} label="Copy token" />
+            </div>
+          )}
+          <form className="account-settings-form" onSubmit={(event) => { event.preventDefault(); void makePat(); }}>
+            <div className="account-settings-form-title"><Plus size={15} aria-hidden="true" /><strong>Create a token</strong></div>
+            <p className="account-settings-help">Choose the smallest access level this token needs. You can revoke it here at any time.</p>
+            <div className="account-settings-token-create-fields">
+              <div className="account-settings-field">
+                <label htmlFor="pat-name">Token name</label>
+                <input id="pat-name" className="input" placeholder="e.g. Laptop, CI deploy" value={patName} onChange={(e) => setPatName(e.target.value)} maxLength={100} required />
+              </div>
+              <div className="account-settings-field">
+                <label htmlFor="pat-access">Repository access</label>
+                <select id="pat-access" className="input" value={patAccess} onChange={(e) => setPatAccess(e.target.value as "read" | "write")}>
+                  <option value="read">Read only</option>
+                  <option value="write">Read and write</option>
+                </select>
+              </div>
+            </div>
+            <div className="account-settings-form-actions"><span>New tokens are shown once and do not expire automatically.</span><button className="btn btn-primary" type="submit" disabled={working || !patName.trim()}>{working ? "Generating…" : "Generate token"}</button></div>
+          </form>
         </div>
       </section>
     </div>
@@ -237,54 +323,55 @@ function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; o
   }
 
   return (
-    <section>
-      <h2 className="text-lg font-semibold mb-3">Two-factor authentication</h2>
-      <div className="card p-4 space-y-3">
-        {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
+    <section className="account-settings-section" aria-labelledby="twofa-heading">
+      <div className="account-settings-section-heading">
+        <div className="account-settings-section-icon is-green"><ShieldCheck size={17} aria-hidden="true" /></div>
+        <div><h2 id="twofa-heading">Two-factor authentication</h2><p>Add a one-time code to protect sign-ins to your account.</p></div>
+        <span className={`account-settings-status ${enabled ? "is-enabled" : ""}`}><span aria-hidden="true" />{enabled ? "Enabled" : "Not enabled"}</span>
+      </div>
+      <div className="card account-settings-twofa">
+        {error && <div className="account-settings-error" role="alert">{error}</div>}
 
         {enabled && stage === "idle" && (
-          <div className="flex items-center gap-3">
-            <span className="text-[13px] text-[var(--green)]">✓ Enabled (TOTP)</span>
-            <span className="flex-1" />
-            <label htmlFor="twofa-disable-code" className="sr-only">Authenticator code to disable two-factor authentication</label>
-            <input id="twofa-disable-code" className="input mono" style={{ width: 130 }} placeholder="123456" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} autoComplete="one-time-code" />
-            <button className="btn text-xs" disabled={busy || !/^\d{6}$/.test(disableCode)} onClick={disable}>Disable</button>
+          <div className="account-settings-twofa-action">
+            <p><strong>Authenticator app connected</strong><span>Enter a current code from your authenticator app to turn this off.</span></p>
+            <div className="account-settings-inline-form">
+              <label htmlFor="twofa-disable-code" className="sr-only">Authenticator code to disable two-factor authentication</label>
+              <input id="twofa-disable-code" className="input mono" placeholder="6-digit code" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} autoComplete="one-time-code" inputMode="numeric" maxLength={6} />
+              <button className="btn account-settings-danger" disabled={busy || !/^\d{6}$/.test(disableCode)} onClick={disable}>{busy ? "Working…" : "Disable"}</button>
+            </div>
           </div>
         )}
 
         {!enabled && stage === "idle" && (
-          <div className="flex items-center gap-3">
-            <span className="text-[13px] text-[var(--text-dim)]">Not enabled. Add a second factor via any TOTP authenticator app.</span>
-            <span className="flex-1" />
-            <button className="btn btn-primary" disabled={busy} onClick={enroll}>Enable 2FA</button>
+          <div className="account-settings-twofa-action">
+            <p><strong>Protect your account with an authenticator app</strong><span>Use any TOTP app, then save your recovery codes in a safe place.</span></p>
+            <button className="btn btn-primary" disabled={busy} onClick={enroll}>{busy ? "Setting up…" : "Enable 2FA"}</button>
           </div>
         )}
 
         {stage === "enrolling" && (
-          <div className="space-y-3">
-            <div className="text-[13px]">
-              Add this secret to your authenticator app (Google Authenticator, 1Password, Authy…),
-              then enter the 6-digit code it shows:
-            </div>
-            <div className="mono text-[12px] break-all p-2 border rounded bg-[var(--bg)]">{secret}</div>
-            {otpauthUrl && <div className="mono text-[10px] text-[var(--text-faint)] break-all">{otpauthUrl}</div>}
-            <div className="flex gap-2">
-              <label htmlFor="twofa-confirm-code" className="sr-only">Authenticator code to confirm setup</label>
-              <input id="twofa-confirm-code" className="input mono" style={{ width: 130 }} placeholder="123456" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
-              <button className="btn btn-primary" disabled={busy || !/^\d{6}$/.test(code)} onClick={confirm}>Confirm &amp; enable</button>
-              <button className="btn" disabled={busy} onClick={() => setStage("idle")}>Cancel</button>
-            </div>
+          <div className="account-settings-twofa-setup">
+            <div><strong>1. Add this account to your authenticator</strong><p>Scan the QR code if your app supports it, or enter the setup key manually.</p></div>
+            <div className="account-settings-secret"><code>{secret}</code><CopyButton value={secret} label="Copy setup key" /></div>
+            {otpauthUrl && <details className="account-settings-otpauth"><summary>Show setup link</summary><div><code>{otpauthUrl}</code><CopyButton value={otpauthUrl} label="Copy link" /></div></details>}
+            <form className="account-settings-confirm" onSubmit={(event) => { event.preventDefault(); void confirm(); }}>
+              <label htmlFor="twofa-confirm-code"><strong>2. Confirm the setup</strong><span>Enter the current 6-digit code from the app.</span></label>
+              <div className="account-settings-inline-form">
+                <input id="twofa-confirm-code" aria-label="Authenticator code to confirm setup" className="input mono" placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" inputMode="numeric" maxLength={6} required />
+                <button className="btn btn-primary" disabled={busy || !/^\d{6}$/.test(code)} type="submit">{busy ? "Confirming…" : "Confirm & enable"}</button>
+                <button className="btn" disabled={busy} type="button" onClick={() => setStage("idle")}>Cancel</button>
+              </div>
+            </form>
           </div>
         )}
 
         {stage === "recovery" && (
-          <div className="space-y-3">
-            <div className="text-[13px] text-[var(--green)]">Two-factor authentication is now enabled.</div>
-            <div className="text-[13px]">Save these single-use recovery codes now — they will not be shown again:</div>
-            <div className="grid grid-cols-2 gap-1 mono text-[12px] p-2 border rounded bg-[var(--bg)]">
-              {recoveryCodes.map((c) => <div key={c}>{c}</div>)}
-            </div>
-            <button className="btn btn-primary" onClick={() => { setStage("idle"); setRecoveryCodes([]); onChanged(); }}>Done</button>
+          <div className="account-settings-recovery">
+            <div className="account-settings-success"><ShieldCheck size={17} aria-hidden="true" /><strong>Two-factor authentication is now enabled.</strong></div>
+            <div><strong>Save your recovery codes</strong><p>Each code works once if you lose access to your authenticator. They will not be shown again.</p></div>
+            <div className="account-settings-recovery-codes">{recoveryCodes.map((recoveryCode) => <code key={recoveryCode}>{recoveryCode}</code>)}</div>
+            <div className="account-settings-recovery-actions"><CopyButton value={recoveryCodes.join("\n")} label="Copy recovery codes" /><button className="btn btn-primary" onClick={() => { setStage("idle"); setRecoveryCodes([]); onChanged(); }}>Done</button></div>
           </div>
         )}
       </div>

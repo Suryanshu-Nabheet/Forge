@@ -2,16 +2,24 @@
 
 import { NextResponse } from "next/server";
 import { db, personalAccessTokens, createPat, revokePat, recordAudit } from "@forge/db";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { requireUser, unauthorized } from "@/server/session";
 
 export async function GET() {
   const user = await requireUser();
   if (!user) return unauthorized();
   const rows = await db
-    .select({ id: personalAccessTokens.id, name: personalAccessTokens.name, prefix: personalAccessTokens.prefix })
+    .select({
+      id: personalAccessTokens.id,
+      name: personalAccessTokens.name,
+      prefix: personalAccessTokens.prefix,
+      scopes: personalAccessTokens.scopes,
+      createdAt: personalAccessTokens.createdAt,
+      lastUsedAt: personalAccessTokens.lastUsedAt,
+      expiresAt: personalAccessTokens.expiresAt,
+    })
     .from(personalAccessTokens)
-    .where(eq(personalAccessTokens.userId, user.id))
+    .where(and(eq(personalAccessTokens.userId, user.id), isNull(personalAccessTokens.revokedAt)))
     .orderBy(desc(personalAccessTokens.id));
   return NextResponse.json({ pats: rows });
 }
