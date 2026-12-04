@@ -72,36 +72,41 @@ export async function lsTree(gitDir: string, sha: string, treePath: string): Pro
     .filter((e) => !treePath || !e.path.includes("/"));
 }
 
-/** Search tracked paths in a commit without buffering the whole repository tree. */
+/** Search tracked file and directory paths without buffering the whole repository tree. */
 export async function searchTreePaths(
   gitDir: string,
   sha: string,
   query: string,
   maxResults = 50,
-): Promise<{ paths: string[]; truncated: boolean }> {
+): Promise<{ paths: string[]; directories: string[]; truncated: boolean }> {
   const needle = query.trim().toLocaleLowerCase("en");
-  if (!needle) return { paths: [], truncated: false };
+  if (!needle) return { paths: [], directories: [], truncated: false };
   const limit = Math.max(1, Math.min(200, Math.floor(maxResults)));
-  const child = gitSpawn(gitDir, ["ls-tree", "-r", "-z", "--name-only", sha]);
+  const child = gitSpawn(gitDir, ["ls-tree", "-r", "-t", "-z", sha]);
 
   return new Promise((resolve, reject) => {
     let pending = Buffer.alloc(0);
     let stderr = "";
     let truncated = false;
     let settled = false;
-    const paths: string[] = [];
+    const matches: Array<{ path: string; type: "blob" | "tree" }> = [];
 
     child.stdout.on("data", (chunk: Buffer) => {
       if (truncated) return;
       pending = Buffer.concat([pending, chunk]);
       let separator: number;
       while ((separator = pending.indexOf(0)) !== -1) {
-        const filePath = pending.subarray(0, separator).toString("utf8");
+        const record = pending.subarray(0, separator).toString("utf8");
         pending = pending.subarray(separator + 1);
-        if (filePath.toLocaleLowerCase("en").includes(needle)) {
-          paths.push(filePath);
-          if (paths.length > limit) {
-            paths.pop();
+        const tab = record.indexOf("\t");
+        if (tab < 0) continue;
+        const metadata = record.slice(0, tab).trim().split(/\s+/);
+        const type = metadata[1];
+        const filePath = record.slice(tab + 1);
+        if ((type === "blob" || type === "tree") && filePath.toLocaleLowerCase("en").includes(needle)) {
+          matches.push({ path: filePath, type });
+          if (matches.length > limit) {
+            matches.pop();
             truncated = true;
             child.kill();
             break;
@@ -119,7 +124,11 @@ export async function searchTreePaths(
       if (settled) return;
       settled = true;
       if (truncated || code === 0) {
-        resolve({ paths, truncated });
+        resolve({
+          paths: matches.filter((entry) => entry.type === "blob").map((entry) => entry.path),
+          directories: matches.filter((entry) => entry.type === "tree").map((entry) => entry.path),
+          truncated,
+        });
       } else {
         reject(new Error(`git ls-tree failed${signal ? ` (${signal})` : ` (${code})`}: ${stderr.trim()}`));
       }

@@ -42,6 +42,16 @@ describe("repository file path search", () => {
     const result = await searchTreePaths(gitDir, commitSha, "ENGINE");
     expect(result).toEqual({
       paths: ["docs/engine guide.md", "src/engine.test.ts", "src/engine.ts"],
+      directories: [],
+      truncated: false,
+    });
+  });
+
+  it("returns matching directories as navigable results", async () => {
+    const result = await searchTreePaths(gitDir, commitSha, "src");
+    expect(result).toEqual({
+      paths: ["src/engine.test.ts", "src/engine.ts"],
+      directories: ["src"],
       truncated: false,
     });
   });
@@ -53,6 +63,6 @@ describe("repository file path search", () => {
   });
 
   it("returns no paths for an empty query", async () => {
-    await expect(searchTreePaths(gitDir, commitSha, "   ")).resolves.toEqual({ paths: [], truncated: false });
+    await expect(searchTreePaths(gitDir, commitSha, "   ")).resolves.toEqual({ paths: [], directories: [], truncated: false });
   });
 });

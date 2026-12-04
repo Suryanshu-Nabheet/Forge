@@ -78,6 +78,14 @@ test.describe("Forge browser product flows", () => {
     expect(commitAndFilePositions.summaryTop).toBeLessThan(commitAndFilePositions.fileTop);
     await page.locator(".code-menu > summary").click();
     await expect(page.getByLabel("HTTPS clone URL")).toHaveValue(new RegExp(`/git/${org}/${repo}\\.git$`));
+    await page.locator(".code-menu > summary").click();
+    await page.getByRole("button", { name: "Find file" }).click();
+    await page.getByRole("searchbox", { name: "Search repository files" }).fill("src");
+    const folderResult = page.getByRole("option", { name: "Folder src" });
+    await expect(folderResult).toBeVisible();
+    await folderResult.click();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
+    await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
 
     await page.goto(`/${org}/${repo}/commits`);
     await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();

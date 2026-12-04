@@ -1,4 +1,4 @@
-// GET /api/[org]/[repo]/files?q=...&ref=main — search tracked file paths.
+// GET /api/[org]/[repo]/files?q=...&ref=main — search tracked files and folders.
 // Results are read-gated and capped so large repositories remain responsive.
 
 import { NextResponse } from "next/server";
@@ -19,14 +19,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ org: str
   if (query.length > MAX_QUERY_LENGTH) {
     return NextResponse.json({ error: `query too long (max ${MAX_QUERY_LENGTH})` }, { status: 400 });
   }
-  if (!query) return NextResponse.json({ paths: [], truncated: false, ref: info.defaultBranch });
+  if (!query) return NextResponse.json({ paths: [], directories: [], truncated: false, ref: info.defaultBranch });
 
   const branches = await listBranchesDb(info.repoId);
   const requestedRef = url.searchParams.get("ref");
   const branch = requestedRef && branches.includes(requestedRef) ? requestedRef : info.defaultBranch;
   const gitDir = repoGitDir(org, repo);
   const sha = await revParse(gitDir, branch);
-  if (!sha) return NextResponse.json({ paths: [], truncated: false, ref: branch });
+  if (!sha) return NextResponse.json({ paths: [], directories: [], truncated: false, ref: branch });
 
   try {
     const results = await searchTreePaths(gitDir, sha, query, MAX_RESULTS);

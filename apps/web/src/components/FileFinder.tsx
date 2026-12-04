@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { File, FileArchive, FileAudio, FileCode2, FileImage, FileJson2, FileText, FileVideo, Search } from "lucide-react";
-import { fileTreeIconKind } from "@/components/repo-tree";
+import { File, FileArchive, FileAudio, FileCode2, FileImage, FileJson2, FileText, FileVideo, Folder, Search } from "lucide-react";
+import { fileTreeIconKind, sortTreeEntries } from "@/components/repo-tree";
 
 interface FileFinderProps {
   org: string;
@@ -12,6 +12,7 @@ interface FileFinderProps {
 }
 
 type SearchState = "idle" | "loading" | "ready" | "error";
+type SearchEntry = { path: string; type: "blob" | "tree" };
 
 export function FileFinder({ org, repo, branch }: FileFinderProps) {
   const router = useRouter();
@@ -20,7 +21,7 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
+  const [entries, setEntries] = useState<SearchEntry[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [state, setState] = useState<SearchState>("idle");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -28,7 +29,7 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
   const close = () => {
     setOpen(false);
     setQuery("");
-    setPaths([]);
+    setEntries([]);
     setState("idle");
     window.setTimeout(() => triggerRef.current?.focus(), 0);
   };
@@ -56,7 +57,7 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
 
   useEffect(() => {
     if (!open || !query.trim()) {
-      setPaths([]);
+      setEntries([]);
       setTruncated(false);
       setState("idle");
       setActiveIndex(0);
@@ -66,15 +67,18 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setState("loading");
-      setPaths([]);
+      setEntries([]);
       try {
         const params = new URLSearchParams({ q: query.trim(), ref: branch });
         const response = await fetch(`/api/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/files?${params}`, {
           signal: controller.signal,
         });
-        const data = await response.json() as { paths?: string[]; truncated?: boolean };
+        const data = await response.json() as { paths?: string[]; directories?: string[]; truncated?: boolean };
         if (!response.ok) throw new Error("File search failed");
-        setPaths(data.paths ?? []);
+        setEntries(sortTreeEntries([
+          ...(data.directories ?? []).map((path) => ({ path, type: "tree" as const })),
+          ...(data.paths ?? []).map((path) => ({ path, type: "blob" as const })),
+        ]));
         setTruncated(data.truncated === true);
         setActiveIndex(0);
         setState("ready");
@@ -91,15 +95,15 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
   }, [branch, open, org, query, repo]);
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown" && paths.length > 0) {
+    if (event.key === "ArrowDown" && entries.length > 0) {
       event.preventDefault();
-      setActiveIndex((index) => (index + 1) % paths.length);
-    } else if (event.key === "ArrowUp" && paths.length > 0) {
+      setActiveIndex((index) => (index + 1) % entries.length);
+    } else if (event.key === "ArrowUp" && entries.length > 0) {
       event.preventDefault();
-      setActiveIndex((index) => (index - 1 + paths.length) % paths.length);
-    } else if (event.key === "Enter" && paths[activeIndex]) {
+      setActiveIndex((index) => (index - 1 + entries.length) % entries.length);
+    } else if (event.key === "Enter" && entries[activeIndex]) {
       event.preventDefault();
-      selectPath(paths[activeIndex]!);
+      selectPath(entries[activeIndex]!.path);
     }
   };
 
@@ -149,37 +153,38 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onInputKeyDown}
-                placeholder="Search files by name…"
+                placeholder="Search files and folders…"
                 aria-label="Search repository files"
                 aria-controls="file-finder-results"
-                aria-activedescendant={paths.length > 0 ? `file-finder-option-${activeIndex}` : undefined}
+                aria-activedescendant={entries.length > 0 ? `file-finder-option-${activeIndex}` : undefined}
                 autoComplete="off"
                 spellCheck={false}
               />
               <button type="button" className="file-finder-escape" onClick={close} aria-label="Close file search">Esc</button>
             </div>
 
-            <div id="file-finder-results" className="file-finder-results" role="listbox" aria-label="Matching files" aria-busy={state === "loading"}>
+            <div id="file-finder-results" className="file-finder-results" role="listbox" aria-label="Matching files and folders" aria-busy={state === "loading"}>
               {!query.trim() && <p className="file-finder-hint">Type a file or folder name. Press ↑ or ↓ to move, then Enter to open.</p>}
               {state === "loading" && <p className="file-finder-hint" role="status">Searching this branch…</p>}
               {state === "error" && <p className="file-finder-hint is-error" role="alert">Could not search files. Try again.</p>}
-              {state === "ready" && paths.length === 0 && <p className="file-finder-hint" role="status">No files match “{query.trim()}”.</p>}
-              {paths.map((path, index) => (
+              {state === "ready" && entries.length === 0 && <p className="file-finder-hint" role="status">No files or folders match “{query.trim()}”.</p>}
+              {entries.map((entry, index) => (
                 <button
                   id={`file-finder-option-${index}`}
-                  key={path}
+                  key={`${entry.type}:${entry.path}`}
                   type="button"
                   className={`file-finder-result${index === activeIndex ? " is-active" : ""}`}
                   role="option"
                   aria-selected={index === activeIndex}
+                  aria-label={`${entry.type === "tree" ? "Folder" : "File"} ${entry.path}`}
                   onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => selectPath(path)}
+                  onClick={() => selectPath(entry.path)}
                 >
-                  {iconForPath(path)}
-                  <span>{path}</span>
+                  {entry.type === "tree" ? <Folder size={16} aria-hidden="true" className="tree-icon is-folder" /> : iconForPath(entry.path)}
+                  <span>{entry.path}{entry.type === "tree" ? "/" : ""}</span>
                 </button>
               ))}
-              {truncated && <p className="file-finder-hint">Showing the first {paths.length} matches. Add more letters to narrow the search.</p>}
+              {truncated && <p className="file-finder-hint">Showing the first {entries.length} matches. Add more letters to narrow the search.</p>}
             </div>
             <footer className="file-finder-footer"><span>Searching <code>{branch}</code></span><span><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open</span></footer>
           </section>
