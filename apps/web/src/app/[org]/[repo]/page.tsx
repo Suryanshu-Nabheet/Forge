@@ -355,13 +355,14 @@ function FileView({ org, repo, branch, sha, path, blob, highlighted }: {
   return (
     <div className="card overflow-hidden">
       <div className="px-4 py-2 border-b flex items-center gap-3 flex-wrap">
-        <span className="text-[13px] mono text-[var(--text-dim)] flex-1">{path}</span>
-        {isMarkdown && blob.content && (
-          <a className="btn px-2 py-0.5 text-xs" href={rawUrl}>Raw</a>
+        <span className="min-w-0 flex-1 break-all text-[13px] mono text-[var(--text-dim)]">{path}</span>
+        {!blob.isBinary && blob.content !== null && (
+          <a className="btn px-2 py-0.5 text-xs" href={rawUrl} title="Open the file as plain text">Raw</a>
         )}
+        <CopyButton value={path} label="Copy path" />
         <a className="btn px-2 py-0.5 text-xs" href={`${rawUrl}&download=1`}>Download</a>
         {sha && (
-          <a className="btn px-2 py-0.5 text-xs" title="Permalink to this file at this commit"
+          <a className="btn px-2 py-0.5 text-xs" title="View line-by-line blame on this branch"
             href={`/${org}/${repo}/blame/${path}?ref=${encodeURIComponent(branch)}`}>Blame</a>
         )}
       </div>

@@ -18,9 +18,18 @@ const CONTENT_TYPES: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
   svg: "image/svg+xml", webp: "image/webp", ico: "image/x-icon",
   pdf: "application/pdf", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8",
+  mdx: "text/plain; charset=utf-8", log: "text/plain; charset=utf-8",
   json: "application/json", csv: "text/csv", ts: "text/plain; charset=utf-8",
-  tsx: "text/plain; charset=utf-8", js: "text/plain; charset=utf-8",
+  tsx: "text/plain; charset=utf-8", mts: "text/plain; charset=utf-8", cts: "text/plain; charset=utf-8",
+  js: "text/plain; charset=utf-8", jsx: "text/plain; charset=utf-8", mjs: "text/plain; charset=utf-8", cjs: "text/plain; charset=utf-8",
   css: "text/css",
+  scss: "text/plain; charset=utf-8", py: "text/plain; charset=utf-8", rb: "text/plain; charset=utf-8",
+  go: "text/plain; charset=utf-8", rs: "text/plain; charset=utf-8", java: "text/plain; charset=utf-8",
+  kt: "text/plain; charset=utf-8", c: "text/plain; charset=utf-8", h: "text/plain; charset=utf-8",
+  cpp: "text/plain; charset=utf-8", hpp: "text/plain; charset=utf-8", sh: "text/plain; charset=utf-8",
+  bash: "text/plain; charset=utf-8", zsh: "text/plain; charset=utf-8", sql: "text/plain; charset=utf-8",
+  yaml: "text/plain; charset=utf-8", yml: "text/plain; charset=utf-8", toml: "text/plain; charset=utf-8",
+  xml: "text/plain; charset=utf-8", jsonc: "text/plain; charset=utf-8", ini: "text/plain; charset=utf-8",
   // SECURITY: html is forced to text/plain. Serving attacker-controlled
   // HTML same-origin (or SVG on direct navigation) executes script in the
   // Forge origin — session-bearing APIs become callable as the victim.
