@@ -6,7 +6,7 @@ import { highlightCode, langFor } from "@/server/highlight";
 import { CopyButton } from "@/components/CopyButton";
 import { FileFinder } from "@/components/FileFinder";
 import { BranchSwitcher } from "@/components/BranchSwitcher";
-import { fileTreeIconKind } from "@/components/file-tree-icon";
+import { fileTreeIconKind, sortTreeEntries } from "@/components/repo-tree";
 import {
   ChevronDown, ChevronRight, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
   FileJson2, FileText, FileVideo, Folder, GitBranch,
@@ -35,7 +35,7 @@ export default async function CodePage({ params, searchParams }: PageProps) {
   // A path may point at a file — try blob resolution before listing the tree.
   const fileBlob = treePath && sha ? await repoBlob(gitDir, sha, treePath) : null;
   const isFile = fileBlob !== null;
-  const entries = !isFile && sha ? await repoTree(gitDir, sha, treePath) : [];
+  const entries = !isFile && sha ? sortTreeEntries(await repoTree(gitDir, sha, treePath)) : [];
   const commits = sha ? await repoCommits(gitDir, sha, 10) : [];
   const recentContributors = groupRecentContributors(commits);
   const pathCommits = !isFile && sha && entries.length > 0 ? await treePathCommits(gitDir, sha, treePath) : [];

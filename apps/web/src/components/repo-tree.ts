@@ -1,5 +1,15 @@
 export type FileTreeIconKind = "code" | "config" | "text" | "image" | "video" | "audio" | "archive" | "file";
 
+export function sortTreeEntries<T extends { path: string; type: string }>(entries: readonly T[]): T[] {
+  return [...entries].sort((left, right) => {
+    const leftOrder = left.type === "tree" ? 0 : 1;
+    const rightOrder = right.type === "tree" ? 0 : 1;
+    if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+    return left.path.localeCompare(right.path, "en", { sensitivity: "base", numeric: true })
+      || left.path.localeCompare(right.path, "en");
+  });
+}
+
 const codeExtensions = new Set([
   "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte", "astro",
   "html", "css", "scss", "sass", "less", "py", "pyi", "go", "rs", "java", "kt",
