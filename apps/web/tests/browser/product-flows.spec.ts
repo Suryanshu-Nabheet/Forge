@@ -170,7 +170,7 @@ test.describe("Forge browser product flows", () => {
     const signedOut = await page.context().request.post(`${baseURL}/api/auth/logout`);
     expect(signedOut.ok()).toBe(true);
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Explore Forge" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Repositories", level: 1 })).toBeVisible();
     await expect(page.getByText("Repositories and recent work across your Forge account.")).toHaveCount(0);
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
@@ -317,7 +317,7 @@ test.describe("Forge browser product flows", () => {
     await signIn(page, owner);
     await page.setViewportSize({ width: 320, height: 812 });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: /Welcome back/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Repositories", level: 1 })).toBeVisible();
     const firstRepository = page.locator(".workspace-repository").first();
     await expect(firstRepository).toBeVisible();
     const firstRepositoryTop = await firstRepository.evaluate((element) => element.getBoundingClientRect().top);

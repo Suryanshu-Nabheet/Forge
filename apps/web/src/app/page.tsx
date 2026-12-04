@@ -1,5 +1,5 @@
 import {
-  Activity, ArrowRight, CheckCircle2, Clock3, FolderGit2, GitBranch, GitCommitHorizontal,
+  ArrowRight, CheckCircle2, Clock3, FolderGit2, GitBranch, GitCommitHorizontal,
   GitMerge, GitPullRequest, Globe2, LockKeyhole, Plus, Search, Tag,
 } from "lucide-react";
 import { ForgeMark } from "@/components/ForgeBrand";
@@ -37,17 +37,14 @@ export default async function Dashboard({ searchParams }: {
         || repo.name.toLocaleLowerCase().includes(normalizedQuery)
         || (repo.description ?? "").toLocaleLowerCase().includes(normalizedQuery))
     : pageRepos;
-  const firstName = user?.name.trim().split(/\s+/)[0];
-
   return (
     <div className="workspace-page">
       <section className="workspace-hero">
         <div className="workspace-hero-copy">
-          <span className="workspace-eyebrow">Workspace</span>
-          <h1>{user ? `Welcome back${firstName ? `, ${firstName}` : ""}` : "Explore Forge"}</h1>
+          <h1>Repositories</h1>
           <p>{user
-            ? "Your repositories and recent project work."
-            : "Browse public repositories and recent project activity. Sign in to create or manage repositories."}</p>
+            ? "Repositories you can access and recent project activity."
+            : "Browse public repositories and recent project activity."}</p>
         </div>
         <div className="workspace-hero-actions">
           <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary">
@@ -61,7 +58,7 @@ export default async function Dashboard({ searchParams }: {
         <section className="workspace-section" aria-labelledby="repositories-heading">
           <div className="workspace-section-heading">
             <div>
-              <h2 id="repositories-heading"><span className="workspace-heading-icon"><GitBranch size={17} aria-hidden="true" /></span>Repositories</h2>
+              <h2 id="repositories-heading">Repositories</h2>
               <p>{query
                 ? `${repos.length} of ${pageRepos.length} repositories on this page match.`
                 : pageRepos.length === 0 ? "Projects you can access will appear here." : "Your latest projects, ready to pick up."}</p>
@@ -102,7 +99,6 @@ export default async function Dashboard({ searchParams }: {
             <div className="workspace-repository-list">
               {repos.map((repo) => (
                 <a key={repo.id} href={`/${repo.orgSlug}/${repo.name}`} className="workspace-repository card">
-                  <span className="workspace-repository-icon"><FolderGit2 size={19} aria-hidden="true" /></span>
                   <span className="workspace-repository-main">
                     <span className="workspace-repository-title">
                       <span className="workspace-repository-name">{repo.orgSlug}<span aria-hidden="true">/</span><strong>{repo.name}</strong></span>
@@ -118,7 +114,6 @@ export default async function Dashboard({ searchParams }: {
                     {repo.openPrCount > 0 && <span className="workspace-count workspace-count-purple"><GitPullRequest size={13} aria-hidden="true" />{repo.openPrCount} open</span>}
                     {repo.openIntentCount > 0 && <span className="workspace-count workspace-count-green"><CheckCircle2 size={13} aria-hidden="true" />{repo.openIntentCount} active</span>}
                   </span>
-                  <ArrowRight className="workspace-repository-arrow" size={16} aria-hidden="true" />
                 </a>
               ))}
             </div>
@@ -134,14 +129,13 @@ export default async function Dashboard({ searchParams }: {
         <aside className="workspace-section workspace-activity-section" aria-labelledby="activity-heading">
           <div className="workspace-section-heading">
             <div>
-              <h2 id="activity-heading"><span className="workspace-heading-icon workspace-heading-activity"><Activity size={17} aria-hidden="true" /></span>Recent activity</h2>
+              <h2 id="activity-heading">Recent activity</h2>
               <p>Changes across repositories you can access.</p>
             </div>
           </div>
           <div className="workspace-activity card">
             {activity.length === 0 ? (
               <div className="workspace-activity-empty">
-                <span className="workspace-activity-empty-icon"><Activity size={20} aria-hidden="true" /></span>
                 <strong>Nothing new yet</strong>
                 <span>Pull requests, intents, and releases will show up here.</span>
               </div>
@@ -163,12 +157,10 @@ export default async function Dashboard({ searchParams }: {
                       {title && <span className="workspace-activity-title">{title}</span>}
                       <span className="workspace-activity-meta"><span>{repoPath}</span><span aria-hidden="true">·</span><time dateTime={entry.createdAt.toISOString()}>{timeAgo(entry.createdAt.toISOString())}</time></span>
                     </span>
-                    <ArrowRight className="workspace-activity-arrow" size={14} aria-hidden="true" />
                   </a>
                 );
               })
             )}
-            {activity.length > 0 && <div className="workspace-activity-footer"><Activity size={13} aria-hidden="true" />Latest project events</div>}
           </div>
         </aside>
       </div>

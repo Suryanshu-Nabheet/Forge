@@ -10,7 +10,7 @@ import { countUnreadNotifications } from "@/server/api";
 
 export const metadata: Metadata = {
   title: "Forge",
-  description: "AI-native code collaboration",
+  description: "Git hosting and code collaboration for teams",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
@@ -39,7 +39,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <SiteHeader unread={unread} userName={userName} initialTheme={theme} />
           <main className="site-main flex-1 w-full mx-auto px-4 py-7">{children}</main>
           <footer className="border-t py-3 text-center text-xs text-[var(--text-faint)]">
-            <span className="inline-flex items-center justify-center gap-2"><ForgeMark size={17} /><span className="font-semibold text-[var(--text-dim)]">Forge</span><span aria-hidden="true">·</span>Build together, ship with confidence</span>
+            <span className="inline-flex items-center justify-center gap-2"><ForgeMark size={17} /><span className="font-semibold text-[var(--text-dim)]">Forge</span></span>
           </footer>
         </div>
       </body>
