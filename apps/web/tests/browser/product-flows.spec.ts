@@ -315,6 +315,20 @@ test.describe("Forge browser product flows", () => {
     const dashboardWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(dashboardWidth.document, `dashboard overflow at ${dashboardWidth.viewport}px`).toBeLessThanOrEqual(dashboardWidth.viewport + 1);
 
+    const repositorySearch = page.getByRole("searchbox", { name: "Search repositories on this page" });
+    await repositorySearch.fill(repo);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`[?&]q=${repo}`));
+    await expect(page.locator(".workspace-repository")).toHaveCount(1);
+    await expect(page.locator(".workspace-repository")).toContainText(`${org}/${repo}`);
+
+    await page.getByRole("searchbox", { name: "Search repositories on this page" }).fill("no-such-repository");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "No repositories match this search" })).toBeVisible();
+    await page.locator(".workspace-repository-toolbar").getByRole("link", { name: "Clear repository search" }).click();
+    await expect(page.getByRole("searchbox", { name: "Search repositories on this page" })).toHaveValue("");
+    await expect(page.locator(".workspace-repository")).toHaveCount(1);
+
     await page.goto("/search");
     const searchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(searchWidth.document, `search overflow at ${searchWidth.viewport}px`).toBeLessThanOrEqual(searchWidth.viewport + 1);
