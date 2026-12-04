@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,13 +12,13 @@ const owner = {
   email: "browser-owner@example.test",
   name: "Browser Owner",
   handle: "browserowner",
-  password: "Browser-test-pass-2026",
+  password: `${randomBytes(24).toString("base64url")}Aa1!`,
 };
 const reviewer = {
   email: "browser-reviewer@example.test",
   name: "Browser Reviewer",
   handle: "browserreviewer",
-  password: "Browser-test-pass-2026",
+  password: `${randomBytes(24).toString("base64url")}Aa1!`,
 };
 const org = "browser-org";
 const repo = "browser-repo";
@@ -212,7 +212,7 @@ test.describe("Forge browser product flows", () => {
     await issueFilters.getByRole("link", { name: /Open/ }).click();
     await expect(page).toHaveURL(/state=open/);
     await expect(page.locator(".intent-list-row")).toHaveCount(1);
-    const issueSearch = page.getByRole("searchbox", { name: "Search issues on this page" });
+    const issueSearch = page.getByRole("searchbox", { name: "Search issues in this repository" });
     await issueSearch.fill("no matching issue");
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page).toHaveURL(/q=no\+matching\+issue/);
@@ -250,8 +250,9 @@ test.describe("Forge browser product flows", () => {
     await pushFeatureBranch();
 
     await page.goto(`/${org}/${repo}?ref=main&path=src`);
-    await page.locator('select[name="ref"]').selectOption("feature-browser");
-    await page.getByRole("button", { name: "Go" }).click();
+    await page.getByRole("button", { name: "Select branch, current main" }).click();
+    await page.getByRole("searchbox", { name: "Search branches" }).fill("feature-browser");
+    await page.getByRole("option", { name: "feature-browser" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
     await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
 
