@@ -1,7 +1,7 @@
 // @forge/git plumbing — typed wrappers over `git` CLI plumbing commands.
 
 import type { CommitInfo, TreeEntry } from "@forge/shared";
-import { gitIn } from "./engine";
+import { gitIn, gitSpawn } from "./engine";
 
 /** Resolve a rev to a full sha. Returns null for unknown refs. */
 export async function revParse(gitDir: string, rev: string): Promise<string | null> {
@@ -70,6 +70,61 @@ export async function lsTree(gitDir: string, sha: string, treePath: string): Pro
       };
     })
     .filter((e) => !treePath || !e.path.includes("/"));
+}
+
+/** Search tracked paths in a commit without buffering the whole repository tree. */
+export async function searchTreePaths(
+  gitDir: string,
+  sha: string,
+  query: string,
+  maxResults = 50,
+): Promise<{ paths: string[]; truncated: boolean }> {
+  const needle = query.trim().toLocaleLowerCase("en");
+  if (!needle) return { paths: [], truncated: false };
+  const limit = Math.max(1, Math.min(200, Math.floor(maxResults)));
+  const child = gitSpawn(gitDir, ["ls-tree", "-r", "-z", "--name-only", sha]);
+
+  return new Promise((resolve, reject) => {
+    let pending = Buffer.alloc(0);
+    let stderr = "";
+    let truncated = false;
+    let settled = false;
+    const paths: string[] = [];
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (truncated) return;
+      pending = Buffer.concat([pending, chunk]);
+      let separator: number;
+      while ((separator = pending.indexOf(0)) !== -1) {
+        const filePath = pending.subarray(0, separator).toString("utf8");
+        pending = pending.subarray(separator + 1);
+        if (filePath.toLocaleLowerCase("en").includes(needle)) {
+          paths.push(filePath);
+          if (paths.length > limit) {
+            paths.pop();
+            truncated = true;
+            child.kill();
+            break;
+          }
+        }
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    child.once("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      if (truncated || code === 0) {
+        resolve({ paths, truncated });
+      } else {
+        reject(new Error(`git ls-tree failed${signal ? ` (${signal})` : ` (${code})`}: ${stderr.trim()}`));
+      }
+    });
+  });
 }
 
 export interface TreePathCommit {

@@ -4,6 +4,7 @@ import { repoGitDir, treePathCommits, type TreePathCommit } from "@forge/git";
 import { Markdown } from "@/components/Markdown";
 import { highlightCode, langFor } from "@/server/highlight";
 import { CopyButton } from "@/components/CopyButton";
+import { FileFinder } from "@/components/FileFinder";
 import {
   ChevronDown, ChevronRight, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
   FileJson2, FileText, FileVideo, Folder, GitBranch,
@@ -73,6 +74,7 @@ export default async function CodePage({ params, searchParams }: PageProps) {
       <section className="min-w-0">
         <div className="code-toolbar">
           <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} path={treePath} />
+          <FileFinder org={org} repo={repo} branch={branch} />
           {branches.length > 1 && (
             <a href={`/${org}/${repo}/branches`} className="code-toolbar-link">{branches.length} branches</a>
           )}
