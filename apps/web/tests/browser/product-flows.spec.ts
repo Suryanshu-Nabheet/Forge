@@ -61,6 +61,12 @@ test.describe("Forge browser product flows", () => {
     await page.locator(".code-menu > summary").click();
     await expect(page.getByLabel("HTTPS clone URL")).toHaveValue(new RegExp(`/git/${org}/${repo}\\.git$`));
 
+    await page.goto(`/${org}/${repo}/commits`);
+    await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();
+    await expect(page.locator(".commit-list-row")).toContainText("Seed browser search content");
+    await page.goto(`/${org}/${repo}/branches`);
+    await expect(page.locator(".branch-list-row")).toContainText("main");
+
     await page.goto("/settings");
     await page.getByRole("button", { name: "Enable 2FA" }).click();
     const twoFactorSection = page.getByRole("heading", { name: "Two-factor authentication" }).locator("xpath=..");
@@ -118,6 +124,10 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Create intent" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
     await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
+
+    await page.goto(`/${org}/${repo}/issues`);
+    await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
+    await expect(page.locator(".intent-status-pill")).toHaveText("Open");
 
     await page.goto(`/${org}/${repo}/settings`);
     await page.getByLabel("Protected branch names, separated by commas").fill("main, release");
@@ -223,6 +233,12 @@ test.describe("Forge browser product flows", () => {
     const pullsWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(pullsWidth.document, `pull request list overflow at ${pullsWidth.viewport}px`)
       .toBeLessThanOrEqual(pullsWidth.viewport + 1);
+
+    for (const route of ["commits", "branches", "issues"]) {
+      await page.goto(`/${org}/${repo}/${route}`);
+      const width = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+      expect(width.document, `${route} overflow at ${width.viewport}px`).toBeLessThanOrEqual(width.viewport + 1);
+    }
   });
 });
 

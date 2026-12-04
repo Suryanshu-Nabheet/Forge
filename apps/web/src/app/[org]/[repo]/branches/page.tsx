@@ -7,6 +7,7 @@ import { db, branches } from "@forge/db";
 import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { DeleteBranchButton } from "@/components/DeleteBranchButton";
+import { ArrowRight, Clock3, GitBranch, GitCompareArrows } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -24,36 +25,58 @@ export default async function BranchesPage({ params }: { params: Promise<{ org: 
     .orderBy(branches.name);
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-lg font-semibold">Branches</h1>
-        <span className="text-xs text-[var(--text-faint)]">{rows.length} branch{rows.length === 1 ? "" : "es"}</span>
-      </div>
+    <div className="branch-page">
+      <header className="page-heading branch-heading">
+        <div>
+          <h1>Branches</h1>
+          <p>{rows.length} {rows.length === 1 ? "branch" : "branches"} in this repository</p>
+        </div>
+        <Link href={`/${org}/${repo}`} className="btn"><GitBranch size={14} aria-hidden="true" />Browse code</Link>
+      </header>
 
       {rows.length === 0 ? (
-        <div className="card p-8 text-center text-[var(--text-dim)] text-[13px]">No branches yet.</div>
+        <div className="branch-empty card">
+          <span className="branch-empty-icon"><GitBranch size={22} aria-hidden="true" /></span>
+          <h2>No branches yet</h2>
+          <p>Push your first commit to create the default branch, or push another branch to start a comparison.</p>
+        </div>
       ) : (
-        <div className="card divide-y">
-          {rows.map((b) => (
-            <div key={b.name} className="px-4 py-3 flex items-center gap-3 flex-wrap">
-              <span className="mono text-[13px]">
-                {b.isDefault && <span className="text-[var(--accent)] mr-1">●</span>}
-                <Link href={`/${org}/${repo}?ref=${encodeURIComponent(b.name)}`}>{b.name}</Link>
-              </span>
-              <span className="mono text-xs text-[var(--text-faint)]">{b.commitSha.slice(0, 7)}</span>
-              <span className="text-xs text-[var(--text-faint)]">{new Date(b.updatedAt).toLocaleString()}</span>
-              <span className="flex-1" />
-              {!b.isDefault && (
-                <>
-                  <Link href={`/${org}/${repo}/compare?range=${encodeURIComponent(`${info.defaultBranch}...${b.name}`)}`}
-                    className="btn px-2 py-0.5 text-xs">Compare</Link>
-                  {canWrite && <DeleteBranchButton org={org} repo={repo} branch={b.name} />}
-                </>
-              )}
+        <div className="branch-list card" role="list" aria-label="Repository branches">
+          <div className="branch-list-heading" aria-hidden="true"><span>Branch</span><span>Last commit</span><span>Updated</span><span /></div>
+          {rows.map((branch) => (
+            <div key={branch.name} className="branch-list-row" role="listitem">
+              <div className="branch-list-name">
+                <span className={`branch-list-icon ${branch.isDefault ? "is-default" : ""}`}><GitBranch size={16} aria-hidden="true" /></span>
+                <Link href={`/${org}/${repo}?ref=${encodeURIComponent(branch.name)}`} className="branch-name-link">{branch.name}</Link>
+                {branch.isDefault && <span className="branch-default-badge">Default</span>}
+              </div>
+              <Link href={`/${org}/${repo}/commits/${branch.commitSha}`} className="branch-list-sha" title={`View commit ${branch.commitSha}`}>
+                {branch.commitSha.slice(0, 7)}<ArrowRight size={12} aria-hidden="true" />
+              </Link>
+              <span className="branch-list-updated"><Clock3 size={12} aria-hidden="true" /><time dateTime={branch.updatedAt.toISOString()} title={branch.updatedAt.toLocaleString()}>{timeAgo(branch.updatedAt)}</time></span>
+              <div className="branch-list-actions">
+                {!branch.isDefault && (
+                  <>
+                    <Link href={`/${org}/${repo}/compare?range=${encodeURIComponent(`${info.defaultBranch}...${branch.name}`)}`} className="btn branch-compare">
+                      <GitCompareArrows size={13} aria-hidden="true" /><span>Compare</span>
+                    </Link>
+                    {canWrite && <DeleteBranchButton org={org} repo={repo} branch={branch.name} />}
+                  </>
+                )}
+              </div>
             </div>
           ))}
         </div>
       )}
     </div>
   );
+}
+
+function timeAgo(date: Date): string {
+  const seconds = Math.max(1, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
