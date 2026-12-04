@@ -13,6 +13,16 @@ export async function revParse(gitDir: string, rev: string): Promise<string | nu
   }
 }
 
+/** Object kind for a resolved Git object, or null when it cannot be read. */
+export async function catFileType(gitDir: string, sha: string): Promise<"blob" | "tree" | "commit" | "tag" | null> {
+  try {
+    const type = (await gitIn(gitDir, ["cat-file", "-t", sha])).trim();
+    return type === "blob" || type === "tree" || type === "commit" || type === "tag" ? type : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function listBranches(gitDir: string): Promise<string[]> {
   try {
     const out = await gitIn(gitDir, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
@@ -60,6 +70,41 @@ export async function lsTree(gitDir: string, sha: string, treePath: string): Pro
       };
     })
     .filter((e) => !treePath || !e.path.includes("/"));
+}
+
+export interface TreePathCommit {
+  sha: string;
+  authorName: string;
+  committedAt: string;
+  message: string;
+  paths: string[];
+}
+
+/** Recent commits and changed paths for a tree, newest first. */
+export async function treePathCommits(gitDir: string, sha: string, treePath = ""): Promise<TreePathCommit[]> {
+  const out = await gitIn(gitDir, [
+    "log",
+    "--format=%x1e%H%x1f%an%x1f%cI%x1f%s",
+    "--name-only",
+    "-z",
+    "--max-count=100",
+    sha,
+    ...(treePath ? ["--", `${treePath}/`] : []),
+  ]);
+
+  return out.split("\x1e").flatMap((block) => {
+    if (!block) return [];
+    const parts = block.split("\0");
+    const fields = (parts[0] ?? "").trim().split("\x1f");
+    if (fields.length < 4 || !fields[0]) return [];
+    return [{
+      sha: fields[0]!,
+      authorName: fields[1] ?? "",
+      committedAt: fields[2] ?? "",
+      message: fields[3] ?? "",
+      paths: parts.slice(1).map((entry) => entry.replace(/^\r?\n/, "")).filter(Boolean),
+    }];
+  });
 }
 
 export async function catFileText(gitDir: string, sha: string, maxBytes = 1024 * 1024): Promise<string | null> {

@@ -1,11 +1,11 @@
 import { findVisibleRepo } from "@/server/authz";
 import { listBranchesDb, resolveBranchSha, repoTree, repoBlob, repoCommits } from "@/server/api";
-import { repoGitDir } from "@forge/git";
+import { repoGitDir, treePathCommits, type TreePathCommit } from "@forge/git";
 import { Markdown } from "@/components/Markdown";
 import { highlightCode, langFor } from "@/server/highlight";
 import { CopyButton } from "@/components/CopyButton";
 import {
-  ChevronDown, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
+  ChevronDown, ChevronRight, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
   FileJson2, FileText, FileVideo, Folder, GitBranch,
   GitCommitHorizontal, GitPullRequest, History, LockKeyhole, Globe2,
 } from "lucide-react";
@@ -34,6 +34,20 @@ export default async function CodePage({ params, searchParams }: PageProps) {
   const isFile = fileBlob !== null;
   const entries = !isFile && sha ? await repoTree(gitDir, sha, treePath) : [];
   const commits = sha ? await repoCommits(gitDir, sha, 10) : [];
+  const pathCommits = !isFile && sha && entries.length > 0 ? await treePathCommits(gitDir, sha, treePath) : [];
+  const entryNames = new Set(entries.map((entry) => entry.path));
+  const latestCommitByEntry = new Map<string, TreePathCommit>();
+  for (const commit of pathCommits) {
+    for (const changedPath of commit.paths) {
+      const relativePath = treePath && changedPath.startsWith(`${treePath}/`)
+        ? changedPath.slice(treePath.length + 1)
+        : changedPath;
+      const entryName = relativePath.split("/")[0];
+      if (entryName && entryNames.has(entryName) && !latestCommitByEntry.has(entryName)) {
+        latestCommitByEntry.set(entryName, commit);
+      }
+    }
+  }
   const blob = fileBlob;
 
   // Syntax-highlight plain text files in the viewer.
@@ -58,13 +72,15 @@ export default async function CodePage({ params, searchParams }: PageProps) {
       {/* left: branch + tree */}
       <section className="min-w-0">
         <div className="code-toolbar">
-          <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} />
+          <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} path={treePath} />
           {branches.length > 1 && (
             <a href={`/${org}/${repo}/branches`} className="code-toolbar-link">{branches.length} branches</a>
           )}
           <div className="flex-1" />
           <CloneControl url={cloneBase() + "/git/" + org + "/" + repo + ".git"} />
         </div>
+
+        {treePath && <RepoBreadcrumb org={org} repo={repo} branch={branch} path={treePath} />}
 
         {isFile && blob ? (
           <FileView org={org} repo={repo} branch={branch} sha={sha} path={treePath} blob={blob} highlighted={highlighted} />
@@ -74,7 +90,8 @@ export default async function CodePage({ params, searchParams }: PageProps) {
             {(entries.length > 0 || treePath) && (
               <div className="file-tree-heading" aria-hidden="true">
                 <span>Name</span>
-                <span>Size</span>
+                <span>Latest commit</span>
+                <span>Updated</span>
               </div>
             )}
             {entries.length === 0 && !treePath && (
@@ -95,8 +112,22 @@ export default async function CodePage({ params, searchParams }: PageProps) {
               <div className="file-tree" role="list">
                 {treePath && <UpDir org={org} repo={repo} branch={branch} treePath={treePath} />}
                 {entries.map((e) => (
-                  <TreeRow key={e.path} org={org} repo={repo} branch={branch} entry={e} treePath={treePath} />
+                  <TreeRow
+                    key={e.path}
+                    org={org}
+                    repo={repo}
+                    branch={branch}
+                    entry={e}
+                    treePath={treePath}
+                    lastCommit={latestCommitByEntry.get(e.path) ?? null}
+                  />
                 ))}
+              </div>
+            )}
+            {treePath && entries.length === 0 && (
+              <div className="file-tree-unavailable" role="status">
+                <strong>No files found at this path on {branch}.</strong>
+                <a href={`/${org}/${repo}?ref=${encodeURIComponent(branch)}`}>Browse the repository root</a>
               </div>
             )}
           </section>
@@ -192,7 +223,7 @@ function CloneControl({ url }: { url: string }) {
   );
 }
 
-function BranchSwitcher({ org, repo, branch, branches }: { org: string; repo: string; branch: string; branches: string[] }) {
+function BranchSwitcher({ org, repo, branch, branches, path }: { org: string; repo: string; branch: string; branches: string[]; path: string }) {
   return (
     <form action={`/${org}/${repo}`} method="get" className="flex items-center gap-2">
       <label className="text-xs text-[var(--text-faint)] inline-flex items-center gap-1.5"><GitBranch size={14} aria-hidden="true" />Branch</label>
@@ -201,8 +232,34 @@ function BranchSwitcher({ org, repo, branch, branches }: { org: string; repo: st
           <option key={b} value={b}>{b}</option>
         ))}
       </select>
+      {path && <input type="hidden" name="path" value={path} />}
       <button type="submit" className="btn px-2 py-1 text-xs">Go</button>
     </form>
+  );
+}
+
+function RepoBreadcrumb({ org, repo, branch, path }: {
+  org: string; repo: string; branch: string; path: string;
+}) {
+  const segments = path.split("/").filter(Boolean);
+  let currentPath = "";
+  return (
+    <nav className="file-breadcrumb" aria-label="File path">
+      <a href={`/${org}/${repo}?ref=${encodeURIComponent(branch)}`}>Code</a>
+      {segments.map((segment, index) => {
+        currentPath = currentPath ? `${currentPath}/${segment}` : segment;
+        const isCurrent = index === segments.length - 1;
+        const href = `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(currentPath)}`;
+        return (
+          <span className="file-breadcrumb-segment" key={currentPath}>
+            <ChevronRight size={13} aria-hidden="true" />
+            {isCurrent
+              ? <span aria-current="page">{segment}</span>
+              : <a href={href}>{segment}</a>}
+          </span>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -215,13 +272,14 @@ function UpDir({ org, repo, branch, treePath }: { org: string; repo: string; bra
         <ChevronUp size={15} aria-hidden="true" className="tree-icon" />
         <a href={href} className="mono">..</a>
       </div>
-      <span className="file-tree-size mono">—</span>
+      <span className="file-tree-commit">Parent directory</span>
+      <span className="file-tree-date">—</span>
     </div>
   );
 }
 
-function TreeRow({ org, repo, branch, entry, treePath }: {
-  org: string; repo: string; branch: string; entry: { path: string; type: string; size?: number }; treePath: string;
+function TreeRow({ org, repo, branch, entry, treePath, lastCommit }: {
+  org: string; repo: string; branch: string; entry: { path: string; type: string }; treePath: string; lastCommit: TreePathCommit | null;
 }) {
   const name = entry.path;
   const isTree = entry.type === "tree";
@@ -233,11 +291,31 @@ function TreeRow({ org, repo, branch, entry, treePath }: {
         <TreeEntryIcon path={name} isDirectory={isTree} />
         <a href={href}>{name}</a>
       </div>
-      <span className="file-tree-size mono">
-        {entry.size === undefined ? "—" : entry.size > 1024 ? `${Math.round(entry.size / 1024)} KB` : `${entry.size} B`}
-      </span>
+      {lastCommit ? (
+        <a className="file-tree-commit" href={`/${org}/${repo}/commits/${lastCommit.sha}`} title={`${lastCommit.message} by ${lastCommit.authorName}`}>
+          {lastCommit.message || "(no commit message)"}
+        </a>
+      ) : <span className="file-tree-commit">—</span>}
+      {lastCommit ? (
+        <time className="file-tree-date" dateTime={lastCommit.committedAt} title={lastCommit.committedAt}>
+          {formatRelativeCommitDate(lastCommit.committedAt)}
+        </time>
+      ) : <span className="file-tree-date">—</span>}
     </div>
   );
+}
+
+function formatRelativeCommitDate(iso: string): string {
+  const committed = new Date(iso);
+  if (Number.isNaN(committed.getTime())) return "unknown";
+  const minutes = Math.max(0, Math.floor((Date.now() - committed.getTime()) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(committed);
 }
 
 function TreeEntryIcon({ path, isDirectory }: { path: string; isDirectory: boolean }) {

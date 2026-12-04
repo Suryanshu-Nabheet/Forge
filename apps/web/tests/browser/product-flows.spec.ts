@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -62,8 +62,13 @@ test.describe("Forge browser product flows", () => {
     await seedDefaultBranch();
     await page.goto(`/${org}/${repo}`);
     await expect(page.getByText("search-target.txt")).toBeVisible();
-    await expect(page.locator(".latest-commit-summary")).toContainText("Seed browser search content");
+    await expect(page.locator(".latest-commit-summary")).toContainText("Add browser project overview");
     await expect(page.getByRole("link", { name: "History" })).toHaveAttribute("href", `/${org}/${repo}/commits`);
+    const searchTargetRow = page.locator(".file-tree-row").filter({ hasText: "search-target.txt" });
+    await expect(searchTargetRow.locator(".file-tree-commit")).toHaveText("Seed browser search content");
+    await expect(searchTargetRow.locator(".file-tree-date")).toHaveCount(1);
+    await expect(page.locator(".file-tree-row").filter({ hasText: "src" }).locator(".file-tree-commit"))
+      .toHaveText("Seed browser search content");
     const commitAndFilePositions = await page.locator(".latest-commit-summary").evaluate((summary) => ({
       summaryTop: summary.getBoundingClientRect().top,
       fileTop: document.querySelector(".file-tree-row")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
@@ -74,9 +79,13 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto(`/${org}/${repo}/commits`);
     await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();
-    await expect(page.locator(".commit-list-row")).toContainText("Seed browser search content");
+    await expect(page.locator(".commit-list-row").filter({ hasText: "Seed browser search content" })).toBeVisible();
     await page.goto(`/${org}/${repo}/branches`);
     await expect(page.locator(".branch-list-row")).toContainText("main");
+    await page.goto(`/${org}/${repo}?ref=main&path=src`);
+    await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
+    await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" }).locator(".file-tree-commit"))
+      .toHaveText("Seed browser search content");
 
     await page.goto("/settings");
     await page.getByRole("button", { name: "Enable 2FA" }).click();
@@ -223,6 +232,12 @@ test.describe("Forge browser product flows", () => {
   test("opens a pull request, approves it as a reviewer, and merges it", async ({ page, browser }) => {
     await signIn(page, owner);
     await pushFeatureBranch();
+
+    await page.goto(`/${org}/${repo}?ref=main&path=src`);
+    await page.locator('select[name="ref"]').selectOption("feature-browser");
+    await page.getByRole("button", { name: "Go" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
+    await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
 
     reviewerContext = await browser.newContext({ baseURL });
     const reviewerPage = await reviewerContext.newPage();
@@ -372,8 +387,13 @@ async function seedDefaultBranch(): Promise<void> {
   workDir = await mkdtemp(path.join(tmpdir(), "forge-browser-git-"));
   await exec("git", ["clone", `${baseURL}/git/${org}/${repo}.git`, workDir]);
   await writeFile(path.join(workDir, "search-target.txt"), `${sentinel}\nA stable browser test result for semantic search.\n`);
+  await mkdir(path.join(workDir, "src"), { recursive: true });
+  await writeFile(path.join(workDir, "src", "engine.ts"), "export const browserFixture = true;\n");
   await exec("git", ["-C", workDir, "add", "."]);
   await exec("git", ["-C", workDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Seed browser search content"]);
+  await writeFile(path.join(workDir, "README.md"), "# Browser fixture\n\nA repository for browser coverage.\n");
+  await exec("git", ["-C", workDir, "add", "README.md"]);
+  await exec("git", ["-C", workDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Add browser project overview"]);
   await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:main"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
 }
 

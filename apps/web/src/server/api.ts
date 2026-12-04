@@ -14,7 +14,7 @@ import type {
   WebhookSummary, WebhookDeliverySummary, WebhookEventName,
 } from "@forge/shared";
 import {
-  repoGitDir, lsTree, catFileText, isBinary, revParse, revListCommits,
+  repoGitDir, lsTree, catFileText, catFileType, isBinary, revParse, revListCommits,
   diffCommits, defaultBranch, commitInfo,
 } from "@forge/git";
 
@@ -212,6 +212,7 @@ export async function repoTree(gitDir: string, sha: string, path: string): Promi
 export async function repoBlob(gitDir: string, sha: string, path: string): Promise<{ content: string | null; isBinary: boolean } | null> {
   const blobSha = await revParse(gitDir, `${sha}:${path}`);
   if (!blobSha) return null;
+  if (await catFileType(gitDir, blobSha) !== "blob") return null;
   const binary = await isBinary(gitDir, blobSha);
   if (binary) return { content: null, isBinary: true };
   const content = await catFileText(gitDir, blobSha);
