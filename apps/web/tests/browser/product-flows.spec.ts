@@ -224,7 +224,20 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto(`/${org}/${repo}/pulls/new?base=main&head=feature-browser`);
     await expect(page.locator("select").nth(1)).toHaveValue("feature-browser");
+    await expect(page.getByRole("link", { name: /Review branch comparison/ })).toBeVisible();
     await page.getByPlaceholder("Merge feature X into main").fill("Browser pull request");
+    const newPrEndpoint = `**/api/${org}/${repo}/pulls/new`;
+    await page.route(newPrEndpoint, async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Temporary pull request failure." }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Create pull request" }).click();
+    await expect(page.locator(".new-pr-error")).toHaveText("Temporary pull request failure.");
+    await expect(page.getByLabel("Title")).toHaveValue("Browser pull request");
+    await page.unroute(newPrEndpoint);
     await page.getByRole("button", { name: "Create pull request" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
 
@@ -304,7 +317,7 @@ test.describe("Forge browser product flows", () => {
     expect(pullsWidth.document, `pull request list overflow at ${pullsWidth.viewport}px`)
       .toBeLessThanOrEqual(pullsWidth.viewport + 1);
 
-    for (const route of ["commits", "branches", "issues", "issues/new", "issues/1"]) {
+    for (const route of ["commits", "branches", "issues", "issues/new", "issues/1", "pulls/new"]) {
       await page.goto(`/${org}/${repo}/${route}`);
       const width = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
       expect(width.document, `${route} overflow at ${width.viewport}px`).toBeLessThanOrEqual(width.viewport + 1);
