@@ -1278,3 +1278,78 @@ body {
   .new-intent-submit-row .btn { width: 100%; }
   .new-intent-tips { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Issue detail and discussion */
+.intent-detail-layout { width: min(100%, 1040px); margin-inline: auto; align-items: start; }
+.intent-detail-header { display: grid; gap: 10px; margin-bottom: 17px; }
+.intent-detail-back { display: flex; align-items: center; gap: 6px; width: fit-content; color: var(--text-faint); font-size: 9px; text-decoration: none; }
+.intent-detail-back:hover { color: var(--accent); text-decoration: none; }
+.intent-detail-title-row { display: flex; min-width: 0; align-items: baseline; gap: 10px; }
+.intent-detail-title-row h1 { overflow-wrap: anywhere; color: var(--text); font-size: 21px; font-weight: 690; letter-spacing: -.025em; line-height: 1.3; }
+.intent-detail-title-row > span { flex: none; color: var(--text-faint); font: 12px var(--font-mono); }
+.intent-detail-opened { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.intent-detail-opened .intent-status-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; }
+.intent-detail-kind { padding: 3px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); font-size: 9px; }
+.intent-detail-author { color: var(--text-faint); font-size: 9px; }
+.intent-detail-author a { color: var(--text-dim); font-weight: 620; text-decoration: none; }
+.intent-detail-author a:hover { color: var(--accent); text-decoration: underline; }
+.intent-detail-context { display: flex; flex-wrap: wrap; gap: 6px; }
+.intent-detail-context > span, .intent-detail-context > a { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-dim); font-size: 8px; text-decoration: none; }
+.intent-detail-context > span svg, .intent-detail-context > a svg { flex: none; color: var(--accent); }
+.intent-detail-context code { overflow: hidden; color: var(--text-dim); font: 8px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.intent-detail-context > a:hover { border-color: var(--accent); color: var(--accent); }
+.intent-detail-assignees { color: var(--text-faint); font-size: 9px; }
+.intent-detail-assignees a { color: var(--accent); text-decoration: none; }
+.intent-detail-assignees a:hover { text-decoration: underline; }
+.intent-description-card { overflow: hidden; margin-bottom: 16px; }
+.intent-description-heading { display: flex; align-items: center; gap: 6px; min-height: 37px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-faint); font-size: 8px; }
+.intent-description-heading > span:first-child { color: var(--text-dim); font-weight: 650; }
+.intent-description-body { min-height: 56px; padding: 12px; color: var(--text); font-size: 10px; line-height: 1.65; overflow-wrap: anywhere; }
+.intent-discussion { display: grid; gap: 10px; margin-top: 18px; }
+.intent-discussion-heading { display: flex; align-items: center; gap: 8px; }
+.intent-discussion-heading-icon { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--accent); }
+.intent-discussion-heading h2 { color: var(--text); font-size: 12px; font-weight: 680; }
+.intent-discussion-heading > span { color: var(--text-faint); font-size: 9px; }
+.intent-discussion-empty { display: flex; align-items: center; gap: 8px; padding: 12px; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--text-faint); }
+.intent-discussion-empty svg { flex: none; color: var(--text-dim); }
+.intent-discussion-empty p { font-size: 9px; line-height: 1.45; }
+.intent-discussion-threads { display: grid; gap: 9px; }
+.intent-comment { min-width: 0; padding: 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); }
+.intent-comment-header { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.intent-comment-avatar { display: grid; width: 23px; height: 23px; flex: none; place-items: center; border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border)); border-radius: 50%; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--accent); font-size: 9px; font-weight: 700; }
+.intent-comment-author-line { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 5px; color: var(--text-faint); font-size: 8px; }
+.intent-comment-author-line a, .intent-comment-author-line strong { color: var(--text-dim); font-size: 9px; font-weight: 650; text-decoration: none; }
+.intent-comment-author-line a:hover { color: var(--accent); text-decoration: underline; }
+.intent-comment-author-line time { color: var(--text-faint); }
+.intent-comment-body { margin: 8px 0 0 30px; color: var(--text); font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
+.intent-comment-body pre { max-width: 100%; overflow-x: auto; }
+.intent-comment-replies { display: grid; gap: 10px; margin: 10px 0 0 30px; padding: 2px 0 2px 10px; border-left: 2px solid var(--border-strong); }
+.intent-comment-reply { min-width: 0; }
+.intent-comment-reply .intent-comment-body { margin-left: 30px; }
+.intent-reply-trigger { display: inline-flex; align-items: center; gap: 5px; margin: 8px 0 0 29px; padding: 3px 5px; border: 0; border-radius: 5px; background: transparent; color: var(--text-faint); cursor: pointer; font-size: 8px; }
+.intent-reply-trigger:hover { background: var(--bg-hover); color: var(--accent); }
+.intent-comment-composer { display: grid; gap: 7px; padding: 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); }
+.intent-comment-composer.is-reply { margin: 8px 0 0 29px; padding: 9px; }
+.intent-comment-composer > label { color: var(--text-dim); font-size: 9px; font-weight: 640; }
+.intent-comment-composer textarea.input { min-width: 0; resize: vertical; font-size: 9px; line-height: 1.55; }
+.intent-comment-composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.intent-comment-composer-footer > span { color: var(--text-faint); font-size: 8px; }
+.intent-comment-composer-footer > div { display: flex; align-items: center; gap: 6px; }
+.intent-comment-composer-footer .btn { display: inline-flex; align-items: center; gap: 5px; min-height: 29px; padding: 0 8px; font-size: 8px; }
+.intent-comment-composer-footer .btn:disabled { cursor: not-allowed; opacity: .55; }
+.intent-comment-error { color: var(--red); font-size: 8px; }
+.intent-discussion-permission { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); color: var(--text-faint); }
+.intent-discussion-permission > svg { flex: none; color: var(--text-dim); }
+.intent-discussion-permission p { flex: 1; font-size: 8px; }
+.intent-discussion-permission .btn { min-height: 28px; font-size: 8px; }
+@media (max-width: 600px) {
+  .intent-detail-layout { gap: 12px; }
+  .intent-detail-header { gap: 8px; }
+  .intent-detail-title-row h1 { font-size: 18px; }
+  .intent-comment-body { margin-left: 0; }
+  .intent-comment-replies { margin-left: 10px; padding-left: 8px; }
+  .intent-comment-reply .intent-comment-body { margin-left: 0; }
+  .intent-comment-composer.is-reply, .intent-reply-trigger { margin-left: 10px; }
+  .intent-comment-composer-footer { align-items: flex-start; flex-direction: column; }
+  .intent-comment-composer-footer > div { width: 100%; justify-content: flex-end; }
+}

@@ -168,6 +168,17 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Create issue" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
     await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
+    await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+    await expect(page.locator(".intent-detail-author")).toContainText("Opened by");
+    await expect(page.locator(".intent-detail-author")).toContainText("Browser Owner");
+    await page.getByLabel("Write a comment").fill("Browser issue discussion comment.");
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    const issueComment = page.locator(".intent-comment").filter({ hasText: "Browser issue discussion comment." });
+    await expect(issueComment).toBeVisible();
+    await issueComment.getByRole("button", { name: "Reply" }).click();
+    await page.getByLabel("Write a reply").fill("Browser issue discussion reply.");
+    await page.getByRole("button", { name: "Post reply" }).click();
+    await expect(page.getByText("Browser issue discussion reply.", { exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/issues`);
     await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
@@ -175,9 +186,11 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-    await expect(page.locator(".inbox-notification-row")).toContainText("Browser-created issue");
+    const issueNotifications = page.locator(".inbox-notification-row").filter({ hasText: "Browser-created issue" });
+    await expect(issueNotifications).toHaveCount(3);
+    await expect(issueNotifications.first()).toContainText("Browser-created issue");
     await page.getByRole("button", { name: "Unread" }).click();
-    await expect(page.locator(".inbox-notification-row")).toContainText("Browser-created issue");
+    await expect(issueNotifications).toHaveCount(3);
     await page.getByRole("button", { name: "Mark all read" }).click();
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
 
@@ -188,6 +201,9 @@ test.describe("Forge browser product flows", () => {
 
     const logout = await page.context().request.post(`${baseURL}/api/auth/logout`);
     expect(logout.ok()).toBe(true);
+    await page.goto(`/${org}/${repo}/issues/1`);
+    await expect(page.getByRole("link", { name: "Sign in to comment" })).toBeVisible();
+    await expect(page.getByLabel("Write a comment")).toHaveCount(0);
     await page.goto("/new");
     await expect(page.getByText("Sign in to create a repository.")).toBeVisible();
     await expect(page.getByRole("main").getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login?next=%2Fnew");
@@ -288,7 +304,7 @@ test.describe("Forge browser product flows", () => {
     expect(pullsWidth.document, `pull request list overflow at ${pullsWidth.viewport}px`)
       .toBeLessThanOrEqual(pullsWidth.viewport + 1);
 
-    for (const route of ["commits", "branches", "issues"]) {
+    for (const route of ["commits", "branches", "issues", "issues/new", "issues/1"]) {
       await page.goto(`/${org}/${repo}/${route}`);
       const width = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
       expect(width.document, `${route} overflow at ${width.viewport}px`).toBeLessThanOrEqual(width.viewport + 1);

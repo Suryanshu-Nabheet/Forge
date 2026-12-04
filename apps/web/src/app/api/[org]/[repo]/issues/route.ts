@@ -50,6 +50,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
           title,
           description: body.description ?? null,
           kind,
+          authorId: user.id,
           labels,
           triageMode,
         })

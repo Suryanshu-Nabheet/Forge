@@ -6,6 +6,8 @@ import { eq } from "drizzle-orm";
 import { PlanActionsClient } from "@/components/PlanActionsClient";
 import { IntentSidebar } from "@/components/IntentSidebar";
 import { IntentDiscussion, type IntentComment } from "@/components/IntentDiscussion";
+import { Markdown } from "@/components/Markdown";
+import { CircleDot, GitBranch, GitPullRequest, Sparkles } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,9 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
   const links = await intentLinksFor(intent.id);
   const user = await currentUser();
   const canEdit = user ? await canWriteRepo(info.orgId, user.id) : false;
+  const author = intent.authorId
+    ? (await db.select({ handle: users.handle, name: users.name }).from(users).where(eq(users.id, intent.authorId)).limit(1))[0]
+    : undefined;
   const assigneeRows = await db
     .select({ handle: users.handle })
     .from(intentAssignees)
@@ -46,31 +51,43 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
   const linkedPrRow = intent.linkedPrId
     ? (await db.select().from(pullRequests).where(eq(pullRequests.id, intent.linkedPrId)).limit(1))[0]
     : null;
+  const createdAt = intent.createdAt.toISOString();
+  const createdAtLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(intent.createdAt);
 
   return (
-    <div className="max-w-4xl grid grid-cols-1 lg:grid-cols-3 gap-5">
+    <div className="intent-detail-layout max-w-5xl grid grid-cols-1 lg:grid-cols-3 gap-5">
       <div className="lg:col-span-2">
-      <div className="flex items-baseline gap-3 mb-1">
-        <h1 className="text-lg font-semibold">{intent.title}</h1>
-        <span className="text-[var(--text-faint)]">#{intent.number}</span>
-      </div>
-      {assigneeHandles.length > 0 && (
-        <div className="text-[12px] text-[var(--text-faint)] mb-1">
-          assigned to {assigneeHandles.map((h) => (
-            <a key={h} href={`/u/${h}`} className="text-[var(--accent)] hover:underline">{h}</a>
-          )).reduce<React.ReactNode[]>((acc, el, i) => [...acc, i > 0 ? ", " : "", el], [])}
+      <header className="intent-detail-header">
+        <a className="intent-detail-back" href={`/${org}/${repo}/issues`}>Issues <span aria-hidden="true">/</span> #{intent.number}</a>
+        <div className="intent-detail-title-row">
+          <h1>{intent.title}</h1>
+          <span>#{intent.number}</span>
         </div>
-      )}
-      <div className="text-[13px] text-[var(--text-dim)] mb-4">
-        {intent.status} · {intent.kind} · {intent.triageMode === null ? "triage source not recorded" : intent.triageMode === "none" ? "triage unavailable" : `${intent.triageMode} triage`} · branch {intent.branchName ?? "—"}
-        {linkedPrRow && (
-          <> · <a className="text-[var(--accent)]" href={`/${org}/${repo}/pulls/${linkedPrRow.number}`}>PR #{linkedPrRow.number}</a></>
+        <div className="intent-detail-opened">
+          <span className={`intent-status-pill status-${intent.status}`}><CircleDot size={12} aria-hidden="true" />{statusLabel(intent.status)}</span>
+          <span className="intent-detail-kind">{kindLabel(intent.kind)}</span>
+          <span className="intent-detail-author">Opened by {author?.handle
+            ? <a href={`/u/${author.handle}`}>{author.name || `@${author.handle}`}</a>
+            : <strong>Deleted user</strong>} on <time dateTime={createdAt}>{createdAtLabel}</time></span>
+        </div>
+        {(intent.branchName || linkedPrRow || intent.triageMode) && (
+          <div className="intent-detail-context">
+            {intent.branchName && <span><GitBranch size={12} aria-hidden="true" /><code>{intent.branchName}</code></span>}
+            {linkedPrRow && <a href={`/${org}/${repo}/pulls/${linkedPrRow.number}`}><GitPullRequest size={12} aria-hidden="true" />PR #{linkedPrRow.number}</a>}
+            {intent.triageMode && <span title="How Forge selected issue labels"><Sparkles size={12} aria-hidden="true" />{intent.triageMode === "heuristic" ? "Auto-labeled" : intent.triageMode === "manual" ? "Labels selected manually" : "No label suggestions"}</span>}
+          </div>
         )}
-      </div>
+        {assigneeHandles.length > 0 && (
+          <p className="intent-detail-assignees">Assigned to {assigneeHandles.map((handle, index) => (
+            <span key={handle}>{index > 0 && ", "}<a href={`/u/${handle}`}>@{handle}</a></span>
+          ))}</p>
+        )}
+      </header>
 
-      <div className="card p-4 mb-4 whitespace-pre-wrap text-[13px]">
-        {intent.description || "No description."}
-      </div>
+      <section className="intent-description-card card" aria-label="Issue description">
+        <div className="intent-description-heading"><span>{author?.name ?? author?.handle ?? "Deleted user"}</span><span>opened this {kindLabel(intent.kind).toLowerCase()}</span></div>
+        <Markdown text={intent.description || "No description was provided."} className="intent-description-body" />
+      </section>
 
       {/* AI plan */}
       <div className="mb-4">
@@ -134,7 +151,14 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
           ))}
         </div>
       )}
-        <IntentDiscussion org={org} repo={repo} number={intent.number} initial={intentComments} />
+        <IntentDiscussion
+          org={org}
+          repo={repo}
+          number={intent.number}
+          initial={intentComments}
+          canComment={canEdit}
+          signInHref={!user ? `/login?next=${encodeURIComponent(`/${org}/${repo}/issues/${num}`)}` : undefined}
+        />
       </div>
       {canEdit && (
         <aside className="lg:col-span-1 space-y-4">
@@ -158,4 +182,20 @@ function PlanActions({ org, repo, number, hasPlan, planState }: {
   org: string; repo: string; number: number; hasPlan: boolean; planState: string | null;
 }) {
   return <PlanActionsClient org={org} repo={repo} number={number} hasPlan={hasPlan} planState={planState} />;
+}
+
+function statusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    open: "Open",
+    in_progress: "In progress",
+    in_review: "In review",
+    merge_ready: "Ready to merge",
+    done: "Done",
+    closed: "Closed",
+  };
+  return labels[status] ?? status.replaceAll("_", " ");
+}
+
+function kindLabel(kind: string): string {
+  return kind === "spec" ? "Spec" : kind === "intent" ? "Intent" : "Issue";
 }
