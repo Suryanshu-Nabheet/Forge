@@ -1,7 +1,7 @@
 // Server-side data access for UI pages + REST API routes.
 // One module so both React server components and route handlers share logic.
 
-import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, lt, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@forge/db";
 import {
   users, organizations, repositories, branches, commits,
@@ -236,7 +236,57 @@ export async function repoCommits(gitDir: string, branchSha: string, limit = 30)
 
 // ---------- PRs ----------
 
-export async function listPrs(repoId: number, before?: number, limit = 30): Promise<PrSummary[]> {
+export interface NumberedListOptions {
+  before?: number;
+  after?: number;
+  limit?: number;
+  state?: "all" | "open" | "closed";
+  query?: string;
+}
+
+export interface NumberedListPage<T> {
+  items: T[];
+  counts: { all: number; open: number; closed: number };
+  hasOlder: boolean;
+  hasNewer: boolean;
+}
+
+export async function listPrsPage(repoId: number, options: NumberedListOptions = {}): Promise<NumberedListPage<PrSummary>> {
+  const query = options.query?.trim().slice(0, 100) ?? "";
+  const pattern = query ? `%${escapeLikeQuery(query)}%` : "";
+  const searchWhere = query ? or(
+    ilike(pullRequests.title, pattern),
+    ilike(users.handle, pattern),
+    ilike(users.name, pattern),
+    ilike(pullRequests.headBranch, pattern),
+    ilike(pullRequests.baseBranch, pattern),
+    ilike(pullRequests.reviewMode, pattern),
+    ilike(pullRequests.status, pattern),
+    sql`${pullRequests.number}::text ILIKE ${pattern}`,
+  ) : undefined;
+  const baseWhere = and(eq(pullRequests.repoId, repoId), searchWhere)!;
+  const allRows = await db
+    .select({
+      all: sql<number>`count(*)::int`,
+      open: sql<number>`count(*) FILTER (WHERE ${pullRequests.status} = 'open')::int`,
+      closed: sql<number>`count(*) FILTER (WHERE ${pullRequests.status} <> 'open')::int`,
+    })
+    .from(pullRequests)
+    .leftJoin(users, eq(users.id, pullRequests.authorId))
+    .where(baseWhere);
+  const counts = {
+    all: Number(allRows[0]?.all ?? 0),
+    open: Number(allRows[0]?.open ?? 0),
+    closed: Number(allRows[0]?.closed ?? 0),
+  };
+  const stateWhere = options.state === "open" ? eq(pullRequests.status, "open")
+    : options.state === "closed" ? notInArray(pullRequests.status, ["open"])
+      : undefined;
+  const cursorDirection = options.after !== undefined ? "newer" : options.before !== undefined ? "older" : "latest";
+  const cursorWhere = cursorDirection === "newer" ? gt(pullRequests.number, options.after!)
+    : cursorDirection === "older" ? lt(pullRequests.number, options.before!)
+      : undefined;
+  const limit = boundedListLimit(options.limit);
   const rows = await db
     .select({
       id: pullRequests.id,
@@ -256,17 +306,23 @@ export async function listPrs(repoId: number, before?: number, limit = 30): Prom
     })
     .from(pullRequests)
     .leftJoin(users, eq(users.id, pullRequests.authorId))
-    .where(before
-      ? and(eq(pullRequests.repoId, repoId), lt(pullRequests.number, before))
-      : eq(pullRequests.repoId, repoId))
-    .orderBy(desc(pullRequests.number))
-    .limit(limit);
-  return rows.map((r) => ({
+    .where(and(baseWhere, stateWhere, cursorWhere))
+    .orderBy(cursorDirection === "newer" ? asc(pullRequests.number) : desc(pullRequests.number))
+    .limit(limit + 1);
+  const hasExtra = rows.length > limit;
+  const selected = rows.slice(0, limit);
+  const items = (cursorDirection === "newer" ? selected.reverse() : selected).map((r) => ({
     ...r,
     authorHandle: r.authorHandle ?? "ghost",
     authorName: r.authorName ?? "Unknown",
     createdAt: r.createdAt.toISOString(),
   }));
+  return {
+    items,
+    counts,
+    hasOlder: cursorDirection === "newer" ? options.after !== undefined : hasExtra,
+    hasNewer: cursorDirection === "older" ? options.before !== undefined : cursorDirection === "newer" && hasExtra,
+  };
 }
 
 export async function getPr(repoId: number, number: number) {
@@ -390,7 +446,43 @@ export async function countPendingReviewRequests(userId: number): Promise<number
 
 // ---------- intents ----------
 
-export async function listIntents(repoId: number, before?: number, limit = 30): Promise<IntentSummary[]> {
+export async function listIntentsPage(repoId: number, options: NumberedListOptions = {}): Promise<NumberedListPage<IntentSummary>> {
+  const query = options.query?.trim().slice(0, 100) ?? "";
+  const pattern = query ? `%${escapeLikeQuery(query)}%` : "";
+  const searchWhere = query ? or(
+    ilike(intents.title, pattern),
+    ilike(users.handle, pattern),
+    ilike(intents.branchName, pattern),
+    ilike(intents.kind, pattern),
+    sql`${intents.number}::text ILIKE ${pattern}`,
+    sql`EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(${intents.labels}) AS issue_label(value)
+      WHERE issue_label.value ILIKE ${pattern}
+    )`,
+  ) : undefined;
+  const baseWhere = and(eq(intents.repoId, repoId), searchWhere)!;
+  const allRows = await db
+    .select({
+      all: sql<number>`count(*)::int`,
+      open: sql<number>`count(*) FILTER (WHERE ${intents.status} NOT IN ('done', 'closed'))::int`,
+      closed: sql<number>`count(*) FILTER (WHERE ${intents.status} IN ('done', 'closed'))::int`,
+    })
+    .from(intents)
+    .leftJoin(users, eq(users.id, intents.authorId))
+    .where(baseWhere);
+  const counts = {
+    all: Number(allRows[0]?.all ?? 0),
+    open: Number(allRows[0]?.open ?? 0),
+    closed: Number(allRows[0]?.closed ?? 0),
+  };
+  const stateWhere = options.state === "open" ? notInArray(intents.status, ["done", "closed"])
+    : options.state === "closed" ? inArray(intents.status, ["done", "closed"])
+      : undefined;
+  const cursorDirection = options.after !== undefined ? "newer" : options.before !== undefined ? "older" : "latest";
+  const cursorWhere = cursorDirection === "newer" ? gt(intents.number, options.after!)
+    : cursorDirection === "older" ? lt(intents.number, options.before!)
+      : undefined;
+  const limit = boundedListLimit(options.limit);
   const rows = await db
     .select({
       id: intents.id,
@@ -409,12 +501,12 @@ export async function listIntents(repoId: number, before?: number, limit = 30): 
     })
     .from(intents)
     .leftJoin(users, eq(users.id, intents.authorId))
-    .where(before
-      ? and(eq(intents.repoId, repoId), lt(intents.number, before))
-      : eq(intents.repoId, repoId))
-    .orderBy(desc(intents.number))
-    .limit(limit);
-  return rows.map((r) => ({
+    .where(and(baseWhere, stateWhere, cursorWhere))
+    .orderBy(cursorDirection === "newer" ? asc(intents.number) : desc(intents.number))
+    .limit(limit + 1);
+  const hasExtra = rows.length > limit;
+  const selected = rows.slice(0, limit);
+  const items = (cursorDirection === "newer" ? selected.reverse() : selected).map((r) => ({
     id: r.id,
     number: r.number,
     repoId: r.repoId,
@@ -429,6 +521,20 @@ export async function listIntents(repoId: number, before?: number, limit = 30): 
     hasPlan: r.planState === "ready",
     createdAt: r.createdAt.toISOString(),
   }));
+  return {
+    items,
+    counts,
+    hasOlder: cursorDirection === "newer" ? options.after !== undefined : hasExtra,
+    hasNewer: cursorDirection === "older" ? options.before !== undefined : cursorDirection === "newer" && hasExtra,
+  };
+}
+
+function escapeLikeQuery(query: string): string {
+  return query.replace(/[\\%_]/g, "\\$&");
+}
+
+function boundedListLimit(limit?: number): number {
+  return Number.isSafeInteger(limit) && limit! > 0 ? Math.min(limit!, 100) : 30;
 }
 
 export async function getIntent(repoId: number, number: number) {

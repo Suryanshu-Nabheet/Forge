@@ -1,5 +1,5 @@
 import { findVisibleRepo } from "@/server/authz";
-import { listIntents } from "@/server/api";
+import { listIntentsPage } from "@/server/api";
 import { ArrowRight, CheckCircle2, CircleDot, Clock3, GitBranch, Plus, Search, Sparkles, Tag } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -8,30 +8,26 @@ const PAGE_SIZE = 30;
 
 export default async function IssuesPage({ params, searchParams }: {
   params: Promise<{ org: string; repo: string }>;
-  searchParams: Promise<{ before?: string; state?: string; q?: string }>;
+  searchParams: Promise<{ before?: string; after?: string; state?: string; q?: string }>;
 }) {
   const { org, repo } = await params;
-  const { before, state, q } = await searchParams;
+  const { before, after, state, q } = await searchParams;
   const beforeNum = before && /^\d+$/.test(before) ? Number(before) : undefined;
+  const afterNum = after && /^\d+$/.test(after) ? Number(after) : undefined;
   const stateFilter = state === "open" || state === "closed" ? state : "all";
   const query = (q ?? "").trim().slice(0, 100);
   const info = await findVisibleRepo(org, repo);
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
-  const pageIntents = await listIntents(info.repoId, beforeNum, PAGE_SIZE);
+  const page = await listIntentsPage(info.repoId, { before: beforeNum, after: afterNum, state: stateFilter, query, limit: PAGE_SIZE });
+  const pageIntents = page.items;
   const newest = pageIntents[0]?.number;
   const oldest = pageIntents[pageIntents.length - 1]?.number;
-  const isClosed = (status: string) => status === "done" || status === "closed";
-  const activeCount = pageIntents.filter((intent) => !isClosed(intent.status)).length;
-  const closedCount = pageIntents.length - activeCount;
+  const activeCount = page.counts.open;
+  const closedCount = page.counts.closed;
+  const resultCount = stateFilter === "open" ? activeCount : stateFilter === "closed" ? closedCount : page.counts.all;
   const plannedCount = pageIntents.filter((intent) => intent.hasPlan).length;
-  const searchText = query.toLocaleLowerCase();
-  const intents = pageIntents.filter((intent) => {
-    if (stateFilter === "open" && isClosed(intent.status)) return false;
-    if (stateFilter === "closed" && !isClosed(intent.status)) return false;
-    if (!searchText) return true;
-    return [intent.title, intent.authorHandle, intent.branchName ?? "", intent.kind, String(intent.number), ...intent.labels]
-      .join(" ").toLocaleLowerCase().includes(searchText);
-  });
+  const hasFilters = stateFilter !== "all" || query.length > 0;
+  const intents = pageIntents;
 
   return (
     <div className="intent-page">
@@ -46,13 +42,13 @@ export default async function IssuesPage({ params, searchParams }: {
       <div className="repo-list-toolbar">
         <nav className="repo-list-filters" aria-label="Issue filters">
           {[
-            { value: "all", label: "All", count: pageIntents.length },
+            { value: "all", label: "All", count: page.counts.all },
             { value: "open", label: "Open", count: activeCount },
             { value: "closed", label: "Closed", count: closedCount },
           ].map((filter) => (
             <a
               key={filter.value}
-              href={issueListHref(org, repo, filter.value, query, beforeNum)}
+              href={issueListHref(org, repo, filter.value, query)}
               aria-current={stateFilter === filter.value ? "page" : undefined}
               className={`repo-list-filter${stateFilter === filter.value ? " is-active" : ""}`}
             >
@@ -62,9 +58,9 @@ export default async function IssuesPage({ params, searchParams }: {
         </nav>
         <form action={`/${org}/${repo}/issues`} method="get" role="search" className="repo-list-search">
           <Search size={15} aria-hidden="true" />
-          <input type="search" name="q" defaultValue={query} maxLength={100} aria-label="Search issues on this page" placeholder="Search this page" />
+          <input type="search" name="q" defaultValue={query} maxLength={100} aria-label="Search issues in this repository" placeholder="Search issues" />
           {stateFilter !== "all" && <input type="hidden" name="state" value={stateFilter} />}
-          {beforeNum !== undefined && <input type="hidden" name="before" value={beforeNum} />}
+          {query && <a className="btn" href={issueListHref(org, repo, stateFilter, "")} aria-label="Clear issue search">Clear</a>}
           <button type="submit" className="btn">Search</button>
         </form>
       </div>
@@ -72,20 +68,20 @@ export default async function IssuesPage({ params, searchParams }: {
       {pageIntents.length > 0 && (
         <div className="intent-summary" aria-label="Issue counts on this page">
           <span><Sparkles size={14} aria-hidden="true" /><strong>{plannedCount}</strong> with a plan</span>
-          {(beforeNum !== undefined || pageIntents.length === PAGE_SIZE) && <span className="intent-summary-note">Counts for this page</span>}
+          {(beforeNum !== undefined || afterNum !== undefined || pageIntents.length < resultCount) && <span className="intent-summary-note">Plan count for this page</span>}
         </div>
       )}
 
       {intents.length === 0 ? (
         <div className="intent-empty card">
           <span className="intent-empty-icon"><CircleDot size={22} aria-hidden="true" /></span>
-          <h2>{pageIntents.length > 0 ? "No issues match these filters" : beforeNum ? "No older issues on this page" : "No issues yet"}</h2>
-          <p>{pageIntents.length > 0
+          <h2>{resultCount === 0 && hasFilters ? "No issues match these filters" : beforeNum || afterNum ? "No issues on this page" : "No issues yet"}</h2>
+          <p>{resultCount === 0 && hasFilters
             ? "Try another search or status, or clear the current filters."
-            : beforeNum ? "You’ve reached the end of the issue history." : "Create an issue to plan work, propose changes, or track a bug through review."}</p>
-          {pageIntents.length > 0 && <a href={issueListHref(org, repo, "all", "", beforeNum)} className="intent-text-link">Clear issue filters<ArrowRight size={14} aria-hidden="true" /></a>}
-          {pageIntents.length === 0 && !beforeNum && <a href={`/${org}/${repo}/issues/new`} className="btn btn-primary"><Plus size={15} aria-hidden="true" />Create an issue</a>}
-          {pageIntents.length === 0 && beforeNum && <a href={`/${org}/${repo}/issues`} className="intent-text-link">Return to the latest issues<ArrowRight size={14} aria-hidden="true" /></a>}
+            : beforeNum || afterNum ? "There are no matching issues at this position." : "Create an issue to plan work, propose changes, or track a bug through review."}</p>
+          {resultCount === 0 && hasFilters && <a href={issueListHref(org, repo, "all", "")} className="intent-text-link">Clear issue filters<ArrowRight size={14} aria-hidden="true" /></a>}
+          {resultCount === 0 && !hasFilters && <a href={`/${org}/${repo}/issues/new`} className="btn btn-primary"><Plus size={15} aria-hidden="true" />Create an issue</a>}
+          {resultCount > 0 && (beforeNum || afterNum) && <a href={`/${org}/${repo}/issues`} className="intent-text-link">Return to the latest issues<ArrowRight size={14} aria-hidden="true" /></a>}
         </div>
       ) : (
         <section className="intent-list card" aria-label="Repository issues">
@@ -116,21 +112,22 @@ export default async function IssuesPage({ params, searchParams }: {
         </section>
       )}
 
-      {pageIntents.length === PAGE_SIZE && oldest !== undefined && (
+      {(page.hasNewer || page.hasOlder) && (
         <nav aria-label="Issue pages" className="intent-pagination">
-          {beforeNum && newest !== undefined ? <a href={issueListHref(org, repo, stateFilter, query, newest)}>← Newer issues</a> : <span />}
-          <a href={issueListHref(org, repo, stateFilter, query, oldest)}>Older issues →</a>
+          {page.hasNewer && newest !== undefined ? <a href={issueListHref(org, repo, stateFilter, query, { after: newest })}>← Newer issues</a> : <span />}
+          {page.hasOlder && oldest !== undefined && <a href={issueListHref(org, repo, stateFilter, query, { before: oldest })}>Older issues →</a>}
         </nav>
       )}
     </div>
   );
 }
 
-function issueListHref(org: string, repo: string, state: string, query: string, before?: number): string {
+function issueListHref(org: string, repo: string, state: string, query: string, cursor?: { before?: number; after?: number }): string {
   const params = new URLSearchParams();
   if (state !== "all") params.set("state", state);
   if (query) params.set("q", query);
-  if (before !== undefined) params.set("before", String(before));
+  if (cursor?.before !== undefined) params.set("before", String(cursor.before));
+  if (cursor?.after !== undefined) params.set("after", String(cursor.after));
   const search = params.toString();
   return `/${org}/${repo}/issues${search ? `?${search}` : ""}`;
 }

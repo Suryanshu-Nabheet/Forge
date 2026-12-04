@@ -1,5 +1,5 @@
 import { findVisibleRepo } from "@/server/authz";
-import { listPrs } from "@/server/api";
+import { listPrsPage } from "@/server/api";
 import { prRiskColor } from "@/components/risk";
 import { ArrowRight, CheckCircle2, ChevronRight, Clock3, GitMerge, GitPullRequest, Search, XCircle } from "lucide-react";
 
@@ -9,29 +9,25 @@ const PAGE_SIZE = 30;
 
 export default async function PullsPage({ params, searchParams }: {
   params: Promise<{ org: string; repo: string }>;
-  searchParams: Promise<{ before?: string; state?: string; q?: string }>;
+  searchParams: Promise<{ before?: string; after?: string; state?: string; q?: string }>;
 }) {
   const { org, repo } = await params;
-  const { before, state, q } = await searchParams;
+  const { before, after, state, q } = await searchParams;
   const beforeNum = before && /^\d+$/.test(before) ? Number(before) : undefined;
+  const afterNum = after && /^\d+$/.test(after) ? Number(after) : undefined;
   const stateFilter = state === "open" || state === "closed" ? state : "all";
   const query = (q ?? "").trim().slice(0, 100);
   const info = await findVisibleRepo(org, repo);
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
-  const pagePrs = await listPrs(info.repoId, beforeNum, PAGE_SIZE);
+  const page = await listPrsPage(info.repoId, { before: beforeNum, after: afterNum, state: stateFilter, query, limit: PAGE_SIZE });
+  const pagePrs = page.items;
   const newest = pagePrs[0]?.number;
   const oldest = pagePrs[pagePrs.length - 1]?.number;
-  const openCount = pagePrs.filter((p) => p.status === "open").length;
-  const closedCount = pagePrs.length - openCount;
-  const searchText = query.toLocaleLowerCase();
-  const filteredPrs = pagePrs.filter((pr) => {
-    if (stateFilter === "open" && pr.status !== "open") return false;
-    if (stateFilter === "closed" && pr.status === "open") return false;
-    if (!searchText) return true;
-    return [pr.title, pr.authorName, pr.headBranch, pr.baseBranch, pr.reviewMode ?? "", String(pr.number), pr.status]
-      .join(" ").toLocaleLowerCase().includes(searchText);
-  });
-  const prs = [...filteredPrs.filter((p) => p.status === "open"), ...filteredPrs.filter((p) => p.status !== "open")];
+  const openCount = page.counts.open;
+  const closedCount = page.counts.closed;
+  const resultCount = stateFilter === "open" ? openCount : stateFilter === "closed" ? closedCount : page.counts.all;
+  const hasFilters = stateFilter !== "all" || query.length > 0;
+  const prs = pagePrs;
 
   return (
     <div className="pulls-page">
@@ -42,21 +38,20 @@ export default async function PullsPage({ params, searchParams }: {
         </div>
         <a href={`/${org}/${repo}/pulls/new`} className="btn btn-primary"><GitPullRequest size={15} aria-hidden="true" />New pull request</a>
       </div>
-      <div className="pull-list-summary" aria-label="Pull request counts on this page">
+      <div className="pull-list-summary" aria-label="Pull request counts for matching results">
         <span className="pull-summary-open"><GitPullRequest size={15} aria-hidden="true" /><strong>{openCount}</strong> open</span>
         <span className="pull-summary-closed"><CheckCircle2 size={15} aria-hidden="true" /><strong>{closedCount}</strong> closed or merged</span>
-        {pagePrs.length === PAGE_SIZE && <span className="pull-summary-note">Counts for this page</span>}
       </div>
       <div className="repo-list-toolbar">
         <nav className="repo-list-filters" aria-label="Pull request filters">
           {[
-            { value: "all", label: "All", count: pagePrs.length },
+            { value: "all", label: "All", count: page.counts.all },
             { value: "open", label: "Open", count: openCount },
             { value: "closed", label: "Closed", count: closedCount },
           ].map((filter) => (
             <a
               key={filter.value}
-              href={pullListHref(org, repo, filter.value, query, beforeNum)}
+              href={pullListHref(org, repo, filter.value, query)}
               aria-current={stateFilter === filter.value ? "page" : undefined}
               className={`repo-list-filter${stateFilter === filter.value ? " is-active" : ""}`}
             >
@@ -66,27 +61,29 @@ export default async function PullsPage({ params, searchParams }: {
         </nav>
         <form action={`/${org}/${repo}/pulls`} method="get" role="search" className="repo-list-search">
           <Search size={15} aria-hidden="true" />
-          <input type="search" name="q" defaultValue={query} maxLength={100} aria-label="Search pull requests on this page" placeholder="Search this page" />
+          <input type="search" name="q" defaultValue={query} maxLength={100} aria-label="Search pull requests in this repository" placeholder="Search pull requests" />
           {stateFilter !== "all" && <input type="hidden" name="state" value={stateFilter} />}
-          {beforeNum !== undefined && <input type="hidden" name="before" value={beforeNum} />}
+          {query && <a className="btn" href={pullListHref(org, repo, stateFilter, "")} aria-label="Clear pull request search">Clear</a>}
           <button type="submit" className="btn">Search</button>
         </form>
       </div>
       <div className="pull-list card">
-        {pagePrs.length === 0 && (
+        {pagePrs.length === 0 && resultCount === 0 && (
           <div className="pull-list-empty">
-            <span className="pull-empty-icon"><GitPullRequest size={22} aria-hidden="true" /></span>
-            <h2>No pull requests yet</h2>
-            <p>Open a pull request to propose changes for review. You can also push a branch linked to an intent.</p>
-            <a href={`/${org}/${repo}/pulls/new`} className="btn btn-primary"><GitPullRequest size={15} aria-hidden="true" />New pull request</a>
+            <span className="pull-empty-icon">{hasFilters ? <Search size={22} aria-hidden="true" /> : <GitPullRequest size={22} aria-hidden="true" />}</span>
+            <h2>{hasFilters ? "No pull requests match these filters" : "No pull requests yet"}</h2>
+            <p>{hasFilters ? "Try another search or status, or clear the current filters." : "Open a pull request to propose changes for review. You can also push a branch linked to an intent."}</p>
+            {hasFilters
+              ? <a href={pullListHref(org, repo, "all", "")} className="btn">Clear pull request filters</a>
+              : <a href={`/${org}/${repo}/pulls/new`} className="btn btn-primary"><GitPullRequest size={15} aria-hidden="true" />New pull request</a>}
           </div>
         )}
-        {pagePrs.length > 0 && prs.length === 0 && (
+        {pagePrs.length === 0 && resultCount > 0 && (
           <div className="pull-list-empty">
-            <span className="pull-empty-icon"><Search size={22} aria-hidden="true" /></span>
-            <h2>No pull requests match these filters</h2>
-            <p>Try another search or status, or clear the current filters.</p>
-            <a href={pullListHref(org, repo, "all", "", beforeNum)} className="btn">Clear pull request filters</a>
+            <span className="pull-empty-icon"><GitPullRequest size={22} aria-hidden="true" /></span>
+            <h2>No pull requests on this page</h2>
+            <p>There are no matching pull requests at this position.</p>
+            <a href={`/${org}/${repo}/pulls`} className="btn">Return to the latest pull requests</a>
           </div>
         )}
         {prs.map((p) => (
@@ -109,25 +106,26 @@ export default async function PullsPage({ params, searchParams }: {
           </a>
         ))}
       </div>
-      {pagePrs.length === PAGE_SIZE && oldest !== undefined && (
+      {(page.hasNewer || page.hasOlder) && (
         <div className="pull-pagination">
-          {beforeNum ? (
+          {page.hasNewer && newest !== undefined ? (
             <a className="text-[var(--accent)] hover:underline"
-              href={pullListHref(org, repo, stateFilter, query, newest)}>→ newer</a>
+              href={pullListHref(org, repo, stateFilter, query, { after: newest })}>← Newer pull requests</a>
           ) : <span />}
-          <a className="text-[var(--accent)] hover:underline"
-            href={pullListHref(org, repo, stateFilter, query, oldest)}>older →</a>
+          {page.hasOlder && oldest !== undefined && <a className="text-[var(--accent)] hover:underline"
+            href={pullListHref(org, repo, stateFilter, query, { before: oldest })}>Older pull requests →</a>}
         </div>
       )}
     </div>
   );
 }
 
-function pullListHref(org: string, repo: string, state: string, query: string, before?: number): string {
+function pullListHref(org: string, repo: string, state: string, query: string, cursor?: { before?: number; after?: number }): string {
   const params = new URLSearchParams();
   if (state !== "all") params.set("state", state);
   if (query) params.set("q", query);
-  if (before !== undefined) params.set("before", String(before));
+  if (cursor?.before !== undefined) params.set("before", String(cursor.before));
+  if (cursor?.after !== undefined) params.set("after", String(cursor.after));
   const search = params.toString();
   return `/${org}/${repo}/pulls${search ? `?${search}` : ""}`;
 }
