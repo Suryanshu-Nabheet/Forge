@@ -307,6 +307,10 @@ test.describe("Forge browser product flows", () => {
     await page.setViewportSize({ width: 320, height: 812 });
     await page.goto("/");
     await expect(page.getByRole("heading", { name: /Welcome back/ })).toBeVisible();
+    const firstRepository = page.locator(".workspace-repository").first();
+    await expect(firstRepository).toBeVisible();
+    const firstRepositoryTop = await firstRepository.evaluate((element) => element.getBoundingClientRect().top);
+    expect(firstRepositoryTop, "first repository should be easy to reach on mobile").toBeLessThan(500);
     const mobileSearch = page.getByRole("button", { name: "Open command palette" });
     await expect(mobileSearch).toBeVisible();
     const mobileSearchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));

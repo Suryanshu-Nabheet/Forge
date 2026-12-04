@@ -37,48 +37,23 @@ export default async function Dashboard({ searchParams }: {
         || repo.name.toLocaleLowerCase().includes(normalizedQuery)
         || (repo.description ?? "").toLocaleLowerCase().includes(normalizedQuery))
     : pageRepos;
-  const openPullRequests = pageRepos.reduce((total, repo) => total + repo.openPrCount, 0);
-  const openIntents = pageRepos.reduce((total, repo) => total + repo.openIntentCount, 0);
   const firstName = user?.name.trim().split(/\s+/)[0];
 
   return (
     <div className="workspace-page">
       <section className="workspace-hero">
         <div className="workspace-hero-copy">
-          <span className="workspace-eyebrow"><ForgeMark size={17} /> Code collaboration, in one place</span>
+          <span className="workspace-eyebrow">Workspace</span>
           <h1>{user ? `Welcome back${firstName ? `, ${firstName}` : ""}` : "Explore Forge"}</h1>
           <p>{user
-            ? "Pick up where your team left off, or start something new."
+            ? "Your repositories and recent project work."
             : "Browse public repositories and recent project activity. Sign in to create or manage repositories."}</p>
-          <div className="workspace-hero-actions">
-            <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary">
-              <Plus size={16} aria-hidden="true" />{user ? "New repository" : "Sign in to create"}
-            </a>
-            <a href="/search" className="btn"><Search size={15} aria-hidden="true" />Search code</a>
-          </div>
         </div>
-        <div className="workspace-hero-art" aria-hidden="true">
-          <span className="workspace-art-orbit workspace-art-orbit-outer" />
-          <span className="workspace-art-orbit workspace-art-orbit-inner" />
-          <span className="workspace-art-core"><ForgeMark size={54} /></span>
-          <span className="workspace-art-node workspace-art-node-one"><GitBranch size={15} /></span>
-          <span className="workspace-art-node workspace-art-node-two"><GitPullRequest size={15} /></span>
-          <span className="workspace-art-node workspace-art-node-three"><GitCommitHorizontal size={15} /></span>
-        </div>
-      </section>
-
-      <section className="workspace-stats" aria-label="Workspace summary">
-        <div className="workspace-stat-card">
-          <span className="workspace-stat-icon"><Globe2 size={17} aria-hidden="true" /></span>
-          <span className="workspace-stat-copy"><strong>{pageRepos.length}</strong><span>Repositories on this page</span></span>
-        </div>
-        <div className="workspace-stat-card">
-          <span className="workspace-stat-icon workspace-stat-purple"><GitPullRequest size={17} aria-hidden="true" /></span>
-          <span className="workspace-stat-copy"><strong>{openPullRequests}</strong><span>Open PRs on this page</span></span>
-        </div>
-        <div className="workspace-stat-card">
-          <span className="workspace-stat-icon workspace-stat-green"><CheckCircle2 size={17} aria-hidden="true" /></span>
-          <span className="workspace-stat-copy"><strong>{openIntents}</strong><span>Active intents on this page</span></span>
+        <div className="workspace-hero-actions">
+          <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary">
+            <Plus size={16} aria-hidden="true" />{user ? "New repository" : "Sign in to create"}
+          </a>
+          <a href="/search" className="btn"><Search size={15} aria-hidden="true" />Search code</a>
         </div>
       </section>
 
