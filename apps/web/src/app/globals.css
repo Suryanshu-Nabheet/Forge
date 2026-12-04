@@ -1211,3 +1211,70 @@ body {
   .account-settings-confirm .account-settings-inline-form .input { width: 100%; }
   .account-settings-confirm .account-settings-inline-form .btn { flex: 1; }
 }
+
+/* New issue form */
+.new-intent-page { width: min(100%, 1040px); margin: 0 auto; }
+.new-intent-back { display: inline-flex; align-items: center; margin-bottom: 14px; color: var(--text-dim); font-size: 10px; text-decoration: none; }
+.new-intent-back:hover { color: var(--accent); text-decoration: none; }
+.new-intent-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 17px; }
+.new-intent-eyebrow { color: var(--text-faint); font: 9px var(--font-mono); }
+.new-intent-heading h1 { margin: 4px 0; color: var(--text); font-size: 22px; font-weight: 700; letter-spacing: -.025em; }
+.new-intent-heading > div > p:last-child { color: var(--text-dim); font-size: 10px; line-height: 1.5; }
+.new-intent-heading-icon { display: grid; width: 38px; height: 38px; flex: none; place-items: center; border: 1px solid color-mix(in srgb, var(--green) 28%, var(--border)); border-radius: 11px; background: color-mix(in srgb, var(--green) 8%, var(--bg-raised)); color: var(--green); }
+.new-intent-layout { display: grid; grid-template-columns: minmax(0, 1fr) 230px; align-items: start; gap: 15px; }
+.new-intent-form { display: grid; gap: 17px; padding: 17px; }
+.new-intent-field { display: grid; gap: 6px; }
+.new-intent-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.new-intent-label-row label, .new-intent-kind-fieldset legend { color: var(--text); font-size: 10px; font-weight: 670; }
+.new-intent-label-row label > span { margin-left: 4px; color: var(--text-faint); font-size: 8px; font-weight: 450; }
+.new-intent-counter, .new-intent-optional { color: var(--text-faint); font-size: 8px; }
+.new-intent-field .input { min-width: 0; font-size: 10px; }
+.new-intent-field textarea.input { resize: vertical; line-height: 1.55; }
+.new-intent-field > p { color: var(--text-faint); font-size: 8px; line-height: 1.4; }
+.new-intent-kind-fieldset { display: grid; gap: 8px; min-width: 0; padding: 0; border: 0; }
+.new-intent-kind-fieldset legend { margin-bottom: 3px; }
+.new-intent-kind-hint { color: var(--text-faint); font-size: 8px; }
+.new-intent-kind-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.new-intent-kind-option { display: grid; grid-template-columns: 14px 24px minmax(0, 1fr); align-items: start; gap: 7px; min-width: 0; min-height: 72px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.new-intent-kind-option:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.new-intent-kind-option.is-selected { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--bg-raised)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent); }
+.new-intent-kind-option input { width: 14px; height: 14px; margin: 5px 0 0; accent-color: var(--accent); cursor: pointer; }
+.new-intent-kind-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.new-intent-kind-icon { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-raised); color: var(--text-dim); }
+.new-intent-kind-option.is-selected .new-intent-kind-icon { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); color: var(--accent); }
+.new-intent-kind-copy { display: grid; gap: 4px; min-width: 0; }
+.new-intent-kind-copy strong { color: var(--text); font-size: 9px; font-weight: 660; }
+.new-intent-kind-copy > span { color: var(--text-faint); font-size: 8px; line-height: 1.45; }
+.new-intent-submit-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.new-intent-submit-row > span { display: flex; align-items: center; gap: 5px; color: var(--text-faint); font-size: 8px; line-height: 1.4; }
+.new-intent-submit-row > span svg { flex: none; color: var(--purple); }
+.new-intent-submit-row .btn { min-height: 32px; flex: none; padding-inline: 11px; font-size: 9px; }
+.new-intent-submit-row .btn:disabled { cursor: not-allowed; opacity: .55; }
+.new-intent-error { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--red) 35%, var(--border)); border-radius: 7px; background: color-mix(in srgb, var(--red) 6%, var(--bg-raised)); color: var(--red); font-size: 9px; line-height: 1.45; }
+.new-intent-tips { display: grid; gap: 9px; }
+.new-intent-tip-card { padding: 13px; }
+.new-intent-tip-icon { display: grid; width: 29px; height: 29px; margin-bottom: 9px; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--yellow) 12%, var(--bg)); color: var(--yellow); }
+.new-intent-tip-card h2 { color: var(--text); font-size: 10px; font-weight: 670; }
+.new-intent-tip-card ul { display: grid; gap: 11px; margin-top: 12px; }
+.new-intent-tip-card li { display: grid; gap: 3px; }
+.new-intent-tip-card li strong { color: var(--text-dim); font-size: 8px; font-weight: 630; }
+.new-intent-tip-card li span { color: var(--text-faint); font-size: 8px; line-height: 1.45; }
+.new-intent-triage-note { display: flex; align-items: flex-start; gap: 7px; padding: 9px; border: 1px solid color-mix(in srgb, var(--purple) 24%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--purple) 5%, var(--bg-raised)); }
+.new-intent-triage-note svg { flex: none; margin-top: 1px; color: var(--purple); }
+.new-intent-triage-note p { color: var(--text-dim); font-size: 8px; line-height: 1.5; }
+@media (max-width: 800px) {
+  .new-intent-layout { grid-template-columns: minmax(0, 1fr); }
+  .new-intent-tips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .new-intent-heading { align-items: flex-start; }
+  .new-intent-heading h1 { font-size: 20px; }
+  .new-intent-heading-icon { width: 34px; height: 34px; }
+  .new-intent-form { gap: 14px; padding: 12px; }
+  .new-intent-kind-options { grid-template-columns: minmax(0, 1fr); }
+  .new-intent-kind-option { grid-template-columns: 14px 27px minmax(0, 1fr); min-height: 53px; }
+  .new-intent-kind-copy > span { font-size: 8px; }
+  .new-intent-submit-row { align-items: stretch; flex-direction: column; }
+  .new-intent-submit-row .btn { width: 100%; }
+  .new-intent-tips { grid-template-columns: minmax(0, 1fr); }
+}

@@ -149,9 +149,23 @@ test.describe("Forge browser product flows", () => {
   test("creates an issue, updates repository settings, and shows signed-out recovery", async ({ page }) => {
     await signIn(page, owner);
     await page.goto(`/${org}/${repo}/issues/new`);
+    const createIntentButton = page.getByRole("button", { name: "Create intent" });
+    await expect(createIntentButton).toBeDisabled();
     await page.getByPlaceholder("Rate-limit the auth endpoint").fill("Browser-created issue");
     await page.getByPlaceholder(/What should happen/).fill("Confirm the issue flow works in a browser.");
-    await page.getByRole("button", { name: "Create intent" }).click();
+    await page.getByRole("radio", { name: /Issue/ }).check();
+    await expect(page.getByRole("heading", { name: "Create a new issue" })).toBeVisible();
+    const issueEndpoint = `**/api/${org}/${repo}/issues`;
+    await page.route(issueEndpoint, async (route) => route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Temporary failure. Please try again." }),
+    }));
+    await page.getByRole("button", { name: "Create issue" }).click();
+    await expect(page.locator(".new-intent-error")).toHaveText("Temporary failure. Please try again.");
+    await expect(page.getByLabel("Title")).toHaveValue("Browser-created issue");
+    await page.unroute(issueEndpoint);
+    await page.getByRole("button", { name: "Create issue" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
     await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
 
