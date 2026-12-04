@@ -3,7 +3,6 @@ import { repoSocial, forkParent } from "@/server/api";
 import { currentUser } from "@/server/session";
 import { RepoSocialButtons } from "@/components/RepoSocialButtons";
 import { RepoTabs } from "@/components/RepoTabs";
-import { ForgeMark } from "@/components/ForgeBrand";
 import { Globe2, LockKeyhole } from "lucide-react";
 
 export default async function RepoLayout({
@@ -27,18 +26,15 @@ export default async function RepoLayout({
     <div>
       <div className="repo-heading">
         <div className="repo-heading-top flex items-center gap-3 flex-wrap">
-          <ForgeMark size={34} />
-          <div>
-            <h1 className="repo-title">
-              <a href={`/${org}`} className="text-[var(--text-dim)] hover:text-[var(--text)]">{org}</a>
-              <span className="text-[var(--text-faint)]"> / </span>
-              <a href={`/${org}/${repo}`} className="font-semibold">{repo}</a>
-            </h1>
+          <h1 className="repo-title">
+            <a href={`/${org}`} className="text-[var(--text-dim)] hover:text-[var(--text)]">{org}</a>
+            <span className="text-[var(--text-faint)]" aria-hidden="true">/</span>
+            <a href={`/${org}/${repo}`} className="font-semibold">{repo}</a>
             <span className="repo-visibility">
               {info.visibility === "public" ? <Globe2 size={12} aria-hidden="true" /> : <LockKeyhole size={12} aria-hidden="true" />}
               {info.visibility}
             </span>
-          </div>
+          </h1>
           <span className="flex-1" />
           <RepoSocialButtons
             org={org}

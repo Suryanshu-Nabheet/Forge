@@ -51,6 +51,15 @@ test.describe("Forge browser product flows", () => {
     await seedDefaultBranch();
     await page.goto(`/${org}/${repo}`);
     await expect(page.getByText("search-target.txt")).toBeVisible();
+    await expect(page.locator(".latest-commit-summary")).toContainText("Seed browser search content");
+    await expect(page.getByRole("link", { name: "History" })).toHaveAttribute("href", `/${org}/${repo}/commits`);
+    const commitAndFilePositions = await page.locator(".latest-commit-summary").evaluate((summary) => ({
+      summaryTop: summary.getBoundingClientRect().top,
+      fileTop: document.querySelector(".file-tree-row")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
+    }));
+    expect(commitAndFilePositions.summaryTop).toBeLessThan(commitAndFilePositions.fileTop);
+    await page.locator(".code-menu > summary").click();
+    await expect(page.getByLabel("HTTPS clone URL")).toHaveValue(new RegExp(`/git/${org}/${repo}\\.git$`));
 
     await page.goto("/settings");
     await page.getByRole("button", { name: "Enable 2FA" }).click();
@@ -152,8 +161,12 @@ test.describe("Forge browser product flows", () => {
     await expect(page).toHaveURL(`${baseURL}/settings`);
     await expect(page.getByRole("heading", { name: "Two-factor authentication" })).toBeVisible();
 
+    const logoBackground = page.locator(".forge-mark rect").first();
+    const darkLogoColor = await logoBackground.evaluate((element) => getComputedStyle(element).fill);
     await page.getByRole("button", { name: "Switch to light theme" }).click();
     await expect(page.locator("html")).toHaveClass(/light/);
+    const lightLogoColor = await logoBackground.evaluate((element) => getComputedStyle(element).fill);
+    expect(lightLogoColor).not.toBe(darkLogoColor);
     await page.reload();
     await expect(page.locator("html")).toHaveClass(/light/);
     await expect(page.getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
@@ -174,6 +187,15 @@ test.describe("Forge browser product flows", () => {
     }));
     expect(dimensions.document, `mobile overflow at ${dimensions.viewport}px: ${JSON.stringify(dimensions.overflowing)}`)
       .toBeLessThanOrEqual(dimensions.viewport + 1);
+
+    await page.goto(`/${org}/${repo}`);
+    await expect(page.locator(".latest-commit-summary")).toBeVisible();
+    const repositoryWidth = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+    }));
+    expect(repositoryWidth.document, `repository overview overflow at ${repositoryWidth.viewport}px`)
+      .toBeLessThanOrEqual(repositoryWidth.viewport + 1);
   });
 });
 

@@ -5,9 +5,9 @@ import { Markdown } from "@/components/Markdown";
 import { highlightCode, langFor } from "@/server/highlight";
 import { CopyButton } from "@/components/CopyButton";
 import {
-  ChevronUp, File, FileArchive, FileAudio, FileCode2, FileImage,
+  ChevronDown, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
   FileJson2, FileText, FileVideo, Folder, GitBranch,
-  GitCommitHorizontal, GitPullRequest, LockKeyhole, Globe2,
+  GitCommitHorizontal, GitPullRequest, History, LockKeyhole, Globe2,
 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -59,18 +59,26 @@ export default async function CodePage({ params, searchParams }: PageProps) {
       <section className="min-w-0">
         <div className="code-toolbar">
           <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} />
-          <span className="text-xs text-[var(--text-faint)] mono">{sha?.slice(0, 7) ?? "empty"}</span>
-          <span className="flex-1" />
+          {branches.length > 1 && (
+            <a href={`/${org}/${repo}/branches`} className="code-toolbar-link">{branches.length} branches</a>
+          )}
+          <div className="flex-1" />
           <CloneControl url={cloneBase() + "/git/" + org + "/" + repo + ".git"} />
         </div>
 
         {isFile && blob ? (
           <FileView org={org} repo={repo} branch={branch} sha={sha} path={treePath} blob={blob} highlighted={highlighted} />
         ) : (
-          <div className="card divide-y">
-            {treePath && <UpDir org={org} repo={repo} branch={branch} treePath={treePath} />}
+          <section className="file-browser card" aria-label={`Repository files on ${branch}`}>
+            {commits[0] && <LatestCommitSummary org={org} repo={repo} commit={commits[0]} />}
+            {(entries.length > 0 || treePath) && (
+              <div className="file-tree-heading" aria-hidden="true">
+                <span>Name</span>
+                <span>Size</span>
+              </div>
+            )}
             {entries.length === 0 && !treePath && (
-              <div className="px-6 py-6 text-[13px] space-y-3">
+              <div className="empty-repository">
                 <div className="text-[var(--text-dim)]">
                   Empty repository. Push your first commit:
                 </div>
@@ -83,10 +91,15 @@ export default async function CodePage({ params, searchParams }: PageProps) {
                 ].join("\n")}</pre>
               </div>
             )}
-            {entries.map((e) => (
-              <TreeRow key={e.path} org={org} repo={repo} branch={branch} entry={e} treePath={treePath} />
-            ))}
-          </div>
+            {(treePath || entries.length > 0) && (
+              <div className="file-tree" role="list">
+                {treePath && <UpDir org={org} repo={repo} branch={branch} treePath={treePath} />}
+                {entries.map((e) => (
+                  <TreeRow key={e.path} org={org} repo={repo} branch={branch} entry={e} treePath={treePath} />
+                ))}
+              </div>
+            )}
+          </section>
         )}
 
         {readme && (
@@ -98,19 +111,6 @@ export default async function CodePage({ params, searchParams }: PageProps) {
           </div>
         )}
 
-        <h2 className="text-base font-semibold mt-6 mb-2 flex items-center gap-2"><GitCommitHorizontal size={17} aria-hidden="true" />Recent commits</h2>
-        <div className="card divide-y overflow-hidden">
-          {commits.length === 0 && <div className="px-4 py-4 text-[13px] text-[var(--text-dim)]">No commits yet.</div>}
-          {commits.map((c) => (
-            <a key={c.sha} href={`/${org}/${repo}/commits/${c.sha}`} className="block px-4 py-2.5 hover:bg-[var(--bg-hover)]">
-              <div className="flex items-baseline gap-3">
-                <span className="mono text-xs text-[var(--accent)] shrink-0">{c.sha.slice(0, 7)}</span>
-                <span className="text-[13px] truncate flex-1">{c.message}</span>
-                <span className="text-xs text-[var(--text-faint)] shrink-0">{c.authorName}</span>
-              </div>
-            </a>
-          ))}
-        </div>
       </section>
       <aside className="code-sidebar">
         <section className="sidebar-panel">
@@ -136,12 +136,59 @@ export default async function CodePage({ params, searchParams }: PageProps) {
   );
 }
 
+function LatestCommitSummary({ org, repo, commit }: {
+  org: string; repo: string; commit: { sha: string; message: string; authorName: string; committedAt: string };
+}) {
+  const firstLine = commit.message.split("\n")[0] || "(no commit message)";
+  return (
+    <div className="latest-commit-summary">
+      <div className="commit-avatar" aria-hidden="true">{initials(commit.authorName)}</div>
+      <div className="latest-commit-copy">
+        <div className="latest-commit-title-row">
+          <a href={`/${org}/${repo}/commits/${commit.sha}`} className="latest-commit-message" title={commit.message}>
+            {firstLine}
+          </a>
+          <span className="latest-commit-author">by <strong>{commit.authorName}</strong></span>
+        </div>
+        <time className="latest-commit-date" dateTime={commit.committedAt} title={commit.committedAt}>
+          committed on {formatCommitDate(commit.committedAt)}
+        </time>
+      </div>
+      <a href={`/${org}/${repo}/commits/${commit.sha}`} className="latest-commit-sha mono" title={`Commit ${commit.sha}`}>
+        {commit.sha.slice(0, 7)}
+      </a>
+      <a href={`/${org}/${repo}/commits`} className="history-link">
+        <History size={14} aria-hidden="true" />
+        History
+      </a>
+    </div>
+  );
+}
+
+function initials(name: string): string {
+  return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || "?";
+}
+
+function formatCommitDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "an unknown date";
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(date);
+}
+
 function CloneControl({ url }: { url: string }) {
   return (
-    <div className="clone-control" aria-label="Clone repository">
-      <code title={url}>git clone {url}</code>
-      <CopyButton value={"git clone " + url} label="Copy clone command" />
-    </div>
+    <details className="code-menu">
+      <summary className="btn btn-primary code-menu-trigger"><Code2 size={15} aria-hidden="true" />Code<ChevronDown size={14} aria-hidden="true" /></summary>
+      <div className="code-menu-popover">
+        <h2>Clone this repository</h2>
+        <label className="clone-url-label" htmlFor="https-clone-url">HTTPS</label>
+        <div className="clone-url-row">
+          <input id="https-clone-url" className="clone-url-input" aria-label="HTTPS clone URL" readOnly value={url} />
+          <CopyButton value={url} label="Copy URL" />
+        </div>
+        <p>Use this URL in your Git client to clone the repository.</p>
+      </div>
+    </details>
   );
 }
 
@@ -163,9 +210,13 @@ function UpDir({ org, repo, branch, treePath }: { org: string; repo: string; bra
   const parent = treePath.split("/").slice(0, -1).join("/");
   const href = `/${org}/${repo}?ref=${encodeURIComponent(branch)}${parent ? `&path=${encodeURIComponent(parent)}` : ""}`;
   return (
-    <a href={href} className="block px-4 py-2 text-[13px] mono text-[var(--text-dim)] hover:bg-[var(--bg-hover)]">
-      <span className="inline-flex items-center gap-2"><ChevronUp size={14} aria-hidden="true" />..</span>
-    </a>
+    <div className="file-tree-row" role="listitem">
+      <div className="file-tree-name">
+        <ChevronUp size={15} aria-hidden="true" className="tree-icon" />
+        <a href={href} className="mono">..</a>
+      </div>
+      <span className="file-tree-size mono">—</span>
+    </div>
   );
 }
 
@@ -177,12 +228,14 @@ function TreeRow({ org, repo, branch, entry, treePath }: {
   const childPath = treePath ? `${treePath}/${name}` : name;
   const href = `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(childPath)}`;
   return (
-    <div className="file-tree-row flex items-center px-4 py-2 text-[13px] hover:bg-[var(--bg-hover)]">
-      <TreeEntryIcon path={name} isDirectory={isTree} />
-      <a href={href} className="flex-1">{name}</a>
-      {entry.size !== undefined && (
-        <span className="text-xs text-[var(--text-faint)] mono">{entry.size > 1024 ? `${Math.round(entry.size / 1024)} KB` : `${entry.size} B`}</span>
-      )}
+    <div className="file-tree-row" role="listitem">
+      <div className="file-tree-name">
+        <TreeEntryIcon path={name} isDirectory={isTree} />
+        <a href={href}>{name}</a>
+      </div>
+      <span className="file-tree-size mono">
+        {entry.size === undefined ? "—" : entry.size > 1024 ? `${Math.round(entry.size / 1024)} KB` : `${entry.size} B`}
+      </span>
     </div>
   );
 }
