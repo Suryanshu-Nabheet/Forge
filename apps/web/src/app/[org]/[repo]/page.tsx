@@ -5,6 +5,7 @@ import { Markdown } from "@/components/Markdown";
 import { highlightCode, langFor } from "@/server/highlight";
 import { CopyButton } from "@/components/CopyButton";
 import { FileFinder } from "@/components/FileFinder";
+import { BranchSwitcher } from "@/components/BranchSwitcher";
 import {
   ChevronDown, ChevronRight, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
   FileJson2, FileText, FileVideo, Folder, GitBranch,
@@ -248,21 +249,6 @@ function CloneControl({ url }: { url: string }) {
         <p>Use this URL in your Git client to clone the repository.</p>
       </div>
     </details>
-  );
-}
-
-function BranchSwitcher({ org, repo, branch, branches, path }: { org: string; repo: string; branch: string; branches: string[]; path: string }) {
-  return (
-    <form action={`/${org}/${repo}`} method="get" className="flex items-center gap-2">
-      <label className="text-xs text-[var(--text-faint)] inline-flex items-center gap-1.5"><GitBranch size={14} aria-hidden="true" />Branch</label>
-      <select name="ref" defaultValue={branch} className="input" style={{ width: "auto" }}>
-        {(branches.length ? branches : [branch]).map((b) => (
-          <option key={b} value={b}>{b}</option>
-        ))}
-      </select>
-      {path && <input type="hidden" name="path" value={path} />}
-      <button type="submit" className="btn px-2 py-1 text-xs">Go</button>
-    </form>
   );
 }
 
