@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 # Forge — production image.
-# Multi-stage: install + next build in the builder, then a slim runtime
-# with git (needed for the transports), the workspace source (the custom
-# server runs via tsx), and the prebuilt .next output.
+# Multi-stage: build with development tools, prune to production dependencies,
+# and copy the Next output plus git/ssh-keygen and Docker CLI into the runtime.
 
 # ---------- Docker CLI ----------
 FROM docker:29-cli AS docker-cli
@@ -31,12 +30,14 @@ RUN --mount=type=secret,id=codex-proxy-cert,target=/run/forge-proxy-ca.pem,requi
 
 # Sources + build the Next.js output.
 COPY . .
-RUN pnpm --filter @forge/web exec next build
+RUN pnpm --filter @forge/web exec next build \
+  && rm -rf apps/web/.next/cache \
+  && pnpm install --prod --frozen-lockfile --offline
 
 # ---------- runtime ----------
 FROM node:22-slim AS runtime
-RUN corepack enable && apt-get update \
-  && apt-get install -y --no-install-recommends git curl \
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git openssh-client \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /app
@@ -51,7 +52,9 @@ VOLUME /data
 
 EXPOSE 3000 2222
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD curl -fsS http://localhost:3000/healthz || exit 1
+  CMD node -e 'fetch("http://localhost:3000/healthz").then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))'
 
 # Custom server: Next UI + git HTTP + SSH + hooks + worker in one process.
-CMD ["pnpm", "--filter", "@forge/web", "start"]
+# Run tsx directly so startup works without Corepack or a network download.
+WORKDIR /app/apps/web
+CMD ["./node_modules/.bin/tsx", "src/server/server.ts"]

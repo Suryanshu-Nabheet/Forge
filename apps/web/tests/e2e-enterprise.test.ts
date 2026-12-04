@@ -282,7 +282,14 @@ describe("rebase merge strategy", () => {
     expect(merge.ok).toBe(true);
     expect(merged.strategy).toBe("rebase");
 
-    const row = await db.query(`SELECT status, merged_commit_sha FROM pull_requests WHERE number = $1`, [prBody.number]);
+    const row = await db.query(
+      `SELECT pr.status, pr.merged_commit_sha
+       FROM pull_requests pr
+       JOIN repositories r ON r.id = pr.repo_id
+       JOIN organizations o ON o.id = r.org_id
+       WHERE o.slug = 'corp' AND r.name = 'widget' AND pr.number = $1`,
+      [prBody.number],
+    );
     expect((row.rows[0] as { status: string }).status).toBe("merged");
     expect((row.rows[0] as { merged_commit_sha: string }).merged_commit_sha).toMatch(/^[0-9a-f]{40}$/);
 

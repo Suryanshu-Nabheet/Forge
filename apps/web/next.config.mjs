@@ -1,6 +1,5 @@
-import type { NextConfig } from "next";
-
-const nextConfig: NextConfig = {
+/** @type {import("next").NextConfig} */
+const nextConfig = {
   // Allow browser tests to run alongside a developer server without sharing
   // Next's mutable development output directory.
   distDir: process.env.FORGE_NEXT_DIST_DIR ?? ".next",

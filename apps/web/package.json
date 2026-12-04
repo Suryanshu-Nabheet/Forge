@@ -35,7 +35,8 @@
     "react": "19.2.1",
     "react-dom": "19.2.1",
     "shiki": "^4.6.0",
-    "ssh2": "^1.17.0"
+    "ssh2": "^1.17.0",
+    "tsx": "^4.20.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
@@ -47,7 +48,6 @@
     "@types/ssh2": "^1.15.6",
     "drizzle-kit": "^0.31.11",
     "tailwindcss": "^4.1.17",
-    "tsx": "^4.20.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }

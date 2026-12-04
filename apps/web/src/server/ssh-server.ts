@@ -134,7 +134,7 @@ export function startSshServer(): void {
   try {
     server = new SshServer({ hostKeys: [readFileSync(ensureHostKey())] });
   } catch (err) {
-    console.error("[ssh] failed to start:", err);
+    console.error("[ssh] failed to start:", err instanceof Error ? err.stack ?? err.message : String(err));
     return;
   }
 
@@ -164,7 +164,7 @@ export function startSshServer(): void {
           try {
             verified = Boolean(stored && ctx.blob && stored.verify(ctx.blob, ctx.signature));
           } catch (err) {
-            console.error("[ssh] signature verify threw:", err);
+            console.error("[ssh] signature verify threw:", err instanceof Error ? err.message : String(err));
             verified = false;
           }
           if (!verified) {
