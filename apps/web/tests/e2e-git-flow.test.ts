@@ -215,7 +215,7 @@ describe("git over HTTP", () => {
     expect(data.labels).toContain("feature");
     expect(data.triageMode).toBe("heuristic");
     const issuePage = await sfetch(`/acme2/fresh/issues/${data.number}`);
-    expect(await issuePage.text()).toContain("heuristic triage");
+    expect(await issuePage.text()).toContain("Auto-labeled");
 
     const manual = await sfetch(`/api/acme2/fresh/issues`, {
       method: "POST",
@@ -225,7 +225,7 @@ describe("git over HTTP", () => {
     const manualData = (await manual.json()) as { number: number; labels: string[]; triageMode: string };
     expect(manualData).toMatchObject({ number: 2, labels: ["custom"], triageMode: "manual" });
     const manualPage = await sfetch(`/acme2/fresh/issues/${manualData.number}`);
-    expect(await manualPage.text()).toContain("manual triage");
+    expect(await manualPage.text()).toContain("Labels selected manually");
   });
 
   it("pushes an intent branch and auto-opens a PR with review + preview", async () => {

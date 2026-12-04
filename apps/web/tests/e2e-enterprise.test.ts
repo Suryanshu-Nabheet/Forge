@@ -1295,7 +1295,7 @@ describe("issue assignees", () => {
     // Rendered on the page.
     const page = await fetch(`${BASE}/corp/grep-repo/issues/${issue.number}`);
     const html = await page.text();
-    expect(html).toContain("assigned to");
+    expect(html).toContain("Assigned to");
     expect(html).toMatch(/sam/);
 
     // Stranger (non-member) rejected.
