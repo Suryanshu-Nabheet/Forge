@@ -645,6 +645,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .tree-icon { flex: none; color: var(--text-faint); }
 .tree-icon.is-folder { color: var(--accent); }
 .tree-icon.is-code { color: var(--purple); }
+.tree-icon.is-config { color: var(--accent); }
 .tree-icon.is-image { color: var(--green); }
 .copy-button { min-height: 30px; }
 .code-menu { position: relative; flex: none; }

@@ -6,6 +6,7 @@ import { highlightCode, langFor } from "@/server/highlight";
 import { CopyButton } from "@/components/CopyButton";
 import { FileFinder } from "@/components/FileFinder";
 import { BranchSwitcher } from "@/components/BranchSwitcher";
+import { fileTreeIconKind } from "@/components/file-tree-icon";
 import {
   ChevronDown, ChevronRight, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
   FileJson2, FileText, FileVideo, Folder, GitBranch,
@@ -333,24 +334,24 @@ function formatRelativeCommitDate(iso: string): string {
 }
 
 function TreeEntryIcon({ path, isDirectory }: { path: string; isDirectory: boolean }) {
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
   const iconClass = "tree-icon" + (isDirectory ? " is-folder" : "");
   if (isDirectory) return <Folder size={16} aria-hidden="true" className={iconClass} />;
-  if (["ts", "tsx", "js", "jsx", "css", "scss", "html", "py", "go", "rs", "java", "c", "cpp", "sh"].includes(ext)) {
+  const kind = fileTreeIconKind(path);
+  if (kind === "code") {
     return <FileCode2 size={16} aria-hidden="true" className={iconClass + " is-code"} />;
   }
-  if (["json", "jsonc", "yaml", "yml", "toml", "xml"].includes(ext)) {
-    return <FileJson2 size={16} aria-hidden="true" className={iconClass} />;
+  if (kind === "config") {
+    return <FileJson2 size={16} aria-hidden="true" className={iconClass + " is-config"} />;
   }
-  if (["md", "mdx", "txt", "log", "csv"].includes(ext)) {
+  if (kind === "text") {
     return <FileText size={16} aria-hidden="true" className={iconClass} />;
   }
-  if (["png", "jpg", "jpeg", "gif", "svg", "webp", "ico"].includes(ext)) {
+  if (kind === "image") {
     return <FileImage size={16} aria-hidden="true" className={iconClass + " is-image"} />;
   }
-  if (["mp4", "mov", "webm", "mkv"].includes(ext)) return <FileVideo size={16} aria-hidden="true" className={iconClass} />;
-  if (["mp3", "wav", "ogg", "flac"].includes(ext)) return <FileAudio size={16} aria-hidden="true" className={iconClass} />;
-  if (["zip", "gz", "tar", "7z", "rar"].includes(ext)) return <FileArchive size={16} aria-hidden="true" className={iconClass} />;
+  if (kind === "video") return <FileVideo size={16} aria-hidden="true" className={iconClass} />;
+  if (kind === "audio") return <FileAudio size={16} aria-hidden="true" className={iconClass} />;
+  if (kind === "archive") return <FileArchive size={16} aria-hidden="true" className={iconClass} />;
   return <File size={16} aria-hidden="true" className={iconClass} />;
 }
 
