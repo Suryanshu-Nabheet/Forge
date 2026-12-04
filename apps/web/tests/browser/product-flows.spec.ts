@@ -95,9 +95,19 @@ test.describe("Forge browser product flows", () => {
     }, { timeout: 60_000, intervals: [500, 1000, 2000] }).toBe("ready");
 
     await page.goto("/search");
+    await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Start with a question or a phrase" })).toBeVisible();
+    await page.getByRole("button", { name: /rate limiting logic/ }).click();
+    await expect(page.getByLabel("Search code")).toHaveValue("rate limiting logic");
     await page.getByPlaceholder(/rate limiting logic/).fill(sentinel);
-    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.locator("pre").filter({ hasText: sentinel })).toBeVisible();
+
+    const signedOut = await page.context().request.post(`${baseURL}/api/auth/logout`);
+    expect(signedOut.ok()).toBe(true);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Explore Forge" })).toBeVisible();
+    await expect(page.getByText("Repositories and recent work across your Forge account.")).toHaveCount(0);
   });
 
   test("creates an issue, updates repository settings, and shows signed-out recovery", async ({ page }) => {
@@ -140,6 +150,11 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Create pull request" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
 
+    await page.goto(`/${org}/${repo}/pulls`);
+    await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
+    await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
+    await expect(page.locator(".pull-status-pill")).toHaveText("Open");
+
     await reviewerPage.goto(`/${org}/${repo}/pulls/1`);
     await reviewerPage.getByRole("button", { name: "Approve" }).click();
     await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
@@ -152,7 +167,14 @@ test.describe("Forge browser product flows", () => {
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {
     await signIn(page, owner);
     await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: /Welcome back/ })).toBeVisible();
+    const dashboardWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(dashboardWidth.document, `dashboard overflow at ${dashboardWidth.viewport}px`).toBeLessThanOrEqual(dashboardWidth.viewport + 1);
+
     await page.goto("/search");
+    const searchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(searchWidth.document, `search overflow at ${searchWidth.viewport}px`).toBeLessThanOrEqual(searchWidth.viewport + 1);
     await page.keyboard.press("Control+k");
     const palette = page.getByPlaceholder(/Jump to/);
     await expect(palette).toBeFocused();
@@ -196,6 +218,11 @@ test.describe("Forge browser product flows", () => {
     }));
     expect(repositoryWidth.document, `repository overview overflow at ${repositoryWidth.viewport}px`)
       .toBeLessThanOrEqual(repositoryWidth.viewport + 1);
+
+    await page.goto(`/${org}/${repo}/pulls`);
+    const pullsWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(pullsWidth.document, `pull request list overflow at ${pullsWidth.viewport}px`)
+      .toBeLessThanOrEqual(pullsWidth.viewport + 1);
   });
 });
 

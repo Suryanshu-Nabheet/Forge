@@ -1,8 +1,11 @@
+import {
+  Activity, ArrowRight, CheckCircle2, Clock3, FolderGit2, GitBranch, GitCommitHorizontal,
+  GitMerge, GitPullRequest, Globe2, LockKeyhole, Plus, Search, Tag,
+} from "lucide-react";
+import { ForgeMark } from "@/components/ForgeBrand";
 import { listReposPage, recentActivity } from "@/server/api";
 import { currentUser } from "@/server/session";
 import { encodeRepoCursor, parseRepoCursor } from "@/server/repo-cursor";
-import { Activity, FolderGit2, Plus } from "lucide-react";
-import { ForgeMark } from "@/components/ForgeBrand";
 
 export const dynamic = "force-dynamic";
 
@@ -24,82 +27,193 @@ export default async function Dashboard({ searchParams }: {
     recentActivity(15, user?.id ?? null),
   ]);
   const repos = repoPage.repos;
+  const openPullRequests = repos.reduce((total, repo) => total + repo.openPrCount, 0);
+  const openIntents = repos.reduce((total, repo) => total + repo.openIntentCount, 0);
+  const firstName = user?.name.trim().split(/\s+/)[0];
 
   return (
-    <div>
-    <div className="page-heading flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1>Your workspace</h1>
-        <p>Repositories and recent work across your Forge account.</p>
-      </div>
-      <a href="/new" className="btn btn-primary min-h-9 px-3"><Plus size={16} aria-hidden="true" />New repository</a>
-    </div>
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <section className="lg:col-span-2">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-base font-semibold flex items-center gap-2"><FolderGit2 size={17} aria-hidden="true" />Repositories</h2>
+    <div className="workspace-page">
+      <section className="workspace-hero">
+        <div className="workspace-hero-copy">
+          <span className="workspace-eyebrow"><ForgeMark size={17} /> Code collaboration, in one place</span>
+          <h1>{user ? `Welcome back${firstName ? `, ${firstName}` : ""}` : "Explore Forge"}</h1>
+          <p>{user
+            ? "Pick up where your team left off, or start something new."
+            : "Browse public repositories and recent project activity. Sign in to create or manage repositories."}</p>
+          <div className="workspace-hero-actions">
+            <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary">
+              <Plus size={16} aria-hidden="true" />{user ? "New repository" : "Sign in to create"}
+            </a>
+            <a href="/search" className="btn"><Search size={15} aria-hidden="true" />Search code</a>
+          </div>
         </div>
-        {repos.length === 0 && !cursor ? (
-          <div className="card empty-state">
-            <div className="glyph flex justify-center"><ForgeMark size={38} /></div>
-            <h3>No repositories yet</h3>
-            <p>Create your first repository, then <code className="mono">git push</code> to it — the autonomous pipeline takes over from there.</p>
-            <div className="mt-4"><a href="/new" className="btn btn-primary">New repository</a></div>
-          </div>
-        ) : repos.length === 0 ? (
-          <div className="card p-6 text-center text-[13px] text-[var(--text-dim)]">
-            No repositories on this page. <a className="text-[var(--accent)] hover:underline" href="/">Return to the newest repositories.</a>
-          </div>
-        ) : (
-          <div className="card divide-y">
-            {repos.map((r) => (
-              <a key={r.id} href={`/${r.orgSlug}/${r.name}`} className="block px-4 py-3 hover:bg-[var(--bg-hover)] transition-colors">
-                <div className="flex items-baseline gap-2">
-                  <span className="font-medium">{r.orgSlug}/<span className="text-[var(--accent)]">{r.name}</span></span>
-                  <span className="text-[10px] uppercase tracking-wide border border-[var(--border-strong)] rounded-full px-1.5 py-px text-[var(--text-faint)]">
-                    {r.visibility}
-                  </span>
-                  <span className="flex-1" />
-                  {r.openPrCount > 0 && (
-                    <span className="text-xs text-[var(--purple)]">● {r.openPrCount} PR{r.openPrCount === 1 ? "" : "s"}</span>
-                  )}
-                  {r.openIntentCount > 0 && (
-                    <span className="text-xs text-[var(--green)]">◍ {r.openIntentCount} intent{r.openIntentCount === 1 ? "" : "s"}</span>
-                  )}
-                </div>
-                {r.description && <p className="text-[13px] text-[var(--text-dim)] mt-0.5">{r.description}</p>}
-              </a>
-            ))}
-          </div>
-        )}
-        {repos.length > 0 && (repoPage.hasNewer || repoPage.hasOlder) && (
-          <nav aria-label="Repository pages" className="mt-4 flex justify-between text-[13px]">
-            {repoPage.hasNewer && repoPage.newerCursor ? (
-              <a className="text-[var(--accent)] hover:underline" href={pageHref(repoPage.newerCursor, "newer")}>← Newer repositories</a>
-            ) : <span />}
-            {repoPage.hasOlder && repoPage.olderCursor ? (
-              <a className="text-[var(--accent)] hover:underline" href={pageHref(repoPage.olderCursor, "older")}>Older repositories →</a>
-            ) : <span />}
-          </nav>
-        )}
+        <div className="workspace-hero-art" aria-hidden="true">
+          <span className="workspace-art-orbit workspace-art-orbit-outer" />
+          <span className="workspace-art-orbit workspace-art-orbit-inner" />
+          <span className="workspace-art-core"><ForgeMark size={54} /></span>
+          <span className="workspace-art-node workspace-art-node-one"><GitBranch size={15} /></span>
+          <span className="workspace-art-node workspace-art-node-two"><GitPullRequest size={15} /></span>
+          <span className="workspace-art-node workspace-art-node-three"><GitCommitHorizontal size={15} /></span>
+        </div>
       </section>
 
-      <section>
-        <h2 className="text-base font-semibold mb-4 flex items-center gap-2"><Activity size={17} aria-hidden="true" />Activity</h2>
-        <div className="card divide-y">
-          {activity.length === 0 ? (
-            <div className="p-4 text-[var(--text-dim)] text-[13px] text-center">Quiet for now — pushes, PRs, and releases will appear here.</div>
-          ) : (
-            activity.map((a) => (
-              <div key={a.id} className="px-4 py-2.5 text-[13px]">
-                <span className="text-[var(--text-faint)] mono text-xs">{a.type}</span>
-                <span className="ml-2">{typeof a.data?.title === "string" ? a.data.title : ""}</span>
-              </div>
-            ))
-          )}
+      <section className="workspace-stats" aria-label="Workspace summary">
+        <div className="workspace-stat-card">
+          <span className="workspace-stat-icon"><Globe2 size={17} aria-hidden="true" /></span>
+          <span className="workspace-stat-copy"><strong>{repos.length}</strong><span>Repositories on this page</span></span>
+        </div>
+        <div className="workspace-stat-card">
+          <span className="workspace-stat-icon workspace-stat-purple"><GitPullRequest size={17} aria-hidden="true" /></span>
+          <span className="workspace-stat-copy"><strong>{openPullRequests}</strong><span>Open pull requests</span></span>
+        </div>
+        <div className="workspace-stat-card">
+          <span className="workspace-stat-icon workspace-stat-green"><CheckCircle2 size={17} aria-hidden="true" /></span>
+          <span className="workspace-stat-copy"><strong>{openIntents}</strong><span>Active intents</span></span>
         </div>
       </section>
-    </div>
+
+      <div className="workspace-columns">
+        <section className="workspace-section" aria-labelledby="repositories-heading">
+          <div className="workspace-section-heading">
+            <div>
+              <h2 id="repositories-heading"><span className="workspace-heading-icon"><GitBranch size={17} aria-hidden="true" /></span>Repositories</h2>
+              <p>{repos.length === 0 ? "Projects you can access will appear here." : "Your latest projects, ready to pick up."}</p>
+            </div>
+            <a className="workspace-text-link" href={user ? "/new" : "/search"}>{user ? "Create repository" : "Explore code"}<ArrowRight size={14} aria-hidden="true" /></a>
+          </div>
+
+          {repos.length === 0 && !cursor ? (
+            <div className="workspace-empty card">
+              <span className="workspace-empty-icon"><ForgeMark size={30} /></span>
+              <h3>No repositories to show</h3>
+              <p>{user ? "Create your first repository, then push a commit to get started." : "There are no public repositories yet. Sign in to create a project or search code you can access."}</p>
+              <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary"><Plus size={15} aria-hidden="true" />{user ? "Create a repository" : "Sign in to create"}</a>
+            </div>
+          ) : repos.length === 0 ? (
+            <div className="workspace-empty card">
+              <h3>You’ve reached the end</h3>
+              <p>There are no repositories on this page.</p>
+              <a className="workspace-text-link" href="/">Return to the newest repositories<ArrowRight size={14} aria-hidden="true" /></a>
+            </div>
+          ) : (
+            <div className="workspace-repository-list">
+              {repos.map((repo) => (
+                <a key={repo.id} href={`/${repo.orgSlug}/${repo.name}`} className="workspace-repository card">
+                  <span className="workspace-repository-icon"><FolderGit2 size={19} aria-hidden="true" /></span>
+                  <span className="workspace-repository-main">
+                    <span className="workspace-repository-title">
+                      <span className="workspace-repository-name">{repo.orgSlug}<span aria-hidden="true">/</span><strong>{repo.name}</strong></span>
+                      <span className="badge">{repo.visibility === "public" ? <Globe2 size={11} aria-hidden="true" /> : <LockKeyhole size={11} aria-hidden="true" />}{repo.visibility}</span>
+                    </span>
+                    <span className="workspace-repository-description">{repo.description || "No description provided."}</span>
+                    <span className="workspace-repository-meta">
+                      <span><GitBranch size={13} aria-hidden="true" />{repo.defaultBranch}</span>
+                      <span><Clock3 size={13} aria-hidden="true" />Updated {timeAgo(repo.updatedAt)}</span>
+                    </span>
+                  </span>
+                  <span className="workspace-repository-counts">
+                    {repo.openPrCount > 0 && <span className="workspace-count workspace-count-purple"><GitPullRequest size={13} aria-hidden="true" />{repo.openPrCount} open</span>}
+                    {repo.openIntentCount > 0 && <span className="workspace-count workspace-count-green"><CheckCircle2 size={13} aria-hidden="true" />{repo.openIntentCount} active</span>}
+                  </span>
+                  <ArrowRight className="workspace-repository-arrow" size={16} aria-hidden="true" />
+                </a>
+              ))}
+            </div>
+          )}
+          {repos.length > 0 && (repoPage.hasNewer || repoPage.hasOlder) && (
+            <nav aria-label="Repository pages" className="workspace-pagination">
+              {repoPage.hasNewer && repoPage.newerCursor ? <a href={pageHref(repoPage.newerCursor, "newer")}>← Newer repositories</a> : <span />}
+              {repoPage.hasOlder && repoPage.olderCursor ? <a href={pageHref(repoPage.olderCursor, "older")}>Older repositories →</a> : <span />}
+            </nav>
+          )}
+        </section>
+
+        <aside className="workspace-section workspace-activity-section" aria-labelledby="activity-heading">
+          <div className="workspace-section-heading">
+            <div>
+              <h2 id="activity-heading"><span className="workspace-heading-icon workspace-heading-activity"><Activity size={17} aria-hidden="true" /></span>Recent activity</h2>
+              <p>Changes across repositories you can access.</p>
+            </div>
+          </div>
+          <div className="workspace-activity card">
+            {activity.length === 0 ? (
+              <div className="workspace-activity-empty">
+                <span className="workspace-activity-empty-icon"><Activity size={20} aria-hidden="true" /></span>
+                <strong>Nothing new yet</strong>
+                <span>Pull requests, intents, and releases will show up here.</span>
+              </div>
+            ) : (
+              activity.map((entry) => {
+                const title = typeof entry.data?.title === "string" ? entry.data.title : null;
+                const number = typeof entry.data?.number === "number" ? entry.data.number : null;
+                const repoPath = `${entry.orgSlug}/${entry.repoName}`;
+                const href = entry.type.startsWith("pr_") && number !== null
+                  ? `/${repoPath}/pulls/${number}`
+                  : entry.type.startsWith("intent_") && number !== null
+                    ? `/${repoPath}/issues/${number}`
+                    : entry.type === "release_published" ? `/${repoPath}/releases` : `/${repoPath}`;
+                return (
+                  <a key={entry.id} href={href} className="workspace-activity-item">
+                    <span className={`workspace-activity-icon ${activityTone(entry.type)}`}>{activityIcon(entry.type)}</span>
+                    <span className="workspace-activity-copy">
+                      <span className="workspace-activity-line"><strong>{entry.actorName ?? "Someone"}</strong> {activityLabel(entry.type)}</span>
+                      {title && <span className="workspace-activity-title">{title}</span>}
+                      <span className="workspace-activity-meta"><span>{repoPath}</span><span aria-hidden="true">·</span><time dateTime={entry.createdAt.toISOString()}>{timeAgo(entry.createdAt.toISOString())}</time></span>
+                    </span>
+                    <ArrowRight className="workspace-activity-arrow" size={14} aria-hidden="true" />
+                  </a>
+                );
+              })
+            )}
+            {activity.length > 0 && <div className="workspace-activity-footer"><Activity size={13} aria-hidden="true" />Latest project events</div>}
+          </div>
+        </aside>
+      </div>
     </div>
   );
+}
+
+function activityIcon(type: string) {
+  if (type === "pr_merged") return <GitMerge size={15} aria-hidden="true" />;
+  if (type.startsWith("pr_")) return <GitPullRequest size={15} aria-hidden="true" />;
+  if (type.startsWith("intent_")) return <CheckCircle2 size={15} aria-hidden="true" />;
+  if (type === "release_published") return <Tag size={15} aria-hidden="true" />;
+  if (type === "branch_deleted") return <GitBranch size={15} aria-hidden="true" />;
+  return <GitCommitHorizontal size={15} aria-hidden="true" />;
+}
+
+function activityTone(type: string): string {
+  if (type.startsWith("pr_")) return type === "pr_merged" ? "is-purple" : "is-blue";
+  if (type.startsWith("intent_")) return "is-green";
+  if (type === "release_published") return "is-yellow";
+  return "is-neutral";
+}
+
+function activityLabel(type: string): string {
+  const labels: Record<string, string> = {
+    pr_opened: "opened a pull request",
+    pr_merged: "merged a pull request",
+    pr_closed: "closed a pull request",
+    pr_reopened: "reopened a pull request",
+    pr_approved: "approved a pull request",
+    pr_changes_requested: "requested changes on a pull request",
+    review_requested: "requested a review",
+    release_published: "published a release",
+    intent_created: "created an intent",
+    intent_scaffolded: "started work on an intent",
+    intent_closed: "closed an intent",
+    intent_reopened: "reopened an intent",
+    branch_deleted: "deleted a branch",
+  };
+  return labels[type] ?? "updated the repository";
+}
+
+function timeAgo(iso: string | null): string {
+  if (!iso) return "recently";
+  const seconds = Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

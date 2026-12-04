@@ -418,10 +418,21 @@ export async function intentLinksFor(intentId: number) {
 /** Activity across repos the user can read (public + their orgs). */
 export async function recentActivity(limit = 20, userId: number | null = null) {
   return db
-    .select({ id: activities.id, repoId: activities.repoId, userId: activities.userId, type: activities.type, data: activities.data, createdAt: activities.createdAt })
+    .select({
+      id: activities.id,
+      repoId: activities.repoId,
+      userId: activities.userId,
+      type: activities.type,
+      data: activities.data,
+      createdAt: activities.createdAt,
+      orgSlug: organizations.slug,
+      repoName: repositories.name,
+      actorName: users.name,
+    })
     .from(activities)
     .innerJoin(repositories, eq(repositories.id, activities.repoId))
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
+    .leftJoin(users, eq(users.id, activities.userId))
     .where(or(
       eq(repositories.visibility, "public"),
       userId === null

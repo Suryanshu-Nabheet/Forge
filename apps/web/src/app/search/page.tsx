@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowRight, Code2, Search, Sparkles } from "lucide-react";
 import { groupSearchHits, type GroupedSearchHit, type SearchHit } from "@/server/search-results";
 
 interface GrepMatch {
@@ -85,42 +86,89 @@ export default function SearchPage() {
   }
 
   return (
-    <div className="max-w-4xl">
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h1 className="text-lg font-semibold">Code search</h1>
-        <div className="flex gap-1 text-[13px]">
-          <button
-            className={`btn px-3 py-1 text-xs ${mode === "semantic" ? "btn-primary" : ""}`}
-            onClick={() => { setMode("semantic"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
-          >semantic</button>
-          <button
-            className={`btn px-3 py-1 text-xs ${mode === "literal" ? "btn-primary" : ""}`}
-            onClick={() => { setMode("literal"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
-          >literal / regex</button>
-        </div>
-      </div>
-      <div className="flex gap-2 mb-5">
-        <input
-          className="input"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && run()}
-          placeholder={mode === "semantic"
-            ? "rate limiting logic, auth failure handling, webhook retries…"
-            : isRegex ? "verifyTotp\\(|FORGE_SECRET" : "exact string, error code, function name…"}
-        />
-        <button className="btn btn-primary" onClick={run} disabled={busy || !q.trim()}>{busy ? "…" : "Search"}</button>
-      </div>
-      {mode === "literal" && (
-        <label className="flex items-center gap-2 text-[13px] text-[var(--text-dim)] mb-4 cursor-pointer">
-          <input type="checkbox" checked={isRegex} onChange={(e) => setIsRegex(e.target.checked)} className="accent-[var(--accent)]" />
-          regular expression
-          <span className="text-[var(--text-faint)] text-xs">· searches the current branch of the most recently updated repo scope</span>
-        </label>
-      )}
+    <div className="search-page">
+      <header className="search-hero">
+        <span className="search-hero-icon"><Search size={21} aria-hidden="true" /></span>
+        <span className="search-eyebrow">Find what you need</span>
+        <h1>Search code</h1>
+        <p>Search across repositories you can access. Describe behavior to find related code, or switch to literal search for exact matches.</p>
+      </header>
 
-      {error && <div className="text-[13px] text-[var(--red)] mb-3">{error}</div>}
-      {retrievalInfo && <div className="text-xs text-[var(--text-faint)] mb-3" role="status">{retrievalInfo}</div>}
+      <section className="search-panel card" aria-label="Code search controls">
+        <div className="search-panel-top">
+          <div className="search-mode-copy">
+            <span className="search-mode-icon"><Sparkles size={16} aria-hidden="true" /></span>
+            <span><strong>{mode === "semantic" ? "Semantic search" : "Literal search"}</strong><small>{mode === "semantic" ? "Find code by describing what it does" : "Find exact text or use a regular expression"}</small></span>
+          </div>
+          <div className="search-mode-switch" aria-label="Search mode">
+          <button
+            type="button"
+            className={`btn search-mode-button ${mode === "semantic" ? "is-selected" : ""}`}
+            aria-pressed={mode === "semantic"}
+            onClick={() => { setMode("semantic"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
+          ><Sparkles size={14} aria-hidden="true" />Semantic</button>
+          <button
+            type="button"
+            className={`btn search-mode-button ${mode === "literal" ? "is-selected" : ""}`}
+            aria-pressed={mode === "literal"}
+            onClick={() => { setMode("literal"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
+          ><Code2 size={14} aria-hidden="true" />Literal / regex</button>
+          </div>
+        </div>
+
+        <form className="search-query-form" onSubmit={(event) => { event.preventDefault(); void run(); }}>
+          <label className="sr-only" htmlFor="code-search-query">Search code</label>
+          <div className="search-query-field">
+            <Search size={17} aria-hidden="true" />
+            <input
+              id="code-search-query"
+              className="search-query-input"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={mode === "semantic"
+                ? "Describe behavior, for example: rate limiting logic"
+                : isRegex ? "verifyTotp\\(|FORGE_SECRET" : "Exact text, error code, or function name"}
+            />
+            {q && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQ("")}>Clear</button>}
+          </div>
+          <button className="btn btn-primary search-submit" type="submit" disabled={busy || !q.trim()}>
+            <Search size={15} aria-hidden="true" />{busy ? "Searching…" : "Search"}
+          </button>
+        </form>
+      {mode === "literal" && (
+        <div className="search-options">
+          <label className="search-regex-toggle">
+            <input type="checkbox" checked={isRegex} onChange={(e) => setIsRegex(e.target.checked)} />
+            <span>Use regular expression</span>
+          </label>
+          <span>Searches the current branch of the most recently updated repository.</span>
+        </div>
+      )}
+      </section>
+
+      {error && <div className="search-error" role="alert"><strong>Search couldn’t finish.</strong><span>{error}</span></div>}
+      {retrievalInfo && <div className="search-retrieval" role="status"><span className="search-retrieval-dot" />{retrievalInfo}</div>}
+
+      {results === null && matches === null && !error && !q.trim() && (
+        <section className="search-start card" aria-label="Search tips">
+          <div className="search-start-intro">
+            <span className="search-start-icon"><Sparkles size={17} aria-hidden="true" /></span>
+            <div><h2>Start with a question or a phrase</h2><p>{mode === "semantic" ? "Semantic search understands intent, so you can describe a task in your own words." : "Literal search finds exact strings. Turn on regex to match patterns across the current repository scope."}</p></div>
+          </div>
+          <div className="search-examples-label">Try a search</div>
+          <div className="search-examples">
+            {(mode === "semantic"
+              ? ["rate limiting logic", "authentication failure handling", "webhook retries"]
+              : ["verifyTotp", "FORGE_SECRET", "createSession"]
+            ).map((example) => (
+              <button type="button" key={example} className="search-example" onClick={() => setQ(example)}>
+                {mode === "semantic" ? <Sparkles size={13} aria-hidden="true" /> : <Code2 size={13} aria-hidden="true" />}
+                {example}<ArrowRight size={13} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {mode === "semantic" && staleIndexCount > 0 && (
         <div className="card p-4 mb-4" role="status">
@@ -138,17 +186,17 @@ export default function SearchPage() {
       )}
 
       {results !== null && results.length === 0 && matches === null && (
-        <div className="empty-state card">
-          <div className="glyph">⌕</div>
-          <h3>No matches</h3>
+        <div className="search-result-empty card">
+          <span className="search-empty-icon"><Search size={20} aria-hidden="true" /></span>
+          <h2>No matching code found</h2>
           <p>No indexed code matched. Rebuild any indexes listed above, try another phrasing, or switch to literal search.</p>
         </div>
       )}
       {matches !== null && matches.length === 0 && (
-        <div className="empty-state card">
-          <div className="glyph">⌕</div>
-          <h3>No matches on the current branch</h3>
-          <p>Check the pattern, or widen the search to other branches.</p>
+        <div className="search-result-empty card">
+          <span className="search-empty-icon"><Search size={20} aria-hidden="true" /></span>
+          <h2>No matches on the current branch</h2>
+          <p>Check the pattern or spelling, then try another repository or search mode.</p>
         </div>
       )}
 

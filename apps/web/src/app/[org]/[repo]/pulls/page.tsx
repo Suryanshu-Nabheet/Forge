@@ -1,6 +1,7 @@
 import { findVisibleRepo } from "@/server/authz";
 import { listPrs } from "@/server/api";
 import { prRiskColor } from "@/components/risk";
+import { ArrowRight, CheckCircle2, ChevronRight, Clock3, GitMerge, GitPullRequest, XCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -22,46 +23,50 @@ export default async function PullsPage({ params, searchParams }: {
   const closed = prs.filter((p) => p.status !== "open");
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-lg font-semibold">Pull requests</h1>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-[var(--text-faint)]">{open.length} open</span>
-          <a href={`/${org}/${repo}/pulls/new`} className="btn btn-primary text-xs">New pull request</a>
+    <div className="pulls-page">
+      <div className="page-heading pull-list-heading">
+        <div>
+          <h1>Pull requests</h1>
+          <p>Review proposed changes and follow their progress into the default branch.</p>
         </div>
+        <a href={`/${org}/${repo}/pulls/new`} className="btn btn-primary"><GitPullRequest size={15} aria-hidden="true" />New pull request</a>
       </div>
-      <div className="card divide-y">
+      <div className="pull-list-summary" aria-label="Pull request counts on this page">
+        <span className="pull-summary-open"><GitPullRequest size={15} aria-hidden="true" /><strong>{open.length}</strong> open</span>
+        <span className="pull-summary-closed"><CheckCircle2 size={15} aria-hidden="true" /><strong>{closed.length}</strong> closed or merged</span>
+        {prs.length === PAGE_SIZE && <span className="pull-summary-note">Counts for this page</span>}
+      </div>
+      <div className="pull-list card">
         {prs.length === 0 && (
-          <div className="px-4 py-8 text-center text-[var(--text-dim)] text-[13px]">
-            No pull requests. Push a branch named <code className="mono">i&lt;n&gt;-description</code> to auto-open one from intent #n — or use <a className="underline" href={`/${org}/${repo}/pulls/new`}>New pull request</a>.
+          <div className="pull-list-empty">
+            <span className="pull-empty-icon"><GitPullRequest size={22} aria-hidden="true" /></span>
+            <h2>No pull requests yet</h2>
+            <p>Open a pull request to propose changes for review. You can also push a branch linked to an intent.</p>
+            <a href={`/${org}/${repo}/pulls/new`} className="btn btn-primary"><GitPullRequest size={15} aria-hidden="true" />New pull request</a>
           </div>
         )}
         {[...open, ...closed].map((p) => (
-          <a key={p.id} href={`/${org}/${repo}/pulls/${p.number}`} className="block px-4 py-3 hover:bg-[var(--bg-hover)]">
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <span className="font-medium">{p.title}</span>
-              <span className="text-xs text-[var(--text-faint)]">#{p.number}</span>
-              {p.status === "open" ? (
-                <span className="text-xs text-[var(--purple)]">● open</span>
-              ) : p.status === "merged" ? (
-                <span className="text-xs text-[var(--purple)]">✓ merged</span>
-              ) : (
-                <span className="text-xs text-[var(--text-faint)]">✕ closed</span>
-              )}
-              <span className="flex-1" />
-              {p.riskScore !== null && (
-                <span className={`text-xs mono ${prRiskColor(p.riskScore)}`}>risk {Math.round(p.riskScore)} · {p.reviewMode ?? "mode not recorded"}</span>
-              )}
-              <span className="text-xs text-[var(--text-dim)] mono">{p.headBranch} → {p.baseBranch}</span>
-            </div>
-            <div className="text-xs text-[var(--text-faint)] mt-1">
-              by {p.authorName} · {timeAgo(p.createdAt)}
-            </div>
+          <a key={p.id} href={`/${org}/${repo}/pulls/${p.number}`} className="pull-list-row">
+            <span className={`pull-status-icon ${p.status === "open" ? "is-open" : p.status === "merged" ? "is-merged" : "is-closed"}`}>
+              {p.status === "open" ? <GitPullRequest size={18} aria-hidden="true" /> : p.status === "merged" ? <GitMerge size={18} aria-hidden="true" /> : <XCircle size={18} aria-hidden="true" />}
+            </span>
+            <span className="pull-list-main">
+              <span className="pull-list-title"><strong>{p.title}</strong><span className="pull-list-number">#{p.number}</span></span>
+              <span className="pull-list-meta">{p.authorName}<span aria-hidden="true">·</span><Clock3 size={12} aria-hidden="true" /><time dateTime={p.createdAt}>{timeAgo(p.createdAt)}</time></span>
+            </span>
+            <span className="pull-list-details">
+              <span className={`pull-status-pill ${p.status === "open" ? "is-open" : p.status === "merged" ? "is-merged" : "is-closed"}`}>
+                {p.status === "open" ? "Open" : p.status === "merged" ? "Merged" : "Closed"}
+              </span>
+              <span className="pull-branch-flow"><code>{p.headBranch}</code><ArrowRight size={13} aria-hidden="true" /><code>{p.baseBranch}</code></span>
+              {p.riskScore !== null && <span className={`pull-risk ${prRiskColor(p.riskScore)}`}>Risk {Math.round(p.riskScore)} <span>· {p.reviewMode ?? "unrated"}</span></span>}
+            </span>
+            <ChevronRight className="pull-list-chevron" size={17} aria-hidden="true" />
           </a>
         ))}
       </div>
       {prs.length === PAGE_SIZE && oldest !== undefined && (
-        <div className="mt-4 flex justify-between text-[13px]">
+        <div className="pull-pagination">
           {beforeNum ? (
             <a className="text-[var(--accent)] hover:underline"
               href={`/${org}/${repo}/pulls?before=${newest}`}>→ newer</a>
