@@ -343,10 +343,9 @@ export async function prJobEvents(prId: number) {
 
 // ---------- notifications ----------
 
-/** Unread activity count for the nav badge: activities newer than the
- * user's notificationsReadAt marker, across their orgs. */
+/** Inbox badge count: unread activity plus open pull requests assigned for review. */
 export async function countUnreadNotifications(userId: number): Promise<number> {
-  const rows = await db.execute(sql`
+  const [activityRows, reviewRows] = await Promise.all([db.execute(sql`
     SELECT count(*)::int AS n
     FROM activities a
     JOIN repositories r ON r.id = a.repo_id
@@ -355,6 +354,35 @@ export async function countUnreadNotifications(userId: number): Promise<number> 
         SELECT org_id FROM org_members WHERE user_id = ${userId}
       ))
       AND a.created_at > (SELECT notifications_read_at FROM users WHERE id = ${userId})
+  `), db.execute(sql`
+    SELECT count(*)::int AS n
+    FROM pr_review_requests rr
+    JOIN pull_requests pr ON pr.id = rr.pr_id
+    JOIN repositories r ON r.id = pr.repo_id
+    JOIN organizations o ON o.id = r.org_id
+    WHERE rr.user_id = ${userId}
+      AND pr.status = 'open'
+      AND (o.owner_id = ${userId} OR o.id IN (
+        SELECT org_id FROM org_members WHERE user_id = ${userId}
+      ))
+  `)]);
+  const activityCount = Number((activityRows.rows[0] as { n: number } | undefined)?.n ?? 0);
+  const reviewCount = Number((reviewRows.rows[0] as { n: number } | undefined)?.n ?? 0);
+  return activityCount + reviewCount;
+}
+
+export async function countPendingReviewRequests(userId: number): Promise<number> {
+  const rows = await db.execute(sql`
+    SELECT count(*)::int AS n
+    FROM pr_review_requests rr
+    JOIN pull_requests pr ON pr.id = rr.pr_id
+    JOIN repositories r ON r.id = pr.repo_id
+    JOIN organizations o ON o.id = r.org_id
+    WHERE rr.user_id = ${userId}
+      AND pr.status = 'open'
+      AND (o.owner_id = ${userId} OR o.id IN (
+        SELECT org_id FROM org_members WHERE user_id = ${userId}
+      ))
   `);
   return Number((rows.rows[0] as { n: number } | undefined)?.n ?? 0);
 }

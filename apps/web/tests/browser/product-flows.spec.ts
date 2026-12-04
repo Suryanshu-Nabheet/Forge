@@ -82,7 +82,7 @@ test.describe("Forge browser product flows", () => {
     expect(logout.ok()).toBe(true);
     await page.goto("/login?next=%2Fsearch");
     await page.getByLabel("Email").fill(owner.email);
-    await page.getByLabel("Password").fill(owner.password);
+    await page.getByLabel("Password", { exact: true }).fill(owner.password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { name: "Two-factor code" })).toBeVisible();
     await page.getByLabel("6-digit code from your authenticator").fill(totp(secret));
@@ -109,11 +109,18 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.locator("pre").filter({ hasText: sentinel })).toBeVisible();
 
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Sign in to Forge" })).toBeVisible();
+    const authWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(authWidth.document, `auth screen overflow at ${authWidth.viewport}px`).toBeLessThanOrEqual(authWidth.viewport + 1);
+
     const signedOut = await page.context().request.post(`${baseURL}/api/auth/logout`);
     expect(signedOut.ok()).toBe(true);
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Explore Forge" })).toBeVisible();
     await expect(page.getByText("Repositories and recent work across your Forge account.")).toHaveCount(0);
+    await page.goto("/notifications");
+    await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
   });
 
   test("creates an issue, updates repository settings, and shows signed-out recovery", async ({ page }) => {
@@ -128,6 +135,14 @@ test.describe("Forge browser product flows", () => {
     await page.goto(`/${org}/${repo}/issues`);
     await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+
+    await page.goto("/notifications");
+    await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await expect(page.locator(".inbox-notification-row")).toContainText("Browser-created issue");
+    await page.getByRole("button", { name: "Unread" }).click();
+    await expect(page.locator(".inbox-notification-row")).toContainText("Browser-created issue");
+    await page.getByRole("button", { name: "Mark all read" }).click();
+    await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/settings`);
     await page.getByLabel("Protected branch names, separated by commas").fill("main, release");
@@ -253,7 +268,11 @@ async function register(page: Page, account: typeof owner): Promise<void> {
   await page.getByLabel("Email").fill(account.email);
   await page.getByLabel("Name").fill(account.name);
   await page.getByLabel("Handle").fill(account.handle);
-  await page.getByLabel("Password").fill(account.password);
+  await page.getByLabel("Password", { exact: true }).fill(account.password);
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "text");
+  await page.getByRole("button", { name: "Hide password" }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "password");
   const responsePromise = page.waitForResponse((response) => response.url().endsWith("/api/auth/register"));
   await page.getByRole("button", { name: "Create account" }).click();
   const response = await responsePromise;
@@ -265,7 +284,7 @@ async function register(page: Page, account: typeof owner): Promise<void> {
 async function signIn(page: Page, account: typeof owner): Promise<void> {
   await page.goto("/login");
   await page.getByLabel("Email").fill(account.email);
-  await page.getByLabel("Password").fill(account.password);
+  await page.getByLabel("Password", { exact: true }).fill(account.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).not.toHaveURL(/\/login/);
 }

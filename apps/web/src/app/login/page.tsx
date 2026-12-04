@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { ArrowRight, Eye, EyeOff, GitBranch, GitPullRequest, ShieldCheck } from "lucide-react";
+import { ForgeMark } from "@/components/ForgeBrand";
 import { safePostLoginPath } from "@/client/auth-redirect";
 
 export default function LoginPage() {
@@ -19,6 +21,7 @@ export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [name, setName] = useState("");
   const [handle, setHandle] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   async function submit() {
     setBusy(true);
@@ -58,76 +61,104 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="max-w-sm mx-auto mt-16">
-      <h1 className="text-lg font-semibold mb-4">
-        {totpStage ? "Two-factor code" : mode === "login" ? "Sign in" : "Create account"}
-      </h1>
-      <p className="text-[12px] text-[var(--text-faint)] mb-4 text-center">
-        Press <span className="kbd">Ctrl+K / ⌘K</span> anywhere to navigate
-      </p>
+    <div className="auth-page">
+      <section className="auth-pitch" aria-label="About Forge">
+        <div className="auth-pitch-brand"><ForgeMark size={34} /><span>Forge</span></div>
+        <span className="auth-pitch-eyebrow">Code collaboration, made clear</span>
+        <h1>Build together.<br />Ship with confidence.</h1>
+        <p>Keep code, review, and planned work connected from the first branch to the final merge.</p>
+        <div className="auth-feature-list">
+          <div><span><GitBranch size={16} aria-hidden="true" /></span><strong>Track every branch and commit</strong></div>
+          <div><span><GitPullRequest size={16} aria-hidden="true" /></span><strong>Review changes with your team</strong></div>
+          <div><span><ShieldCheck size={16} aria-hidden="true" /></span><strong>Protect accounts with two-factor sign-in</strong></div>
+        </div>
+      </section>
+
+      <section className="auth-form-area">
       <form
-        className="card p-5 space-y-4 fade-in"
+        className="auth-card card fade-in"
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
         }}
       >
+        <div className="auth-card-heading">
+          <span className="auth-card-mark"><ForgeMark size={22} /></span>
+          <div>
+            <h2>{totpStage ? "Two-factor code" : mode === "login" ? "Sign in to Forge" : "Create your account"}</h2>
+            <p>{totpStage ? "Enter a code to finish signing in." : mode === "login" ? "Continue to your repositories and review work." : "Set up your account to start collaborating."}</p>
+          </div>
+        </div>
         {totpStage ? (
           <>
-            <div>
-              <label htmlFor="auth-code" className="text-[13px] text-[var(--text-dim)] block mb-1">
+            <div className="auth-field">
+              <label htmlFor="auth-code">
                 {recoveryMode ? "Recovery code (one of the codes shown at enrollment)" : "6-digit code from your authenticator"}
               </label>
               <input
                 id="auth-code"
                 className="input mono"
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => setCode(e.target.value.replace(/\s/g, ""))}
                 placeholder={recoveryMode ? "xxxx-xxxx" : "123456"}
                 autoComplete="one-time-code"
+                required
                 autoFocus
               />
             </div>
-            {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
-            <button className="btn btn-primary w-full justify-center" disabled={busy || !code.trim()}>
+            {error && <div className="auth-error" role="alert">{error}</div>}
+            <button className="btn btn-primary auth-submit" disabled={busy || !code.trim()}>
               {busy ? "Verifying…" : "Verify"}
+              {!busy && <ArrowRight size={15} aria-hidden="true" />}
             </button>
-            <button type="button" className="btn w-full justify-center" onClick={() => { setRecoveryMode((v) => !v); setError(null); }}>
+            <button type="button" className="btn auth-secondary" onClick={() => { setRecoveryMode((v) => !v); setError(null); }}>
               {recoveryMode ? "Use an authenticator code instead" : "Use a recovery code instead"}
             </button>
           </>
         ) : (
           <>
-            <div>
-              <label htmlFor="auth-email" className="text-[13px] text-[var(--text-dim)] block mb-1">Email</label>
-              <input id="auth-email" className="input" type="email" autoComplete={mode === "login" ? "username" : "email"} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ada@acme.dev" />
+            <div className="auth-field">
+              <label htmlFor="auth-email">Email address</label>
+              <input id="auth-email" className="input" type="email" autoComplete={mode === "login" ? "username" : "email"} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required />
             </div>
             {mode === "register" && (
               <>
-                <div>
-                  <label htmlFor="auth-name" className="text-[13px] text-[var(--text-dim)] block mb-1">Name</label>
-                  <input id="auth-name" className="input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace" />
+                <div className="auth-field">
+                  <label htmlFor="auth-name">Name</label>
+                  <input id="auth-name" className="input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace" required />
                 </div>
-                <div>
-                  <label htmlFor="auth-handle" className="text-[13px] text-[var(--text-dim)] block mb-1">Handle</label>
-                  <input id="auth-handle" className="input mono" autoComplete="nickname" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="ada" />
+                <div className="auth-field">
+                  <label htmlFor="auth-handle">Handle</label>
+                  <input id="auth-handle" className="input mono" autoComplete="nickname" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="ada" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,38}" title="Use 1–39 letters, numbers, hyphens, or underscores." required />
+                  <small>1–39 letters, numbers, hyphens, or underscores.</small>
                 </div>
               </>
             )}
-            <div>
-              <label htmlFor="auth-password" className="text-[13px] text-[var(--text-dim)] block mb-1">Password</label>
-              <input id="auth-password" className="input" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <div className="auth-field">
+              <label htmlFor="auth-password">Password</label>
+              <div className="auth-password-field">
+                <input id="auth-password" className="input" type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} minLength={mode === "register" ? 8 : undefined} required />
+                <button type="button" className="auth-password-toggle" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((visible) => !visible)}>
+                  {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
+              {mode === "register" && <small>Use at least 8 characters.</small>}
             </div>
-            {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
-            <button className="btn btn-primary w-full justify-center" disabled={busy || !email || !password}>
-              {busy ? "Working…" : mode === "login" ? "Sign in" : "Create account"}
+            {error && <div className="auth-error" role="alert">{error}</div>}
+            <button className="btn btn-primary auth-submit" disabled={busy || !email || !password}>
+              {busy ? "Working…" : mode === "login" ? "Sign in" : "Create account"}{!busy && <ArrowRight size={15} aria-hidden="true" />}
             </button>
-            <button type="button" className="btn w-full justify-center" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(null); }}>
-              {mode === "login" ? "Need an account? Register" : "Have an account? Sign in"}
-            </button>
+            <div className="auth-switch">
+              <span>{mode === "login" ? "New to Forge?" : "Already have an account?"}</span>
+              <button type="button" aria-label={mode === "login" ? "Need an account? Register" : "Have an account? Sign in"} onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(null); }}>
+                {mode === "login" ? "Create account" : "Sign in"}
+              </button>
+            </div>
           </>
         )}
       </form>
+      <p className="auth-keyboard-hint">Press <span className="kbd">Ctrl+K / ⌘K</span> to navigate Forge.</p>
+      </section>
     </div>
   );
 }

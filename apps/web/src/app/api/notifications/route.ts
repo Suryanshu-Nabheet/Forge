@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { db, activities, organizations, repositories, orgMembers, users, pullRequests, prReviewRequests } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
+import { countPendingReviewRequests } from "@/server/api";
 
 const PAGE_SIZE = 50;
 
@@ -50,13 +51,14 @@ export async function GET(req: Request) {
     .limit(1);
   const readAt = readRes[0]?.readAt ?? new Date(0);
 
-  const unread = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(activities)
-    .innerJoin(repositories, eq(repositories.id, activities.repoId))
-    .where(and(inArray(repositories.orgId, orgIds), gt(activities.createdAt, readAt)));
-
-  const reviewQueue = await pendingReviewRequests(user.id, orgIds);
+  const [unread, reviewQueue, pendingReviewCount] = await Promise.all([
+    db.select({ n: sql<number>`count(*)::int` })
+      .from(activities)
+      .innerJoin(repositories, eq(repositories.id, activities.repoId))
+      .where(and(inArray(repositories.orgId, orgIds), gt(activities.createdAt, readAt))),
+    pendingReviewRequests(user.id, orgIds),
+    countPendingReviewRequests(user.id),
+  ]);
 
   return NextResponse.json({
     notifications: rows.map((r) => ({
@@ -74,7 +76,7 @@ export async function GET(req: Request) {
       title: q.title,
       source: q.source,
     })),
-    unread: Number(unread[0]?.n ?? 0) + reviewQueue.length,
+    unread: Number(unread[0]?.n ?? 0) + pendingReviewCount,
   });
 }
 
@@ -110,5 +112,5 @@ export async function POST() {
   const user = await requireUser();
   if (!user) return unauthorized();
   await db.update(users).set({ notificationsReadAt: new Date() }).where(eq(users.id, user.id));
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, unread: await countPendingReviewRequests(user.id) });
 }

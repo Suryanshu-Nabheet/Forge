@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  ArrowRight, Bell, CheckCheck, Clock3, GitBranch, GitMerge, GitPullRequest,
+  ShieldCheck, Tag, Wrench, X,
+} from "lucide-react";
 
 interface Notification {
   id: number;
@@ -12,6 +17,8 @@ interface Notification {
   data: Record<string, unknown>;
 }
 
+type ReviewRequest = { repo: string; number: number; title: string; source: string };
+
 const TYPE_LABELS: Record<string, string> = {
   pr_opened: "opened a pull request",
   pr_merged: "merged a pull request",
@@ -22,154 +29,194 @@ const TYPE_LABELS: Record<string, string> = {
   pr_changes_requested: "requested changes on a pull request",
   review_requested: "requested a review",
   intent_created: "created an intent",
-  intent_scaffolded: "scaffolded a branch for an intent",
+  intent_scaffolded: "started work on an intent",
   intent_closed: "closed an intent",
   intent_reopened: "reopened an intent",
+  branch_deleted: "deleted a branch",
 };
 
 export default function NotificationsPage() {
+  const router = useRouter();
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [needsReview, setNeedsReview] = useState<Array<{ repo: string; number: number; title: string; source: string }>>([]);
+  const [needsReview, setNeedsReview] = useState<ReviewRequest[]>([]);
   const [unread, setUnread] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
+  const [filter, setFilter] = useState<"all" | "unread">("all");
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/notifications");
-        if (res.status === 401) {
-          setAuthRequired(true);
-          return;
-        }
-        if (!res.ok) {
-          setLoadError(`Could not load your inbox (${res.status}).`);
-          return;
-        }
-        const data = (await res.json()) as {
-          notifications: Notification[];
-          unread: number;
-          needsReview?: Array<{ repo: string; number: number; title: string; source: string }>;
-        };
-        setNotifications(data.notifications);
-        setNeedsReview(data.needsReview ?? []);
-        setUnread(data.unread);
-      } catch {
-        setLoadError("Could not load your inbox. Check your connection and try again.");
-      } finally {
-        setLoaded(true);
-      }
-    })();
+    void loadInbox();
   }, []);
+
+  async function loadInbox() {
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/notifications");
+      if (res.status === 401) {
+        setAuthRequired(true);
+        return;
+      }
+      if (!res.ok) {
+        setLoadError(`Could not load your inbox (${res.status}).`);
+        return;
+      }
+      const data = (await res.json()) as {
+        notifications: Notification[];
+        unread: number;
+        needsReview?: ReviewRequest[];
+      };
+      setNotifications(data.notifications);
+      setNeedsReview(data.needsReview ?? []);
+      setUnread(data.unread);
+      setAuthRequired(false);
+    } catch {
+      setLoadError("Could not load your inbox. Check your connection and try again.");
+    } finally {
+      setLoaded(true);
+    }
+  }
 
   async function markAllRead() {
     setMarking(true);
+    setActionError(null);
     try {
-      await fetch("/api/notifications", { method: "POST" });
-      setUnread(0);
-      setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-    } catch { /* badge refreshes next load */ }
-    finally { setMarking(false); }
+      const res = await fetch("/api/notifications", { method: "POST" });
+      const data = await res.json().catch(() => ({})) as { unread?: number; error?: string };
+      if (res.status === 401) {
+        setAuthRequired(true);
+        return;
+      }
+      if (!res.ok) throw new Error(data.error ?? `Could not mark notifications as read (${res.status}).`);
+      setUnread(data.unread ?? needsReview.length);
+      setNotifications((previous) => previous.map((notification) => ({ ...notification, unread: false })));
+      router.refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not mark notifications as read. Try again.");
+    } finally {
+      setMarking(false);
+    }
   }
 
-  function hrefFor(n: Notification): string {
-    const num = (n.data as { number?: number }).number;
-    if (n.type.startsWith("pr_") && typeof num === "number") return `/${n.repo}/pulls/${num}`;
-    if (/^intent/.test(n.type) && typeof num === "number") return `/${n.repo}/issues/${num}`;
-    if (n.type === "release_published") {
-      const tag = (n.data as { tag?: string }).tag;
-      return tag ? `/${n.repo}/releases` : `/${n.repo}`;
-    }
-    return `/${n.repo}`;
+  function hrefFor(notification: Notification): string {
+    const number = typeof notification.data.number === "number" ? notification.data.number : null;
+    if (notification.type.startsWith("pr_") && number !== null) return `/${notification.repo}/pulls/${number}`;
+    if (notification.type.startsWith("intent_") && number !== null) return `/${notification.repo}/issues/${number}`;
+    if (notification.type === "release_published") return `/${notification.repo}/releases`;
+    return `/${notification.repo}`;
   }
+
+  const unreadNotifications = notifications.filter((notification) => notification.unread).length;
+  const visibleNotifications = filter === "unread"
+    ? notifications.filter((notification) => notification.unread)
+    : notifications;
 
   return (
-    <div className="max-w-2xl">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-lg font-semibold">Inbox</h1>
-        <div className="flex items-center gap-3">
-          {!authRequired && !loadError && <span className="text-xs text-[var(--text-faint)]">{unread} unread</span>}
-          {!authRequired && !loadError && unread > 0 && (
-            <button className="btn px-2 py-1 text-xs" disabled={marking} onClick={markAllRead}>
-              {marking ? "Marking…" : "Mark all read"}
+    <div className="inbox-page">
+      <header className="page-heading inbox-heading">
+        <div>
+          <h1>Inbox</h1>
+          <p>Notifications and review requests from your organizations.</p>
+        </div>
+        <div className="inbox-heading-actions">
+          {!authRequired && !loadError && <span className="inbox-unread-count"><Bell size={14} aria-hidden="true" />{unread} unread</span>}
+          {!authRequired && !loadError && unreadNotifications > 0 && (
+            <button className="btn inbox-mark-read" disabled={marking} onClick={markAllRead}>
+              <CheckCheck size={14} aria-hidden="true" />{marking ? "Marking…" : "Mark all read"}
             </button>
           )}
         </div>
-      </div>
+      </header>
+
       {needsReview.length > 0 && (
-        <div className="card divide-y mb-4">
-          <div className="px-4 py-2 text-[11px] uppercase tracking-wide text-[var(--text-faint)]">
-            needs your review ({needsReview.length})
+        <section className="inbox-review card" aria-labelledby="needs-review-heading">
+          <div className="inbox-section-heading">
+            <span className="inbox-section-icon"><ShieldCheck size={16} aria-hidden="true" /></span>
+            <span>
+              <h2 id="needs-review-heading">Needs your review</h2>
+              <p>{needsReview.length} pull request{needsReview.length === 1 ? "" : "s"} waiting for you</p>
+            </span>
           </div>
-          {needsReview.map((q) => (
-            <a key={`${q.repo}-${q.number}`} href={`/${q.repo}/pulls/${q.number}`}
-              className="block px-4 py-2.5 hover:bg-[var(--bg-hover)]">
-              <div className="flex items-baseline gap-2 flex-wrap">
-                <span className="text-[13px] font-medium">{q.title}</span>
-                <span className="text-xs text-[var(--text-faint)]">#{q.number}</span>
-                {q.source === "codeowners" && (
-                  <span className="text-[10px] text-[var(--text-faint)]" title="assigned via CODEOWNERS">⚙</span>
-                )}
-                <span className="flex-1" />
-                <span className="mono text-xs text-[var(--text-faint)]">{q.repo}</span>
-              </div>
+          {needsReview.map((request) => (
+            <a key={`${request.repo}-${request.number}`} href={`/${request.repo}/pulls/${request.number}`} className="inbox-review-row">
+              <span className="inbox-review-pr"><GitPullRequest size={16} aria-hidden="true" /></span>
+              <span className="inbox-row-copy">
+                <span className="inbox-row-title">{request.title}<span>#{request.number}</span></span>
+                <span className="inbox-row-meta">
+                  <span className="mono">{request.repo}</span>
+                  {request.source === "codeowners" && <span className="inbox-assignment"><Wrench size={10} aria-hidden="true" />CODEOWNERS</span>}
+                </span>
+              </span>
+              <ArrowRight size={15} aria-hidden="true" />
             </a>
           ))}
-        </div>
+        </section>
       )}
-      <div className="card divide-y">
+
+      <div className="inbox-toolbar">
+        <div className="inbox-filter-group" role="group" aria-label="Filter notifications">
+          <button type="button" className={filter === "all" ? "is-active" : ""} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+            All<span>{notifications.length}</span>
+          </button>
+          <button type="button" className={filter === "unread" ? "is-active" : ""} aria-pressed={filter === "unread"} onClick={() => setFilter("unread")}>
+            Unread<span>{unreadNotifications}</span>
+          </button>
+        </div>
+        {!authRequired && !loadError && <span className="inbox-latest-note">Latest 50 notifications</span>}
+      </div>
+
+      {actionError && <div className="inbox-action-error" role="alert"><X size={14} aria-hidden="true" />{actionError}</div>}
+
+      <div className="inbox-notifications card">
         {!loaded && (
-          <div className="p-4 space-y-3">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="space-y-2">
-                <div className="skeleton h-3.5 w-2/3" />
-                <div className="skeleton h-3 w-1/3" />
+          <div className="inbox-loading" aria-label="Loading notifications">
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="inbox-skeleton-row">
+                <div className="skeleton h-8 w-8 rounded-lg" />
+                <div><div className="skeleton h-3.5 w-2/3" /><div className="skeleton h-3 w-1/3 mt-2" /></div>
               </div>
             ))}
           </div>
         )}
         {loaded && authRequired && (
-          <div className="empty-state">
-            <div className="glyph">◈</div>
-            <h3>Sign in to view your inbox</h3>
+          <div className="inbox-empty">
+            <span className="inbox-empty-icon"><Bell size={20} aria-hidden="true" /></span>
+            <h2>Sign in to view your inbox</h2>
             <p>Your notifications and review requests are tied to your account.</p>
-            <a href="/login" className="btn btn-primary mt-3">Sign in</a>
+            <a href="/login?next=%2Fnotifications" className="btn btn-primary">Sign in</a>
           </div>
         )}
         {loaded && loadError && (
-          <div className="empty-state">
-            <div className="glyph">!</div>
-            <h3>Inbox unavailable</h3>
+          <div className="inbox-empty">
+            <span className="inbox-empty-icon is-error"><X size={20} aria-hidden="true" /></span>
+            <h2>Inbox unavailable</h2>
             <p>{loadError}</p>
-            <a href="/notifications" className="btn mt-3">Try again</a>
+            <button className="btn" onClick={() => { setLoaded(false); void loadInbox(); }}>Try again</button>
           </div>
         )}
-        {loaded && !authRequired && !loadError && notifications.length === 0 && needsReview.length === 0 && (
-          <div className="empty-state">
-            <div className="glyph">◈</div>
-            <h3>All caught up</h3>
-            <p>Activity from your organizations and review requests will land here.</p>
+        {loaded && !authRequired && !loadError && visibleNotifications.length === 0 && (
+          <div className="inbox-empty">
+            <span className="inbox-empty-icon"><CheckCheck size={20} aria-hidden="true" /></span>
+            <h2>{filter === "unread" ? "No unread notifications" : notifications.length === 0 && needsReview.length === 0 ? "All caught up" : "No recent notifications"}</h2>
+            <p>{filter === "unread" ? "You’ve read all recent activity. Review requests stay listed above until they’re handled." : "Activity from your organizations will appear here."}</p>
+            {filter === "unread" && notifications.length > 0 && <button className="btn" onClick={() => setFilter("all")}>View all notifications</button>}
           </div>
         )}
-        {notifications.map((n) => (
-          <a key={n.id} href={hrefFor(n)} className="block px-4 py-3 hover:bg-[var(--bg-hover)]">
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <span className={`text-[13px] ${n.unread ? "font-semibold" : "text-[var(--text-dim)]"}`}>
-                {n.actor ?? "someone"}{" "}
-                <span className="text-[var(--text-dim)]">{TYPE_LABELS[n.type] ?? n.type}</span>
+        {loaded && !authRequired && !loadError && visibleNotifications.map((notification) => (
+          <a key={notification.id} href={hrefFor(notification)} className={`inbox-notification-row ${notification.unread ? "is-unread" : ""}`}>
+            <span className={`inbox-notification-icon ${activityTone(notification.type)}`}>{activityIcon(notification.type)}</span>
+            <span className="inbox-row-copy">
+              <span className="inbox-notification-line"><strong>{notification.actor ?? "Someone"}</strong> {activityLabel(notification.type)}</span>
+              {typeof notification.data.title === "string" && <span className="inbox-row-title">{notification.data.title}</span>}
+              <span className="inbox-row-meta">
+                <span className="mono">{notification.repo}</span><span aria-hidden="true">·</span>
+                <Clock3 size={11} aria-hidden="true" /><time dateTime={notification.createdAt ?? undefined}>{timeAgo(notification.createdAt)}</time>
               </span>
-              {n.unread && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
-              <span className="flex-1" />
-              <span className="mono text-xs text-[var(--text-faint)]">{n.repo}</span>
-            </div>
-            {"title" in n.data && (
-              <div className="text-xs text-[var(--text-faint)] mt-0.5 truncate">
-                {String((n.data as { title?: string }).title)}
-              </div>
-            )}
-            <div className="text-[11px] text-[var(--text-faint)] mt-0.5">{timeAgo(n.createdAt)}</div>
+            </span>
+            {notification.unread && <span className="inbox-unread-dot" aria-label="Unread" />}
+            <ArrowRight className="inbox-row-arrow" size={14} aria-hidden="true" />
           </a>
         ))}
       </div>
@@ -177,11 +224,32 @@ export default function NotificationsPage() {
   );
 }
 
+function activityLabel(type: string): string {
+  return TYPE_LABELS[type] ?? "updated a repository";
+}
+
+function activityIcon(type: string) {
+  if (type === "pr_merged") return <GitMerge size={16} aria-hidden="true" />;
+  if (type.startsWith("pr_")) return <GitPullRequest size={16} aria-hidden="true" />;
+  if (type.startsWith("intent_")) return <CheckCheck size={16} aria-hidden="true" />;
+  if (type === "release_published") return <Tag size={16} aria-hidden="true" />;
+  if (type === "branch_deleted") return <GitBranch size={16} aria-hidden="true" />;
+  return <Bell size={16} aria-hidden="true" />;
+}
+
+function activityTone(type: string): string {
+  if (type.startsWith("pr_")) return type === "pr_merged" ? "is-purple" : "is-blue";
+  if (type.startsWith("intent_")) return "is-green";
+  if (type === "release_published") return "is-yellow";
+  return "is-neutral";
+}
+
 function timeAgo(iso: string | null): string {
   if (!iso) return "";
-  const s = Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+  const seconds = Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
