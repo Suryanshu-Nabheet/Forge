@@ -283,9 +283,18 @@ test.describe("Forge browser product flows", () => {
 
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {
     await signIn(page, owner);
-    await page.setViewportSize({ width: 375, height: 812 });
+    await page.setViewportSize({ width: 320, height: 812 });
     await page.goto("/");
     await expect(page.getByRole("heading", { name: /Welcome back/ })).toBeVisible();
+    const mobileSearch = page.getByRole("button", { name: "Open command palette" });
+    await expect(mobileSearch).toBeVisible();
+    const mobileSearchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(mobileSearchWidth.document, `dashboard overflow at ${mobileSearchWidth.viewport}px`).toBeLessThanOrEqual(mobileSearchWidth.viewport + 1);
+    await mobileSearch.click();
+    const mobilePalette = page.getByPlaceholder(/Jump to/);
+    await expect(mobilePalette).toBeFocused();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 375, height: 812 });
     const dashboardWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(dashboardWidth.document, `dashboard overflow at ${dashboardWidth.viewport}px`).toBeLessThanOrEqual(dashboardWidth.viewport + 1);
 

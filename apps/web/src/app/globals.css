@@ -618,7 +618,8 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
   .site-nav-link { padding: 0 8px; font-size: 0; gap: 0; }
   .site-nav-link svg { width: 18px; height: 18px; }
   .notification-count { font-size: 9px; min-width: 16px; height: 16px; margin-left: -5px; }
-  .command-search { display: none; }
+  .command-search { width: 34px; min-width: 34px; min-height: 34px; margin-left: 0; justify-content: center; gap: 0; padding: 0; }
+  .command-search > span, .command-search kbd { display: none; }
   .site-nav-actions { gap: 7px; }
   .new-repo-button { min-height: 32px; padding: 0 9px; }
   .new-repo-button span { display: none; }
@@ -651,6 +652,12 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
   .file-tree-name { grid-column: 1; grid-row: 1; }
   .file-tree-commit { grid-column: 1; grid-row: 2; padding-left: 25px; font-size: 10px; }
   .file-tree-date { grid-column: 2; grid-row: 1 / span 2; }
+}
+@media (max-width: 360px) {
+  .site-nav { gap: 4px; padding-inline: 9px; }
+  .site-nav .forge-brand > span { display: none; }
+  .site-nav-link { padding-inline: 5px; }
+  .site-nav-actions { gap: 4px; }
 }
 
 /* Workspace dashboard */
