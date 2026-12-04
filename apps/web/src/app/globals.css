@@ -514,6 +514,14 @@ body {
   font-size: 12px;
 }
 .sidebar-link:hover { color: var(--text); background: var(--bg-hover); text-decoration: none; }
+.repo-contributor-note { margin: -1px 0 8px; color: var(--text-faint); font-size: 10px; }
+.repo-contributors { margin: 0; padding: 0; list-style: none; }
+.repo-contributor { display: flex; align-items: center; gap: 9px; padding: 8px 0; border-top: 1px solid var(--border); }
+.repo-contributor:first-child { padding-top: 0; border-top: 0; }
+.repo-contributor-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.repo-contributor-name { overflow: hidden; color: var(--text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.repo-contributor-count { color: var(--text-faint); font-size: 10px; }
+.repo-contributor-empty { color: var(--text-faint); font-size: 11px; }
 .file-browser { overflow: hidden; }
 .latest-commit-summary {
   min-height: 66px;

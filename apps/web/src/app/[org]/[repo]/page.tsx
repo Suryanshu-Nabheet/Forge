@@ -8,7 +8,7 @@ import { FileFinder } from "@/components/FileFinder";
 import {
   ChevronDown, ChevronRight, ChevronUp, Code2, File, FileArchive, FileAudio, FileCode2, FileImage,
   FileJson2, FileText, FileVideo, Folder, GitBranch,
-  GitCommitHorizontal, GitPullRequest, History, LockKeyhole, Globe2,
+  History, LockKeyhole, Globe2,
 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +35,7 @@ export default async function CodePage({ params, searchParams }: PageProps) {
   const isFile = fileBlob !== null;
   const entries = !isFile && sha ? await repoTree(gitDir, sha, treePath) : [];
   const commits = sha ? await repoCommits(gitDir, sha, 10) : [];
+  const recentContributors = groupRecentContributors(commits);
   const pathCommits = !isFile && sha && entries.length > 0 ? await treePathCommits(gitDir, sha, treePath) : [];
   const entryNames = new Set(entries.map((entry) => entry.path));
   const latestCommitByEntry = new Map<string, TreePathCommit>();
@@ -156,12 +157,25 @@ export default async function CodePage({ params, searchParams }: PageProps) {
             <div className="sidebar-detail"><span>Latest commit</span><strong className="mono text-[11px]">{sha?.slice(0, 7) ?? "—"}</strong></div>
           </div>
         </section>
-        <section className="sidebar-panel">
-          <h2>Explore this repository</h2>
-          <div className="sidebar-panel-body p-2">
-            <a href={"/" + org + "/" + repo + "/commits"} className="sidebar-link"><GitCommitHorizontal size={15} aria-hidden="true" />Commits<ChevronUp className="rotate-90 ml-auto" size={14} aria-hidden="true" /></a>
-            <a href={"/" + org + "/" + repo + "/branches"} className="sidebar-link"><GitBranch size={15} aria-hidden="true" />Branches<ChevronUp className="rotate-90 ml-auto" size={14} aria-hidden="true" /></a>
-            <a href={"/" + org + "/" + repo + "/pulls"} className="sidebar-link"><GitPullRequest size={15} aria-hidden="true" />Pull requests<ChevronUp className="rotate-90 ml-auto" size={14} aria-hidden="true" /></a>
+        <section className="sidebar-panel" aria-labelledby="recent-contributors-heading">
+          <h2 id="recent-contributors-heading">Recent contributors</h2>
+          <div className="sidebar-panel-body">
+            {commits.length > 0 && <p className="repo-contributor-note">From this branch’s latest {commits.length} {commits.length === 1 ? "commit" : "commits"}</p>}
+            {recentContributors.length > 0 ? (
+              <ul className="repo-contributors">
+                {recentContributors.map((contributor) => (
+                  <li className="repo-contributor" key={contributor.key}>
+                    <span className="commit-avatar" aria-hidden="true">{initials(contributor.name)}</span>
+                    <span className="repo-contributor-copy">
+                      <strong className="repo-contributor-name">{contributor.name}</strong>
+                      <span className="repo-contributor-count">{contributor.count} {contributor.count === 1 ? "commit" : "commits"}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="repo-contributor-empty">No commits on this branch yet.</p>
+            )}
           </div>
         </section>
       </aside>
@@ -200,6 +214,18 @@ function LatestCommitSummary({ org, repo, commit }: {
 
 function initials(name: string): string {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || "?";
+}
+
+function groupRecentContributors(commits: Awaited<ReturnType<typeof repoCommits>>) {
+  const contributors = new Map<string, { key: string; name: string; count: number }>();
+  for (const commit of commits) {
+    const name = commit.authorName.trim() || "Unknown author";
+    const key = commit.authorEmail.trim().toLocaleLowerCase() || name.toLocaleLowerCase();
+    const existing = contributors.get(key);
+    if (existing) existing.count += 1;
+    else contributors.set(key, { key, name, count: 1 });
+  }
+  return [...contributors.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
 function formatCommitDate(iso: string): string {
