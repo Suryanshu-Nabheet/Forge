@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { Globe2, LockKeyhole, Plus, ShieldCheck } from "lucide-react";
+
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,38}$/;
 
 export default function NewRepoForm() {
   const router = useRouter();
@@ -13,21 +16,30 @@ export default function NewRepoForm() {
   const [error, setError] = useState<string | null>(null);
   const [authExpired, setAuthExpired] = useState(false);
 
-  async function submit() {
+  const orgValid = SLUG_PATTERN.test(orgSlug.trim());
+  const nameValid = SLUG_PATTERN.test(name.trim());
+  const canCreate = orgValid && nameValid;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !canCreate) return;
     setBusy(true);
     setError(null);
     try {
       const res = await fetch("/api/repos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orgSlug, name, description, visibility }),
+        body: JSON.stringify({ orgSlug: orgSlug.trim(), name: name.trim(), description: description.trim(), visibility }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (res.ok) router.push(`/${orgSlug}/${name}`);
-      else if (res.status === 401) setAuthExpired(true);
-      else setError(data.error ?? "Could not create repository.");
+      const data = await res.json().catch(() => ({})) as { error?: string; orgSlug?: string; name?: string };
+      if (res.status === 401) {
+        setAuthExpired(true);
+        return;
+      }
+      if (!res.ok) throw new Error(data.error ?? `Could not create repository (${res.status}).`);
+      router.push(`/${data.orgSlug ?? orgSlug.trim()}/${data.name ?? name.trim()}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof Error ? e.message : "Could not create repository. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -35,10 +47,10 @@ export default function NewRepoForm() {
 
   if (authExpired) {
     return (
-      <div className="max-w-xl">
-        <h1 className="text-lg font-semibold mb-2">New repository</h1>
-        <div className="card p-5">
-          <p className="text-[13px] text-[var(--text-dim)] mb-4">Your session ended. Sign in again to create this repository.</p>
+      <div className="new-repo-page">
+        <h1>New repository</h1>
+        <div className="card new-repo-session-ended">
+          <p>Your session ended. Sign in again to create this repository.</p>
           <a className="btn btn-primary" href="/login?next=%2Fnew">Sign in</a>
         </div>
       </div>
@@ -46,36 +58,109 @@ export default function NewRepoForm() {
   }
 
   return (
-    <div className="max-w-xl">
-      <h1 className="text-lg font-semibold mb-4">New repository</h1>
-      <div className="card p-5 space-y-4">
-        <div className="flex gap-3">
-          <div className="flex-1">
-            <label htmlFor="repo-org-slug" className="text-[13px] text-[var(--text-dim)] block mb-1">Org slug</label>
-            <input id="repo-org-slug" className="input mono" value={orgSlug} onChange={(e) => setOrgSlug(e.target.value)} placeholder="acme" autoComplete="off" />
-          </div>
-          <div className="flex-1">
-            <label htmlFor="repo-name" className="text-[13px] text-[var(--text-dim)] block mb-1">Repository name</label>
-            <input id="repo-name" className="input mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="iris" autoComplete="off" />
-          </div>
-        </div>
+    <div className="new-repo-page">
+      <a className="new-repo-back" href="/">← Dashboard</a>
+      <header className="new-repo-heading">
         <div>
-          <label htmlFor="repo-description" className="text-[13px] text-[var(--text-dim)] block mb-1">Description</label>
-          <input id="repo-description" className="input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Service iris" />
+          <p className="new-repo-eyebrow">Get started</p>
+          <h1>Create a new repository</h1>
+          <p>Choose an owner and name, then decide who can see your code.</p>
         </div>
-        <div>
-          <label htmlFor="repo-visibility" className="text-[13px] text-[var(--text-dim)] block mb-1">Visibility</label>
-          <select id="repo-visibility" className="input" style={{ width: "auto" }} value={visibility} onChange={(e) => setVisibility(e.target.value as "public" | "private")}>
-            <option value="public">Public</option>
-            <option value="private">Private</option>
-          </select>
-        </div>
-        {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
-        <div className="flex justify-end">
-          <button className="btn btn-primary" disabled={busy || !orgSlug.trim() || !name.trim()} onClick={submit}>
-            {busy ? "Creating…" : "Create repository"}
-          </button>
-        </div>
+        <span className="new-repo-heading-icon" aria-hidden="true"><Plus size={20} /></span>
+      </header>
+
+      <div className="new-repo-layout">
+        <form className="card new-repo-form" onSubmit={(event) => void submit(event)}>
+          <section className="new-repo-section" aria-labelledby="new-repo-name-heading">
+            <div className="new-repo-section-heading"><h2 id="new-repo-name-heading">Owner and repository</h2><p>Use a short, memorable name for your project.</p></div>
+            <div className="new-repo-name-fields">
+              <div className="new-repo-field">
+                <label htmlFor="repo-org-slug">Owner (org slug) <span>Required</span></label>
+                <input
+                  id="repo-org-slug"
+                  className="input mono"
+                  value={orgSlug}
+                  onChange={(event) => { setOrgSlug(event.target.value.toLowerCase()); setError(null); }}
+                  placeholder="acme"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={39}
+                  pattern="[a-z0-9][a-z0-9-]{0,38}"
+                  title="Use lowercase letters, numbers, and hyphens; start with a letter or number."
+                  aria-describedby="repo-owner-help"
+                  required
+                />
+                <p id="repo-owner-help">Existing organizations need your write access. A new slug creates an organization for you.</p>
+              </div>
+              <span className="new-repo-name-divider" aria-hidden="true">/</span>
+              <div className="new-repo-field">
+                <label htmlFor="repo-name">Repository name <span>Required</span></label>
+                <input
+                  id="repo-name"
+                  className="input mono"
+                  value={name}
+                  onChange={(event) => { setName(event.target.value.toLowerCase()); setError(null); }}
+                  placeholder="iris"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={39}
+                  pattern="[a-z0-9][a-z0-9-]{0,38}"
+                  title="Use lowercase letters, numbers, and hyphens; start with a letter or number."
+                  required
+                />
+              </div>
+            </div>
+            <div className="new-repo-path-preview" aria-live="polite">
+              <span>Repository path</span><code>{orgSlug.trim() || "owner"}/{name.trim() || "repository"}</code>
+            </div>
+          </section>
+
+          <section className="new-repo-section" aria-labelledby="new-repo-description-heading">
+            <div className="new-repo-section-heading"><h2 id="new-repo-description-heading">About this project</h2><p>Help people understand what this project does.</p></div>
+            <div className="new-repo-field">
+              <label htmlFor="repo-description" className="sr-only">Description</label>
+              <textarea id="repo-description" className="input" rows={3} maxLength={350} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="A short summary of your project" />
+              <div className="new-repo-description-meta"><span>Optional</span><span>{description.length}/350</span></div>
+            </div>
+          </section>
+
+          <fieldset className="new-repo-section new-repo-visibility">
+            <legend>Visibility <span>Required</span></legend>
+            <p className="new-repo-visibility-help">Choose who can view and clone this repository.</p>
+            <div className="new-repo-visibility-options">
+              <label className={`new-repo-visibility-option ${visibility === "public" ? "is-selected" : ""}`}>
+                <input type="radio" name="visibility" value="public" checked={visibility === "public"} onChange={() => setVisibility("public")} />
+                <span className="new-repo-visibility-icon"><Globe2 size={16} aria-hidden="true" /></span>
+                <span><strong>Public</strong><small>Anyone can view and clone this repository.</small></span>
+              </label>
+              <label className={`new-repo-visibility-option ${visibility === "private" ? "is-selected" : ""}`}>
+                <input type="radio" name="visibility" value="private" checked={visibility === "private"} onChange={() => setVisibility("private")} />
+                <span className="new-repo-visibility-icon"><LockKeyhole size={16} aria-hidden="true" /></span>
+                <span><strong>Private</strong><small>Only organization members with access can view it.</small></span>
+              </label>
+            </div>
+          </fieldset>
+
+          {error && <div className="new-repo-error" role="alert">{error}</div>}
+          <div className="new-repo-submit-row">
+            <span><ShieldCheck size={13} aria-hidden="true" /> You can change access and protection settings later.</span>
+            <button className="btn btn-primary" type="submit" disabled={busy || !canCreate}>{busy ? "Creating…" : "Create repository"}</button>
+          </div>
+        </form>
+
+        <aside className="new-repo-tips">
+          <div className="card new-repo-tip-card">
+            <div className="new-repo-tip-icon"><ShieldCheck size={16} aria-hidden="true" /></div>
+            <h2>What happens next?</h2>
+            <ul>
+              <li><strong>Your repository starts empty</strong><span>Forge creates the repository and protects the default branch.</span></li>
+              <li><strong>Push your code</strong><span>Use the Git instructions on the new repository page.</span></li>
+              <li><strong>Collaborate</strong><span>Open issues, review changes, and add organization members.</span></li>
+            </ul>
+          </div>
+        </aside>
       </div>
     </div>
   );

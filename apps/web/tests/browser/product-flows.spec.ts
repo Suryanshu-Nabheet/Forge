@@ -38,7 +38,18 @@ test.describe("Forge browser product flows", () => {
     await page.getByLabel("Org slug").fill(org);
     await page.getByLabel("Repository name").fill(repo);
     await page.getByLabel("Description").fill("Browser coverage repository");
-    await page.getByLabel("Visibility").selectOption("public");
+    await page.getByRole("radio", { name: /Public/ }).check();
+    await expect(page.locator(".new-repo-path-preview")).toContainText(`${org}/${repo}`);
+    const newRepoEndpoint = "**/api/repos";
+    await page.route(newRepoEndpoint, async (route) => route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Repository name already exists. Try another name." }),
+    }));
+    await page.getByRole("button", { name: "Create repository" }).click();
+    await expect(page.locator(".new-repo-error")).toHaveText("Repository name already exists. Try another name.");
+    await expect(page.getByLabel("Repository name")).toHaveValue(repo);
+    await page.unroute(newRepoEndpoint);
     await page.getByRole("button", { name: "Create repository" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
     await expect(page.getByText("Empty repository. Push your first commit:")).toBeVisible();
@@ -317,7 +328,7 @@ test.describe("Forge browser product flows", () => {
     expect(pullsWidth.document, `pull request list overflow at ${pullsWidth.viewport}px`)
       .toBeLessThanOrEqual(pullsWidth.viewport + 1);
 
-    for (const route of ["commits", "branches", "issues", "issues/new", "issues/1", "pulls/new"]) {
+    for (const route of ["commits", "branches", "issues", "issues/new", "issues/1", "pulls/new", "new"]) {
       await page.goto(`/${org}/${repo}/${route}`);
       const width = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
       expect(width.document, `${route} overflow at ${width.viewport}px`).toBeLessThanOrEqual(width.viewport + 1);
