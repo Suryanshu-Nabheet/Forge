@@ -18,11 +18,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const theme = cookieStore.get("forge-theme")?.value === "light" ? "light" : "dark";
   let repos: Array<{ orgSlug: string; name: string }> = [];
   let userName: string | null = null;
+  let userHandle: string | null = null;
   let unread = 0;
   let userId: number | null = null;
   try {
     const u = await currentUser();
     userName = u?.name ?? null;
+    userHandle = u?.handle ?? null;
     userId = u?.id ?? null;
   } catch { userName = null; }
   try {
@@ -36,7 +38,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <CommandPalette repos={repos} />
         <div className="min-h-screen flex flex-col">
-          <SiteHeader unread={unread} userName={userName} initialTheme={theme} />
+          <SiteHeader unread={unread} userName={userName} userHandle={userHandle} initialTheme={theme} />
           <main className="site-main flex-1 w-full mx-auto px-4 py-7">{children}</main>
           <footer className="border-t py-3 text-center text-xs text-[var(--text-faint)]">
             <span className="inline-flex items-center justify-center gap-2"><ForgeMark size={17} /><span className="font-semibold text-[var(--text-dim)]">Forge</span></span>

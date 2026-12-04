@@ -131,8 +131,9 @@ test.describe("Forge browser product flows", () => {
     await sshKeyRow.getByRole("button", { name: "Remove" }).click();
     await expect(sshKeyRow).toHaveCount(0);
 
-    const logout = await page.context().request.post(`${baseURL}/api/auth/logout`);
-    expect(logout.ok()).toBe(true);
+    await page.getByRole("button", { name: `Account menu for ${owner.name}` }).click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page).toHaveURL(/\/login$/);
     await page.goto("/login?next=%2Fsearch");
     await page.getByLabel("Email").fill(owner.email);
     await page.getByLabel("Password", { exact: true }).fill(owner.password);
@@ -243,8 +244,9 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Save protection rules" }).click();
     await expect(page.getByText("2 protected")).toBeVisible();
 
-    const logout = await page.context().request.post(`${baseURL}/api/auth/logout`);
-    expect(logout.ok()).toBe(true);
+    await page.getByRole("button", { name: `Account menu for ${owner.name}` }).click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page).toHaveURL(/\/login$/);
     await page.goto(`/${org}/${repo}/issues/1`);
     await expect(page.getByRole("link", { name: "Sign in to comment" })).toBeVisible();
     await expect(page.getByLabel("Write a comment")).toHaveCount(0);
@@ -315,8 +317,27 @@ test.describe("Forge browser product flows", () => {
 
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {
     await signIn(page, owner);
-    await page.setViewportSize({ width: 320, height: 812 });
     await page.goto("/");
+    const accountMenu = page.getByRole("button", { name: `Account menu for ${owner.name}` });
+    await accountMenu.click();
+    await expect(accountMenu).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" }))
+      .toHaveAttribute("href", `/u/${owner.handle}`);
+    await expect(page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Account settings" }))
+      .toHaveAttribute("href", "/settings");
+    await page.keyboard.press("Escape");
+    await expect(accountMenu).toHaveAttribute("aria-expanded", "false");
+    await expect(accountMenu).toBeFocused();
+
+    await page.route("**/api/auth/logout", async (route) => route.fulfill({ status: 503, body: "" }));
+    await accountMenu.click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page.locator(".account-menu-error")).toHaveText("Could not sign out. Check your connection and try again.");
+    await expect(accountMenu).toHaveAttribute("aria-expanded", "true");
+    await page.unroute("**/api/auth/logout");
+    await page.keyboard.press("Escape");
+
+    await page.setViewportSize({ width: 320, height: 812 });
     await expect(page.getByRole("heading", { name: "Repositories", level: 1 })).toBeVisible();
     const firstRepository = page.locator(".workspace-repository").first();
     await expect(firstRepository).toBeVisible();
@@ -329,8 +350,27 @@ test.describe("Forge browser product flows", () => {
     await mobileSearch.click();
     const mobilePalette = page.getByPlaceholder(/Jump to/);
     await expect(mobilePalette).toBeFocused();
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+    await expect(page.getByRole("listbox", { name: "Command results" })).toBeVisible();
     await expect(mobilePalette).toHaveAttribute("placeholder", /issues/);
     await page.keyboard.press("Escape");
+    await expect(mobileSearch).toBeFocused();
+
+    await page.evaluate(() => {
+      const editable = document.createElement("div");
+      editable.contentEditable = "true";
+      editable.dataset.testSlashInput = "true";
+      document.body.append(editable);
+      editable.focus();
+    });
+    await page.keyboard.press("/");
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toHaveCount(0);
+    await page.locator('[data-test-slash-input="true"]').evaluate((element) => element.remove());
+    await mobileSearch.focus();
+    await page.keyboard.press("/");
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(mobileSearch).toBeFocused();
     await page.setViewportSize({ width: 375, height: 812 });
     const dashboardWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(dashboardWidth.document, `dashboard overflow at ${dashboardWidth.viewport}px`).toBeLessThanOrEqual(dashboardWidth.viewport + 1);

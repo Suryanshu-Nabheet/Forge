@@ -7,7 +7,7 @@ import { ForgeBrand } from "@/components/ForgeBrand";
 import { SignOutButton } from "@/components/SignOutButton";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
-export function SiteHeader({ unread, userName, initialTheme }: { unread: number; userName: string | null; initialTheme: "dark" | "light" }) {
+export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unread: number; userName: string | null; userHandle: string | null; initialTheme: "dark" | "light" }) {
   const pathname = usePathname();
   const isDashboard = pathname === "/";
   const isSearch = pathname.startsWith("/search");
@@ -42,8 +42,8 @@ export function SiteHeader({ unread, userName, initialTheme }: { unread: number;
         <div className="site-nav-actions">
           <Link href="/new" className="new-repo-button"><Plus size={16} aria-hidden="true" /><span>New</span></Link>
           <ThemeToggle initialTheme={initialTheme} />
-          {userName ? (
-            <SignOutButton name={userName} />
+          {userName && userHandle ? (
+            <SignOutButton name={userName} handle={userHandle} />
           ) : (
             <Link href="/login" className="sign-in-link">Sign in</Link>
           )}

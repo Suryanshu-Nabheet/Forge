@@ -311,6 +311,91 @@ body {
   background: var(--bg-raised);
 }
 .site-nav-actions { display: flex; align-items: center; gap: 10px; }
+.account-menu { position: relative; flex: none; }
+.account-menu-trigger {
+  min-height: 36px;
+  max-width: 190px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 12px;
+}
+.account-menu-trigger:hover, .account-menu-trigger[aria-expanded="true"] { border-color: var(--border); background: var(--bg-hover); color: var(--text); }
+.account-menu-avatar {
+  width: 27px;
+  height: 27px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: 50%;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.account-menu-name { overflow: hidden; max-width: 120px; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu-trigger > svg { flex: none; color: var(--text-faint); }
+.account-menu-popover {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(250px, calc(100vw - 20px));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg-raised);
+  box-shadow: 0 12px 32px color-mix(in srgb, #000 30%, transparent);
+}
+.account-menu-popover[hidden] { display: none; }
+.account-menu-identity { display: flex; flex-direction: column; gap: 3px; padding: 13px 14px 11px; border-bottom: 1px solid var(--border); }
+.account-menu-full-name { overflow: hidden; color: var(--text); font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu-handle { overflow: hidden; color: var(--text-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu-links { display: flex; flex-direction: column; padding: 5px; }
+.account-menu-links a, .account-menu-sign-out {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+}
+.account-menu-links a:hover { background: var(--bg-hover); color: var(--text); text-decoration: none; }
+.account-menu-links svg, .account-menu-sign-out svg { color: var(--text-faint); }
+.account-menu-footer { padding: 5px; border-top: 1px solid var(--border); }
+.account-menu-sign-out { width: 100%; cursor: pointer; }
+.account-menu-sign-out:hover:not(:disabled) { background: var(--bg-hover); color: var(--red); }
+.account-menu-sign-out:hover:not(:disabled) svg { color: var(--red); }
+.account-menu-sign-out:disabled { cursor: wait; opacity: .65; }
+.account-menu-error { margin: 4px 8px 7px; color: var(--red); font-size: 11px; line-height: 1.4; }
+.command-palette-dialog [role="option"] { min-height: 38px; cursor: pointer; }
+.command-palette-dialog [role="option"]:hover { background: var(--bg-hover); }
+.command-palette-footer { align-items: center; justify-content: space-between; }
+.command-palette-close {
+  flex: none;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-raised);
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 11px;
+}
+.command-palette-close:hover { border-color: var(--border-strong); color: var(--text); }
 .new-repo-button {
   display: inline-flex;
   align-items: center;
@@ -779,6 +864,8 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
   .site-nav-link.is-active::after { left: 6px; right: 6px; }
   .site-nav-actions { gap: 5px; }
   .site-nav-actions .icon-button { width: 31px; height: 31px; }
+  .account-menu-trigger { min-height: 32px; gap: 4px; padding-inline: 1px; }
+  .account-menu-name { display: none; }
   .site-nav-actions .sign-in-link { font-size: 12px; }
   .code-sidebar { grid-template-columns: 1fr; }
   .code-menu { margin-left: auto; }

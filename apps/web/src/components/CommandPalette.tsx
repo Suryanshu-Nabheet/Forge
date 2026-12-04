@@ -2,10 +2,9 @@
 
 // ⌘K command palette — global fuzzy navigation.
 // Scoring: subsequence match with bonuses for word-boundary starts,
-// consecutive runs, and prefix hits (ripgrep-flavored fuzzy). Results
-// group by kind; empty query shows recently-visited items.
+// consecutive runs, and prefix hits (ripgrep-flavored fuzzy).
 
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 
 interface Action {
@@ -47,6 +46,8 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -57,7 +58,7 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
         setOpen((v) => !v);
       } else if (e.key === "Escape") {
         setOpen(false);
-      } else if (e.key === "/" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+      } else if (e.key === "/" && !isEditableTarget(e.target)) {
         // GitHub-style "/" focuses the palette for quick nav.
         e.preventDefault();
         setOpen(true);
@@ -74,10 +75,14 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
 
   useEffect(() => {
     if (open) {
+      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setCursor(0);
-      setTimeout(() => inputRef.current?.focus(), 10);
+      const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0);
+      return () => window.clearTimeout(focusTimer);
     }
+    if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus();
+    previousFocusRef.current = null;
   }, [open]);
 
   // Scroll the highlighted row into view.
@@ -105,14 +110,19 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
     }),
   ];
 
-  const scored = query
+  const quickAccess = [
+    ...actions.slice(0, 5),
+    ...actions.filter((action) => action.id.startsWith("repo-")).slice(0, 3),
+  ];
+  const normalizedQuery = query.trim();
+  const scored = normalizedQuery
     ? actions
-        .map((a) => ({ a, s: Math.max(fuzzyScore(query, a.label), a.keywords ? fuzzyScore(query, a.keywords) : 0) }))
+        .map((a) => ({ a, s: Math.max(fuzzyScore(normalizedQuery, a.label), a.keywords ? fuzzyScore(normalizedQuery, a.keywords) : 0) }))
         .filter((x) => x.s > 0)
         .sort((x, y) => y.s - x.s)
         .slice(0, 30)
         .map((x) => x.a)
-    : actions.slice(0, 12);
+    : quickAccess;
 
   // Group consecutive items by their group for section headers.
   const rows: Array<{ type: "header"; group: Action["group"] } | { type: "item"; action: Action; idx: number }> = [];
@@ -127,8 +137,8 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
     idx++;
   }
 
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setCursor((c) => Math.min(c + 1, scored.length - 1)); }
+  const onKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setCursor((c) => Math.min(c + 1, Math.max(0, scored.length - 1))); }
     if (e.key === "ArrowUp") { e.preventDefault(); setCursor((c) => Math.max(c - 1, 0)); }
     if (e.key === "Enter") {
       e.preventDefault();
@@ -137,28 +147,65 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
     }
   };
 
+  const keepFocusInDialog = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab") return;
+    const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+      'input:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    );
+    if (!focusable?.length) { e.preventDefault(); return; }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !dialogRef.current?.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh]" style={{ background: "rgba(0,0,0,0.55)" }} onClick={close}>
-      <div className="card w-[560px] max-w-[92vw] overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-3 pt-[min(15vh,120px)] pb-8" style={{ background: "rgba(0,0,0,0.55)" }} onClick={close}>
+      <div
+        ref={dialogRef}
+        className="command-palette-dialog card w-[560px] max-w-[92vw] overflow-hidden shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="command-palette-title"
+        onKeyDown={keepFocusInDialog}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="command-palette-title" className="sr-only">Command palette</h2>
         <input
           ref={inputRef}
+          type="search"
+          role="combobox"
+          aria-label="Search commands and repositories"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          aria-controls="command-results"
+          aria-activedescendant={scored[cursor] ? `command-option-${cursor}` : undefined}
           className="w-full bg-transparent border-0 outline-none px-4 py-3 text-[14px] border-b"
           placeholder="Jump to… (repos, issues, pulls, releases, ask)"
           value={query}
           onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
           onKeyDown={onKey}
         />
-        <div className="max-h-[340px] overflow-y-auto" ref={listRef}>
-          {scored.length === 0 && <div className="px-4 py-6 text-center text-[13px] text-[var(--text-dim)]">No matches</div>}
+        <div id="command-results" role="listbox" aria-label="Command results" className="max-h-[340px] overflow-y-auto" ref={listRef}>
+          {scored.length === 0 && <div role="status" className="px-4 py-6 text-center text-[13px] text-[var(--text-dim)]">No matches</div>}
           {rows.map((row, i) =>
             row.type === "header" ? (
-              <div key={`h-${i}`} className="px-4 pt-2.5 pb-1 text-[10px] uppercase tracking-wide text-[var(--text-faint)]">
+              <div key={`h-${i}`} role="presentation" className="px-4 pt-2.5 pb-1 text-[10px] uppercase tracking-wide text-[var(--text-faint)]">
                 {row.group}
               </div>
             ) : (
-              <button
+              <div
+                id={`command-option-${row.idx}`}
+                role="option"
+                aria-selected={row.idx === cursor}
                 key={row.action.id}
                 data-idx={row.idx}
                 className={`w-full text-left px-4 py-2 text-[13px] flex items-center ${row.idx === cursor ? "bg-[var(--bg-hover)]" : ""}`}
@@ -167,14 +214,22 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
               >
                 <span className="flex-1">{row.action.label}</span>
                 {row.action.hint && <span className="mono text-[10px] text-[var(--text-faint)]">{row.action.hint}</span>}
-              </button>
+              </div>
             ),
           )}
         </div>
-        <div className="border-t px-4 py-1.5 text-[11px] text-[var(--text-faint)] flex gap-3 flex-wrap">
-          <span>↑↓ navigate</span><span>↵ select</span><span>esc close</span><span>/ opens</span>
+        <div className="command-palette-footer border-t px-4 py-1.5 text-[11px] text-[var(--text-faint)] flex gap-3 flex-wrap">
+          <div className="flex gap-3 flex-wrap" aria-hidden="true">
+            <span>↑↓ navigate</span><span>↵ select</span><span>esc close</span><span>/ opens</span>
+          </div>
+          <button type="button" className="command-palette-close" onClick={close}>Close</button>
         </div>
       </div>
     </div>
   );
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
