@@ -402,6 +402,28 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
     await expect(page.getByRole("listbox", { name: "Command results" })).toBeVisible();
     await expect(mobilePalette).toHaveAttribute("placeholder", /issues/);
+    const commandResults = page.getByRole("listbox", { name: "Command results" });
+    const commandOptions = commandResults.getByRole("option");
+    const lastCommandOption = `command-option-${(await commandOptions.count()) - 1}`;
+    await expect(mobilePalette).toHaveAttribute("aria-activedescendant", "command-option-0");
+    await mobilePalette.press("ArrowUp");
+    await expect(mobilePalette).toHaveAttribute("aria-activedescendant", lastCommandOption);
+    await mobilePalette.press("Home");
+    await expect(mobilePalette).toHaveAttribute("aria-activedescendant", "command-option-0");
+    await mobilePalette.press("ArrowDown");
+    await expect(mobilePalette).toHaveAttribute("aria-activedescendant", "command-option-1");
+    await mobilePalette.press("End");
+    await expect(mobilePalette).toHaveAttribute("aria-activedescendant", lastCommandOption);
+    await mobilePalette.press("ArrowDown");
+    await expect(mobilePalette).toHaveAttribute("aria-activedescendant", "command-option-0");
+    await mobilePalette.fill("qzx-no-command-match");
+    await expect(commandResults.getByRole("status")).toHaveText("No matches");
+    await mobilePalette.press("ArrowDown");
+    await mobilePalette.press("ArrowUp");
+    await mobilePalette.press("Home");
+    await mobilePalette.press("End");
+    await expect(mobilePalette).not.toHaveAttribute("aria-activedescendant");
+    await mobilePalette.fill("");
     await page.keyboard.press("Escape");
     await expect(mobileSearch).toBeFocused();
 

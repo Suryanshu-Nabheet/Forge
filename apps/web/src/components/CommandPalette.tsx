@@ -168,6 +168,10 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
         .map((x) => x.a)
     : quickAccess;
 
+  useEffect(() => {
+    if (cursor >= scored.length) setCursor(Math.max(0, scored.length - 1));
+  }, [cursor, scored.length]);
+
   // Group consecutive items by their group for section headers.
   const rows: Array<{ type: "header"; group: Action["group"] } | { type: "item"; action: Action; idx: number }> = [];
   let lastGroup: Action["group"] | null = null;
@@ -182,9 +186,19 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
   }
 
   const onKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setCursor((c) => Math.min(c + 1, Math.max(0, scored.length - 1))); }
-    if (e.key === "ArrowUp") { e.preventDefault(); setCursor((c) => Math.max(c - 1, 0)); }
-    if (e.key === "Enter") {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setCursor((c) => scored.length === 0 ? 0 : (c + 1) % scored.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setCursor((c) => scored.length === 0 ? 0 : (c - 1 + scored.length) % scored.length);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setCursor(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setCursor(Math.max(0, scored.length - 1));
+    } else if (e.key === "Enter") {
       e.preventDefault();
       const a = scored[cursor];
       if (a) { close(); a.run(); }
