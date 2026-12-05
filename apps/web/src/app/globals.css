@@ -1395,6 +1395,10 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .account-settings-inline-form { display: flex; align-items: center; gap: 6px; }
 .account-settings-inline-form .input { width: 112px; min-width: 0; font-size: 11px; }
 .account-settings-inline-form .btn { min-height: 31px; flex: none; padding-inline: 9px; font-size: 12px; }
+.account-settings-twofa-controls { display: grid; justify-items: start; gap: 5px; }
+.account-settings-mode-switch { width: fit-content; padding: 0; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; font-size: 11px; text-decoration: underline; text-underline-offset: 2px; }
+.account-settings-mode-switch:hover:not(:disabled) { color: var(--accent); }
+.account-settings-mode-switch:disabled { cursor: not-allowed; opacity: .55; }
 .account-settings-twofa-setup, .account-settings-recovery { display: grid; gap: 12px; }
 .account-settings-secret { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
 .account-settings-secret code, .account-settings-otpauth code { overflow-wrap: anywhere; color: var(--text); font: 11px/1.5 var(--font-mono); }

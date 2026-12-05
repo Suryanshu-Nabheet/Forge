@@ -31,7 +31,7 @@ let reviewerContext: BrowserContext | null = null;
 test.describe("Forge browser product flows", () => {
   test.describe.configure({ mode: "serial" });
 
-  test("registers, creates a repository, searches code, and completes a 2FA sign-in", async ({ page }) => {
+  test("registers, creates a repository, searches code, and recovers a 2FA account", async ({ page }) => {
     await register(page, owner);
 
     await page.goto("/new");
@@ -108,6 +108,8 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Confirm & enable" }).click();
     await expect(page.getByText("Two-factor authentication is now enabled.")).toBeVisible();
     await expect(twoFactorSection.locator(".account-settings-recovery-codes > code")).toHaveCount(8);
+    const recoveryCodes = (await twoFactorSection.locator(".account-settings-recovery-codes > code").allTextContents()).map((value) => value.trim());
+    expect(recoveryCodes[0]).toMatch(/^[a-f\d]{4}-[a-f\d]{4}$/i);
     await page.getByRole("button", { name: "Done" }).click();
 
     await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
@@ -141,12 +143,18 @@ test.describe("Forge browser product flows", () => {
     await page.getByLabel("Password", { exact: true }).fill(owner.password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { name: "Two-factor code" })).toBeVisible();
-    await page.getByLabel("6-digit code from your authenticator").fill(totp(secret));
+    await page.getByRole("button", { name: "Use a recovery code instead" }).click();
+    await page.getByLabel("Recovery code (one of the codes shown at enrollment)").fill(recoveryCodes[0]!);
     await page.getByRole("button", { name: "Verify" }).click();
     await expect(page).toHaveURL(`${baseURL}/search`);
 
     await page.goto("/settings");
-    await page.getByLabel("Authenticator code to disable two-factor authentication").fill(totp(secret));
+    await page.getByRole("button", { name: "Lost access? Use a recovery code" }).click();
+    const disableRecoveryInput = page.getByLabel("Recovery code to disable two-factor authentication");
+    await disableRecoveryInput.fill(recoveryCodes[0]!);
+    await page.getByRole("button", { name: "Disable" }).click();
+    await expect(page.locator(".account-settings-error")).toHaveText("invalid recovery code");
+    await disableRecoveryInput.fill(recoveryCodes[1]!);
     await page.getByRole("button", { name: "Disable" }).click();
     await expect(page.getByText("Not enabled", { exact: true })).toBeVisible();
 

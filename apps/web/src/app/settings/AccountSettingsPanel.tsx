@@ -272,6 +272,7 @@ function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; o
   const [code, setCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [disableCode, setDisableCode] = useState("");
+  const [disableWithRecovery, setDisableWithRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -312,8 +313,9 @@ function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; o
   async function disable() {
     setBusy(true); setError(null);
     try {
-      await post({ action: "disable", code: disableCode });
+      await post({ action: "disable", ...(disableWithRecovery ? { recoveryCode: disableCode } : { code: disableCode }) });
       setDisableCode("");
+      setDisableWithRecovery(false);
       setStage("idle");
       onChanged();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -332,11 +334,39 @@ function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; o
 
         {enabled && stage === "idle" && (
           <div className="account-settings-twofa-action">
-            <p><strong>Authenticator app connected</strong><span>Enter a current code from your authenticator app to turn this off.</span></p>
-            <div className="account-settings-inline-form">
-              <label htmlFor="twofa-disable-code" className="sr-only">Authenticator code to disable two-factor authentication</label>
-              <input id="twofa-disable-code" className="input mono" placeholder="6-digit code" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} autoComplete="one-time-code" inputMode="numeric" maxLength={6} />
-              <button className="btn account-settings-danger" disabled={busy || !/^\d{6}$/.test(disableCode)} onClick={disable}>{busy ? "Working…" : "Disable"}</button>
+            <p>
+              <strong>{disableWithRecovery ? "Use a recovery code" : "Authenticator app connected"}</strong>
+              <span>{disableWithRecovery
+                ? "Enter one unused recovery code. Disabling 2FA invalidates the remaining codes."
+                : "Enter a current code from your authenticator app to turn this off."}</span>
+            </p>
+            <div className="account-settings-twofa-controls">
+              <div className="account-settings-inline-form">
+                <label htmlFor="twofa-disable-code" className="sr-only">
+                  {disableWithRecovery ? "Recovery code to disable two-factor authentication" : "Authenticator code to disable two-factor authentication"}
+                </label>
+                <input
+                  id="twofa-disable-code"
+                  className="input mono"
+                  placeholder={disableWithRecovery ? "xxxx-xxxx" : "6-digit code"}
+                  value={disableCode}
+                  onChange={(e) => setDisableCode(e.target.value)}
+                  autoComplete={disableWithRecovery ? "off" : "one-time-code"}
+                  inputMode={disableWithRecovery ? "text" : "numeric"}
+                  maxLength={disableWithRecovery ? 9 : 6}
+                />
+                <button
+                  className="btn account-settings-danger"
+                  disabled={busy || (disableWithRecovery ? !/^[a-f\d]{4}-[a-f\d]{4}$/i.test(disableCode.trim()) : !/^\d{6}$/.test(disableCode))}
+                  onClick={disable}
+                >{busy ? "Working…" : "Disable"}</button>
+              </div>
+              <button
+                className="account-settings-mode-switch"
+                type="button"
+                disabled={busy}
+                onClick={() => { setDisableWithRecovery((value) => !value); setDisableCode(""); setError(null); }}
+              >{disableWithRecovery ? "Use an authenticator code instead" : "Lost access? Use a recovery code"}</button>
             </div>
           </div>
         )}

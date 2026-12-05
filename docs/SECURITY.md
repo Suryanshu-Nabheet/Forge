@@ -12,10 +12,11 @@ map of what is enforced and where.
 | Session cookie | sha256 of token at rest, httpOnly, sameSite=lax, 30d | a DB leak does not yield usable sessions |
 | PAT (git/API) | sha256 at rest, optional expiry, soft revocation | shown once at creation |
 | SSH key | public key blob + fingerprint; byte-match + signature verify | key auth only — no password SSH |
-| TOTP 2FA | AES-256-GCM encrypted secret (`FORGE_SECRET`-derived key) | RFC 6238, ±1 period skew, atomic replay guard shared across replicas; replacing an active factor requires disabling it first; 8 single-use recovery codes (sha256 at rest) |
+| TOTP 2FA | AES-256-GCM encrypted secret (`FORGE_SECRET`-derived key) | RFC 6238, ±1 period skew, atomic replay guard shared across replicas; replacing an active factor requires disabling it with a current TOTP or unused recovery code; 8 single-use recovery codes (sha256 at rest) |
 
 **Brute-force limiting**: 5 failed logins per email per minute → 429 with
-`Retry-After`. Covers password and 2FA-code stages. In-memory by default;
+`Retry-After`. Covers password and 2FA-code stages, and TOTP or recovery-code
+attempts to disable 2FA. In-memory by default;
 **Redis-shared across replicas when `REDIS_URL` is set**.
 
 ## Authorization

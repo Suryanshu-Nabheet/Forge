@@ -657,6 +657,104 @@ describe("two-factor authentication", () => {
     expect(actions).toContain("2fa.enable");
     expect(actions).toContain("2fa.disable");
   });
+
+  it("lets a recovery code disable 2FA after authenticator access is lost", async () => {
+    const { generateTotpSecret, totpCode } = await import("@forge/db");
+    const email = "lost-authenticator@corp.dev";
+    const registration = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, name: "Recovery User", handle: "recoveryuser", password: "longpassword1" }),
+    });
+    const cookie = (registration.headers.get("set-cookie") ?? "").split(";")[0]!;
+    expect(registration.ok).toBe(true);
+
+    const enrollment = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie },
+      body: JSON.stringify({ action: "enroll" }),
+    });
+    const { secret } = await enrollment.json() as { secret: string };
+    const confirmation = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie },
+      body: JSON.stringify({ action: "confirm", code: totpCode(secret), secret }),
+    });
+    const { recoveryCodes } = await confirmation.json() as { recoveryCodes: string[] };
+    expect(confirmation.ok).toBe(true);
+
+    const recoveryLogin = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "longpassword1", recoveryCode: recoveryCodes[0] }),
+    });
+    expect(recoveryLogin.ok).toBe(true);
+    const recoverySession = (recoveryLogin.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    const replay = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: recoverySession },
+      body: JSON.stringify({ action: "disable", recoveryCode: recoveryCodes[0] }),
+    });
+    expect(replay.status).toBe(400);
+
+    const disable = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: recoverySession },
+      body: JSON.stringify({ action: "disable", recoveryCode: recoveryCodes[1] }),
+    });
+    expect(disable.ok).toBe(true);
+
+    const passwordLogin = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "longpassword1" }),
+    });
+    expect(passwordLogin.ok).toBe(true);
+    expect((await passwordLogin.json() as { totpRequired?: boolean }).totpRequired).toBeUndefined();
+  });
+
+  it("rate limits attempts to disable two-factor authentication", async () => {
+    const { generateTotpSecret, totpCode, verifyTotpAt } = await import("@forge/db");
+    const email = "disable-limit@corp.dev";
+    const registration = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, name: "Limit User", handle: "limituser", password: "longpassword1" }),
+    });
+    const cookie = (registration.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const enrollment = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie },
+      body: JSON.stringify({ action: "enroll" }),
+    });
+    const { secret } = await enrollment.json() as { secret: string };
+    const confirmation = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie },
+      body: JSON.stringify({ action: "confirm", code: totpCode(secret), secret }),
+    });
+    expect(confirmation.ok).toBe(true);
+    const invalidCode = ["000000", "000001", "999999"].find((candidate) => verifyTotpAt(secret, candidate) === null)!;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const failed = await fetch(`${BASE}/api/2fa`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie },
+        body: JSON.stringify({ action: "disable", code: invalidCode }),
+      });
+      expect(failed.status).toBe(400);
+    }
+    const blocked = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie },
+      body: JSON.stringify({ action: "disable", code: totpCode(secret) }),
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBe("60");
+    const status = await fetch(`${BASE}/api/2fa`, { headers: { cookie } });
+    expect(((await status.json()) as { enabled: boolean }).enabled).toBe(true);
+  });
 });
 
 describe("webhook redelivery", () => {
