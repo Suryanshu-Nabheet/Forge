@@ -65,8 +65,9 @@ origin/                         # repo root, pnpm workspace + turborepo
 │           ├── docker.ts      # docker CLI adapter
 │           ├── process.ts     # child_process adapter with limits
 │           └── scanner.ts    # package.json lifecycle-script prescan
-└── tests/                     # integration tests (Vitest)
-    └── e2e/git-flow.test.ts   # real git clone/push against booted server
+└── apps/web/tests/            # Vitest integration tests and Playwright flows
+    ├── e2e-git-flow.test.ts   # real Git clone/push against the booted server
+    └── browser/               # production-built Chromium workflows
 ```
 
 ## 3. Why a custom Node server (not pure Next)
@@ -144,11 +145,9 @@ The post-receive handler then:
 | `webhooks` | per-repo hooks | repoId, url, secret, events jsonb, active |
 | `webhook_deliveries` | delivery log | webhookId, event, status, responseStatus, durationMs, payload |
 
-### 4.1 Vectors without pgvector
+### 4.1 Indexed vector retrieval
 
-pgvector is not available on this machine (Homebrew Postgres 17 without the extension). The AI layer stores embeddings as `real[]` columns. Retrieval strategy:
-- A SQL `cosine_distance(real[], real[])` immutable function is created via migration for optional server-side scoring.
-- MVP scale: worker loads a repo's chunks in-process and scores in JS (unit vectors → dot product), which is fast to ~100k chunks. Cross-repo search goes through the SQL function with candidate `LIMIT`s.
+The AI layer stores provider embeddings in `real[]` columns. Migration `0010` enables PostgreSQL's `cube` extension, creates a stable 100-dimension projection, and adds a GiST index over a generated projection column. Search uses the index to select candidates, then scores the original vectors for final ordering. This avoids requiring pgvector while keeping provider dimensions intact in storage.
 
 ## 5. AI layer (`packages/ai`)
 
@@ -229,7 +228,7 @@ secret shown once, delivery log, delete).
 
 ## 10. Migrations & running
 
-- Schema: `pnpm db:push` (drizzle-kit sync). The `cosine_distance` SQL function is created by test global-setup / seed scripts; there is no versioned migration directory yet.
+- Schema changes are versioned under `apps/web/drizzle`. Generate with `pnpm db:generate`, review the SQL and metadata, then apply with `pnpm db:migrate` (also run by the server at startup). `pnpm db:push` is available for local schema work; production upgrades should use the versioned migration runner. Push-era databases are adopted only when the runner can verify their existing objects; unsafe drift fails with an actionable error.
 - `pnpm dev` — boots the custom server (Next + Git HTTP + in-process worker).
 - `pnpm worker` — standalone worker process (production split).
 - `pnpm seed` — demo org, users, repos, issues, open PRs (one with a deliberately vulnerable diff so the AI reviewer has something to catch).
@@ -279,4 +278,6 @@ all fixed and pinned by regression tests:
   - **e2e-security**: private-repo page gating (anon + non-member), search leakage, org takeover 403, forged hook-token 403, webhook private-target rejection, SSE session required, PAT create→use→revoke→rejected, SSH key delete, read/write/admin role enforcement across private reads, repo creation, Git HTTP push, member management, and branch protection, login brute-force lockout (429 + Retry-After)
   - **e2e-new-features**: star/watch toggles + counts + 401s, fork mirrors git data with lineage + collision suffixing, commits list/detail/compare pages, SSH transport (clone, push→DB sync, unknown-key rejection, private-repo ACL), webhooks (ping/push HMAC signatures, delivery log, non-http rejection, delete stops delivery)
   - **e2e-enterprise**: rebase merge through the protected-branch approval gate, intent plan/scaffold pipeline incl. idempotency and branch DB sync, webhook failure delivery recording, queue-reaper recovery of stale-active jobs, repo deletion removing the on-disk bare repo, audit-log coverage and scoping, and the full TOTP 2FA cycle (enroll, challenged login, wrong-code rejection, recovery-code single use, disable)
-- `pnpm typecheck` / `pnpm test` / `pnpm build` — quality gates before "done" (no ESLint config yet)
+- `pnpm check` — lint, typecheck, workspace build, production dependency audit, and the full Vitest suite.
+- `pnpm test:browser` — production-built Chromium flows; install the browser with `pnpm test:browser:install` when needed.
+- `pnpm test:recovery` — backup, migration, and worker recovery coverage.

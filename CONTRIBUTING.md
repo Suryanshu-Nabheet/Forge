@@ -36,6 +36,16 @@ FORGE_TEST_DATABASE_URL=postgresql://forge:forge@localhost:5432/postgres pnpm te
 
 CI runs both `pnpm check` and the browser suite against PostgreSQL 17.
 
+## Agent pull-request automation
+
+The `Forge autonomous checks` workflow runs the full quality gate and browser
+suite for pull requests targeting `main`. It requests GitHub auto-merge only
+when the exact tested commit is still the head of an open, non-draft pull
+request carrying the `agent-automerge` label. Pull requests that change files
+under `.github/workflows/` always need manual review. GitHub's own auto-merge,
+branch-protection, and required-review settings remain in control; the workflow
+does not bypass them. The PR code-checking job has read-only repository access.
+
 ## Conventions
 
 - **One authz module.** Never inline a visibility/membership check —

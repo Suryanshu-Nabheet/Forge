@@ -1,0 +1,95 @@
+name: Forge autonomous checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_run:
+    workflows: [Forge autonomous checks]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: forge
+          POSTGRES_PASSWORD: forge
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U forge -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      FORGE_TEST_DATABASE_URL: postgresql://forge:forge@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm --filter @forge/web exec playwright install --with-deps chromium
+      - run: pnpm test:browser
+
+  enable-agent-automerge:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable auto-merge for an explicitly labeled agent PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          pull_number="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/pull_requests" \
+            | jq -r --arg sha "$HEAD_SHA" \
+              '[.[] | select(.head.sha == $sha and .base.ref == "main") | .number] | unique | if length == 1 then .[0] else empty end')"
+          if [[ -z "$pull_number" ]]; then
+            echo "No single pull request matches this successful run and commit."
+            exit 0
+          fi
+
+          pull="$(gh api "repos/${GH_REPO}/pulls/${pull_number}")"
+          if ! jq -e --arg sha "$HEAD_SHA" \
+            '.state == "open" and .draft == false and .base.ref == "main" and .head.sha == $sha and any(.labels[]; .name == "agent-automerge")' \
+            <<<"$pull" >/dev/null; then
+            echo "Pull request is stale, draft, closed, or missing the agent-automerge label."
+            exit 0
+          fi
+
+          if gh api --paginate --jq '.[].filename' \
+            "repos/${GH_REPO}/pulls/${pull_number}/files" | grep -q '^\.github/workflows/'; then
+            echo "Workflow changes require manual review before auto-merge."
+            exit 0
+          fi
+
+          gh pr merge "$pull_number" --repo "$GH_REPO" --auto --squash
