@@ -143,6 +143,37 @@ describe("auth flows", () => {
     expect(res.status).toBe(400);
   });
 
+  it("rejects malformed and oversized auth payloads before account work", async () => {
+    const malformedRegistration = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: 42, name: "Wrong type", handle: "wrong-type", password: "longpassword1" }),
+    });
+    expect(malformedRegistration.status).toBe(400);
+
+    const malformedLogin = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: ["zoe@test.dev"], password: { value: "longpassword1" } }),
+    });
+    expect(malformedLogin.status).toBe(400);
+
+    const longPassword = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "long-password@test.dev", name: "Long Password", handle: "long-password", password: "p".repeat(1025) }),
+    });
+    expect(longPassword.status).toBe(400);
+
+    const oversizedBody = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ padding: "x".repeat(16 * 1024) }),
+    });
+    expect(oversizedBody.status).toBe(413);
+    expect((await sql("select id from users where email='long-password@test.dev'")).length).toBe(0);
+  });
+
   it("session scopes keys and PATs to the user", async () => {
     const keysRes = await f()("/api/keys");
     const keys = (await keysRes.json()) as { keys: unknown[] };

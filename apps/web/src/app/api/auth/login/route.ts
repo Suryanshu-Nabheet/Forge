@@ -15,6 +15,7 @@ import {
 } from "@forge/db";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { db, users } from "@forge/db";
+import { readAuthPayload } from "@/server/auth-input";
 
 function clientIp(req: Request): string | null {
   // Socket address is unavailable in route handlers; use the proxy header
@@ -24,8 +25,22 @@ function clientIp(req: Request): string | null {
 }
 
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { email?: string; password?: string; code?: string; recoveryCode?: string };
-  const email = (body.email ?? "").trim().toLowerCase(); // register lowercases; match it
+  const parsed = await readAuthPayload(req);
+  if (!parsed.ok) {
+    const message = parsed.status === 413 ? "request body too large" : "invalid JSON request body";
+    return NextResponse.json({ error: message }, { status: parsed.status });
+  }
+  const { email: rawEmail, password, code, recoveryCode } = parsed.payload;
+  if (typeof rawEmail !== "string" || typeof password !== "string") {
+    return NextResponse.json({ error: "email and password must be strings" }, { status: 400 });
+  }
+  if ((code !== undefined && typeof code !== "string") || (recoveryCode !== undefined && typeof recoveryCode !== "string")) {
+    return NextResponse.json({ error: "two-factor codes must be strings" }, { status: 400 });
+  }
+  const email = rawEmail.trim().toLowerCase(); // register lowercases; match it
+  if (email.length > 320 || (typeof code === "string" && code.length > 32) || (typeof recoveryCode === "string" && recoveryCode.length > 64)) {
+    return NextResponse.json({ error: "authentication field is too long" }, { status: 400 });
+  }
   const ip = "login"; // single bucket; see note above
 
   if (await loginBlockedAsync(email, ip)) {
@@ -38,8 +53,8 @@ export async function POST(req: Request) {
 
   // Stage 2: a TOTP code or recovery code was submitted with valid
   // credentials — verify and finish login.
-  if (body.code || body.recoveryCode) {
-    const user = await loginUser(email, body.password ?? "");
+  if (code || recoveryCode) {
+    const user = await loginUser(email, password);
     if (!user) {
       await recordLoginFailureAsync(email, ip);
       return NextResponse.json({ error: "invalid credentials" }, { status: 401 });
@@ -53,10 +68,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "2FA is not enabled on this account" }, { status: 400 });
     }
 
-    if (body.code) {
+    if (code) {
       let counter: number | null = null;
       try {
-        counter = verifyTotpAt(decryptSecret(row.totpSecret), String(body.code).trim());
+        counter = verifyTotpAt(decryptSecret(row.totpSecret), code.trim());
       } catch {
         counter = null; // decryption failure → treat as invalid code
       }
@@ -85,11 +100,11 @@ export async function POST(req: Request) {
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
         return NextResponse.json({ error: "invalid code" }, { status: 401 });
       }
-    } else if (body.recoveryCode) {
+    } else if (recoveryCode) {
       if (!row.recoveryCodes) {
         return NextResponse.json({ error: "no recovery codes available" }, { status: 400 });
       }
-      const remaining = consumeRecoveryCode(row.recoveryCodes, String(body.recoveryCode));
+      const remaining = consumeRecoveryCode(row.recoveryCodes, recoveryCode);
       if (remaining === null) {
         await recordLoginFailureAsync(email, ip);
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
@@ -124,7 +139,7 @@ export async function POST(req: Request) {
   }
 
   // Stage 1: password-only. If 2FA is on, do NOT create a session yet.
-  const user = await loginUser(email, body.password ?? "");
+  const user = await loginUser(email, password);
   if (!user) {
     await recordLoginFailureAsync(email, ip);
     await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_failed", targetType: "account", targetId: email, ip: clientIp(req) });

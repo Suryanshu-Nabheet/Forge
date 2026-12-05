@@ -19,6 +19,11 @@ map of what is enforced and where.
 attempts to disable 2FA. In-memory by default;
 **Redis-shared across replicas when `REDIS_URL` is set**.
 
+Login and signup accept JSON request bodies up to 16 KiB. Fields are
+type-checked and bounded before expensive password work or database writes;
+new signup passwords may contain up to 1,024 characters. Existing login
+passwords remain usable up to the request-body limit.
+
 ## Authorization
 
 `apps/web/src/server/role-policy.ts` defines the shared read/write/admin rules;
