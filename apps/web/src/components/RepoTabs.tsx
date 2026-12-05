@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bot, CircleDot, Code2, GitBranch, GitCommitHorizontal, GitPullRequest,
   Settings2, Tag,
@@ -26,7 +26,18 @@ export function RepoTabs({ org, repo, openCounts }: {
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const issueCount = openCounts.issues;
+  const pullRequestCount = openCounts.pullRequests;
+  const [counts, setCounts] = useState({ issues: issueCount, pullRequests: pullRequestCount });
   const previousPath = useRef(pathname);
+  useEffect(() => {
+    setCounts({ issues: issueCount, pullRequests: pullRequestCount });
+  }, [issueCount, pullRequestCount]);
+  useEffect(() => {
+    const onIssueCreated = () => setCounts((current) => ({ ...current, issues: current.issues + 1 }));
+    window.addEventListener("forge:repo-issue-created", onIssueCreated);
+    return () => window.removeEventListener("forge:repo-issue-created", onIssueCreated);
+  }, []);
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
@@ -38,7 +49,7 @@ export function RepoTabs({ org, repo, openCounts }: {
       {tabs.map(({ slug, label, Icon }) => {
         const href = slug ? base + "/" + slug : base;
         const active = slug ? pathname === href || pathname.startsWith(href + "/") : pathname === base;
-        const count = slug === "issues" ? openCounts.issues : slug === "pulls" ? openCounts.pullRequests : 0;
+        const count = slug === "issues" ? counts.issues : slug === "pulls" ? counts.pullRequests : 0;
         return (
           <Link key={slug || "code"} href={href} aria-current={active ? "page" : undefined} className={"repo-tab" + (active ? " is-active" : "")}>
             <Icon size={15} aria-hidden="true" /><span>{label}</span>

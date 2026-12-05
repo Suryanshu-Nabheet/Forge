@@ -1185,14 +1185,42 @@ describe("branches page + deletion", () => {
     });
     expect(delMain.status).toBe(403);
 
-    // Delete greptest: ref gone, DB row gone.
-    const del = await sfetch(`/api/corp/grep-repo/branches`, {
+    // The UI sends the tip it rendered. Move the ref after that tip was read
+    // to prove a stale confirmation cannot remove the moved branch.
+    const gitDir = path.join(DATA, "repos", "corp", "grep-repo.git");
+    const greptestSha = (await git(["--git-dir", gitDir, "rev-parse", "refs/heads/greptest"])).stdout.trim();
+    const olderSha = (await git(["--git-dir", gitDir, "rev-parse", "refs/heads/greptest^"])).stdout.trim();
+    expect(olderSha).not.toBe(greptestSha);
+    const missingTip = await sfetch(`/api/corp/grep-repo/branches`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "delete", branch: "greptest" }),
     });
+    expect(missingTip.status).toBe(400);
+
+    await git(["--git-dir", gitDir, "update-ref", "refs/heads/greptest", olderSha, greptestSha]);
+    const staleDelete = await sfetch(`/api/corp/grep-repo/branches`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete", branch: "greptest", expectedSha: greptestSha }),
+    });
+    expect(staleDelete.status).toBe(409);
+    expect(await staleDelete.json()).toMatchObject({ currentSha: olderSha });
+    expect((await git(["--git-dir", gitDir, "rev-parse", "refs/heads/greptest"])).stdout.trim()).toBe(olderSha);
+    const rowAfterConflict = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND name = 'greptest'`,
+    );
+    expect(rowAfterConflict.rows[0]?.commit_sha).toBe(greptestSha);
+
+    // Restore the expected tip, then confirm deletion removes ref + DB row.
+    await git(["--git-dir", gitDir, "update-ref", "refs/heads/greptest", greptestSha, olderSha]);
+    const del = await sfetch(`/api/corp/grep-repo/branches`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete", branch: "greptest", expectedSha: greptestSha }),
+    });
     expect(del.ok).toBe(true);
-    const refGone = await git(["--git-dir", path.join(DATA, "repos", "corp", "grep-repo.git"), "rev-parse", "--verify", "refs/heads/greptest"]).catch(() => null);
+    const refGone = await git(["--git-dir", gitDir, "rev-parse", "--verify", "refs/heads/greptest"]).catch(() => null);
     expect(refGone).toBeNull();
     const rowGone = await db.query(`SELECT count(*)::int AS n FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND name = 'greptest'`);
     expect((rowGone.rows[0] as { n: number }).n).toBe(0);
@@ -1201,7 +1229,7 @@ describe("branches page + deletion", () => {
     const del404 = await sfetch(`/api/corp/grep-repo/branches`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "delete", branch: "nope" }),
+      body: JSON.stringify({ action: "delete", branch: "nope", expectedSha: "a".repeat(40) }),
     });
     expect(del404.status).toBe(404);
   });

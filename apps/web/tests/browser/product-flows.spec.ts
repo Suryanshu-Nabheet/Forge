@@ -352,6 +352,34 @@ test.describe("Forge browser product flows", () => {
     await expect(buildLogs).toHaveAttribute("open", "");
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    await page.goto(`/${org}/${repo}/branches`);
+    const featureBranch = page.locator(".branch-list-row").filter({ hasText: "feature-browser" });
+    await expect(featureBranch).toBeVisible();
+    const renderedTip = (await featureBranch.locator(".branch-list-sha").getAttribute("href"))?.split("/").at(-1);
+    expect(renderedTip).toMatch(/^(?:[a-f\d]{40}|[a-f\d]{64})$/i);
+    const movedTip = "f".repeat(renderedTip!.length);
+    const deleteRequests: Array<Record<string, unknown>> = [];
+    const branchDeleteEndpoint = `**/api/${org}/${repo}/branches`;
+    await page.route(branchDeleteEndpoint, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      deleteRequests.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "branch tip changed; review the latest commit and confirm deletion again", currentSha: movedTip }),
+      });
+    });
+    await featureBranch.getByRole("button", { name: "Delete" }).click();
+    await featureBranch.getByRole("button", { name: "Confirm delete" }).click();
+    await expect(featureBranch.getByRole("alert")).toContainText(`Latest tip: ${movedTip.slice(0, 7)}`);
+    expect(deleteRequests[0]).toEqual({ action: "delete", branch: "feature-browser", expectedSha: renderedTip });
+
+    await featureBranch.getByRole("button", { name: "Delete" }).click();
+    await featureBranch.getByRole("button", { name: "Confirm delete" }).click();
+    await expect(featureBranch.getByRole("alert")).toContainText(`Latest tip: ${movedTip.slice(0, 7)}`);
+    expect(deleteRequests[1]).toEqual({ action: "delete", branch: "feature-browser", expectedSha: movedTip });
+    await page.unroute(branchDeleteEndpoint);
   });
 
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {

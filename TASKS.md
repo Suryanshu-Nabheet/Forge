@@ -5,17 +5,21 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 ## UI/UX & Keyboard-First Polish (`apps/web`)
 
 - [x] Make command-palette arrow navigation wrap and support Home/End, with browser coverage.
-- [x] Add a clear loading state for repository routes and a recoverable route error boundary.
-- [ ] Announce branch-deletion failures accessibly and preserve enough context to retry safely.
+- [ ] Add repository-route loading feedback that preserves client-side navigation; cover folder, issue, and pull-request transitions in the browser suite.
+- [x] Announce stale branch-deletion failures accessibly and require reconfirmation with the latest branch tip.
 - [ ] Make keyboard shortcuts discoverable from the command palette and help UI.
+- [x] Keep repository issue counts current after client-side issue creation.
+- [ ] Cover successful branch deletion through the browser UI, in addition to API and stale-tip conflict coverage.
+- [ ] Keep repository issue counts correct after closing or reopening an issue from its detail page.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 
-- [ ] Make branch deletion compare-and-swap against the branch tip shown to the user.
+- [x] Make branch deletion compare-and-swap against the branch tip shown to the user.
 - [ ] Reconcile branch and commit metadata safely when push callbacks arrive late or out of order.
 - [ ] Make concurrent PR merge attempts return a stable, actionable result.
-- [ ] Keep Git refs and branch rows recoverable if database cleanup fails after a successful ref update.
+- [ ] Recover branch metadata and its audit trail if database or audit writes fail after a successful Git ref deletion.
 - [ ] Add replay tests proving duplicate post-receive callbacks converge without duplicate PRs or stale branch rows.
+- [ ] Cover malformed JSON, invalid expected tips, and unusual branch names in branch-deletion API tests.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
@@ -29,6 +33,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Run and document the paired database and Git-storage backup/restore recovery path in CI.
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
+- [ ] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 
 ## Completed foundation (historical)
 

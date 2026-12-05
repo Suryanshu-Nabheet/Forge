@@ -60,7 +60,7 @@ export default async function BranchesPage({ params }: { params: Promise<{ org: 
                     <Link href={`/${org}/${repo}/compare?range=${encodeURIComponent(`${info.defaultBranch}...${branch.name}`)}`} className="btn branch-compare">
                       <GitCompareArrows size={13} aria-hidden="true" /><span>Compare</span>
                     </Link>
-                    {canWrite && <DeleteBranchButton org={org} repo={repo} branch={branch.name} />}
+                    {canWrite && <DeleteBranchButton org={org} repo={repo} branch={branch.name} commitSha={branch.commitSha} />}
                   </>
                 )}
               </div>

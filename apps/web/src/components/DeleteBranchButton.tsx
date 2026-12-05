@@ -6,11 +6,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function DeleteBranchButton({ org, repo, branch }: { org: string; repo: string; branch: string }) {
+export function DeleteBranchButton({ org, repo, branch, commitSha }: { org: string; repo: string; branch: string; commitSha: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expectedSha, setExpectedSha] = useState(commitSha);
 
   async function del() {
     setBusy(true);
@@ -19,9 +20,14 @@ export function DeleteBranchButton({ org, repo, branch }: { org: string; repo: s
       const res = await fetch(`/api/${org}/${repo}/branches`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete", branch }),
+        body: JSON.stringify({ action: "delete", branch, expectedSha }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; currentSha?: string };
+      if (res.status === 409 && data.currentSha && /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(data.currentSha)) {
+        setExpectedSha(data.currentSha);
+        router.refresh();
+        throw new Error(`${data.error ?? "branch tip changed"}. Latest tip: ${data.currentSha.slice(0, 7)}. Review it and confirm again.`);
+      }
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       router.refresh();
     } catch (e) {
@@ -34,19 +40,19 @@ export function DeleteBranchButton({ org, repo, branch }: { org: string; repo: s
 
   return (
     <span className="inline-flex items-center gap-1.5">
-      {error && <span className="text-[11px] text-[var(--red)]">{error}</span>}
+      {error && <span className="text-[11px] text-[var(--red)]" role="alert">{error}</span>}
       {confirming ? (
         <>
-          <button className="btn px-2 py-0.5 text-xs" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
-          <button className="btn px-2 py-0.5 text-xs" disabled={busy}
+          <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+          <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy}
             style={{ borderColor: "var(--red)", color: "var(--red)" }} onClick={() => void del()}>
             {busy ? "Deleting…" : "Confirm delete"}
           </button>
         </>
       ) : (
-        <button className="btn px-2 py-0.5 text-xs" disabled={busy}
+        <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy}
           style={{ borderColor: "var(--red)", color: "var(--red)" }}
-          onClick={() => setConfirming(true)}>Delete</button>
+          onClick={() => { setError(null); setConfirming(true); }}>Delete</button>
       )}
     </span>
   );

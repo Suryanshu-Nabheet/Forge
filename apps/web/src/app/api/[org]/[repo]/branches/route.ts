@@ -1,5 +1,5 @@
-// POST /api/[org]/[repo]/branches { action: "delete", branch } — delete a
-// branch (git ref + DB row). Protected branches are refused; write-gated.
+// POST /api/[org]/[repo]/branches { action: "delete", branch, expectedSha }
+// — compare-and-swap delete a branch. Protected branches are refused; write-gated.
 
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
@@ -18,8 +18,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   const r = gate.repo;
   const user = gate.user;
 
-  const body = (await req.json().catch(() => ({}))) as { action?: string; branch?: string };
-  const branch = (body.branch ?? "").trim();
+  const payload = await req.json().catch(() => null);
+  const body = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? payload as { action?: unknown; branch?: unknown; expectedSha?: unknown }
+    : {};
+  const branch = typeof body.branch === "string" ? body.branch.trim() : "";
   if (body.action !== "delete" || !branch) {
     return NextResponse.json({ error: "action=delete and branch required" }, { status: 400 });
   }
@@ -42,17 +45,38 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     return NextResponse.json({ error: "the default branch cannot be deleted" }, { status: 403 });
   }
 
+  const expectedSha = typeof body.expectedSha === "string" ? body.expectedSha.toLowerCase() : "";
+  if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(expectedSha)) {
+    return NextResponse.json({ error: "a full expected branch tip is required" }, { status: 400 });
+  }
+
   const gitDir = repoGitDir(org, repo);
   // Existence via the exact ref: rev-parse resolves tags/shas too, and
   // update-ref -d exits 0 for a nonexistent branch whose name matches a
   // tag — "deleting" a tag name and orphaning the activity row.
-  const refExists = await revParse(gitDir, `refs/heads/${branch}`);
-  if (!refExists) return NextResponse.json({ error: "branch not found" }, { status: 404 });
+  const ref = `refs/heads/${branch}`;
+  const currentSha = await revParse(gitDir, ref);
+  if (!currentSha) return NextResponse.json({ error: "branch not found" }, { status: 404 });
+  if (currentSha !== expectedSha) {
+    return NextResponse.json({
+      error: "branch tip changed; review the latest commit and confirm deletion again",
+      currentSha,
+    }, { status: 409 });
+  }
 
   try {
-    // Direct ref deletion on the bare repo (no working tree needed).
-    await exec("git", ["--git-dir", gitDir, "update-ref", "-d", `refs/heads/${branch}`]);
+    // Git checks the old object ID atomically so a push between rev-parse
+    // and this command cannot delete the newer tip.
+    await exec("git", ["--git-dir", gitDir, "update-ref", "-d", ref, expectedSha]);
   } catch {
+    const latestSha = await revParse(gitDir, ref);
+    if (!latestSha) return NextResponse.json({ error: "branch not found" }, { status: 404 });
+    if (latestSha !== expectedSha) {
+      return NextResponse.json({
+        error: "branch tip changed; review the latest commit and confirm deletion again",
+        currentSha: latestSha,
+      }, { status: 409 });
+    }
     return NextResponse.json({ error: "ref deletion failed" }, { status: 500 });
   }
 
