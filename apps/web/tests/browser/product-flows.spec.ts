@@ -173,6 +173,10 @@ test.describe("Forge browser product flows", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Repositories", level: 1 })).toBeVisible();
     await expect(page.getByText("Repositories and recent work across your Forge account.")).toHaveCount(0);
+    await captureResponsiveUi(page, "dashboard");
+    await page.goto(`/${org}/${repo}`);
+    await expect(page.getByRole("navigation", { name: "Repository navigation" })).toBeVisible();
+    await captureResponsiveUi(page, "repository");
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
   });
@@ -460,6 +464,33 @@ test.describe("Forge browser product flows", () => {
     }
   });
 });
+
+async function captureResponsiveUi(page: Page, screen: string): Promise<void> {
+  const screenshotDir = path.join(tmpdir(), "forge-ui-review");
+  await mkdir(screenshotDir, { recursive: true });
+
+  for (const theme of ["dark", "light"] as const) {
+    await page.context().addCookies([{ name: "forge-theme", value: theme, url: baseURL }]);
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(theme);
+
+    for (const viewport of [
+      { label: "desktop", width: 1280, height: 800 },
+      { label: "mobile", width: 390, height: 844 },
+      { label: "small-mobile", width: 320, height: 720 },
+    ]) {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      const documentWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(documentWidth, `${screen} ${theme} layout overflows at ${viewport.width}px`).toBeLessThanOrEqual(viewport.width + 1);
+      await page.screenshot({
+        path: path.join(screenshotDir, `${screen}-${theme}-${viewport.label}.png`),
+        animations: "disabled",
+      });
+    }
+  }
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
 
 test.afterAll(async () => {
   if (reviewerContext) await reviewerContext.close();

@@ -3,19 +3,19 @@
 :root {
   color-scheme: dark;
   --bg: #0d1117;
-  --bg-raised: #161b22;
-  --bg-hover: #21262d;
-  --bg-subtle: #151b23;
-  --border: #30363d;
-  --border-strong: #3d444d;
+  --bg-raised: #151c25;
+  --bg-hover: #202a36;
+  --bg-subtle: #111923;
+  --border: #2b3542;
+  --border-strong: #3b4858;
   --text: #e6edf3;
-  --text-dim: #b1bac4;
-  --text-faint: #8b949e;
-  --accent: #4493f8;
-  --accent-dim: #1f3b60;
-  --accent-on: #ffffff;
-  --brand-mark-bg: #4493f8;
-  --brand-mark-fg: #0d1117;
+  --text-dim: #b8c2ce;
+  --text-faint: #8e9baa;
+  --accent: #58a6ff;
+  --accent-dim: #152c45;
+  --accent-on: #08111c;
+  --brand-mark-bg: #58a6ff;
+  --brand-mark-fg: #08111c;
   --brand-mark-spark: #9a6700;
   --green: #56d364;
   --yellow: #e3b341;
@@ -26,15 +26,15 @@
 
 .light {
   color-scheme: light;
-  --bg: #ffffff;
+  --bg: #f6f8fa;
   --bg-raised: #ffffff;
-  --bg-hover: #f3f4f6;
-  --bg-subtle: #f6f8fa;
-  --border: #d1d9e0;
-  --border-strong: #afb8c1;
+  --bg-hover: #eef3f8;
+  --bg-subtle: #edf2f7;
+  --border: #d0d7de;
+  --border-strong: #b7c2ce;
   --text: #1f2328;
   --text-dim: #59636e;
-  --text-faint: #656d76;
+  --text-faint: #687384;
   --accent: #0969da;
   --accent-dim: #ddf4ff;
   --accent-on: #ffffff;
@@ -1735,4 +1735,198 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
   .new-repo-submit-row { align-items: stretch; flex-direction: column; }
   .new-repo-submit-row .btn { width: 100%; }
   .new-repo-tips { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Shared product UI system */
+body {
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+button, input, textarea, select { font-family: inherit; }
+
+.site-main {
+  width: min(100%, 1440px);
+  max-width: 1440px;
+  padding: 32px 24px 48px;
+}
+
+.site-header {
+  background: color-mix(in srgb, var(--bg-subtle) 92%, transparent);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--border) 45%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.site-nav {
+  max-width: 1440px;
+  min-height: 64px;
+  padding-inline: 24px;
+  gap: 22px;
+}
+
+.forge-brand { font-size: 19px; }
+.site-nav-link { font-size: 13px; }
+.command-search {
+  width: min(300px, 24vw);
+  min-height: 36px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+}
+.site-nav-actions { gap: 9px; }
+.new-repo-button, .icon-button { min-height: 36px; border-radius: 8px; }
+
+.site-main > * { min-width: 0; }
+.card, .sidebar-panel {
+  border-radius: 8px;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent);
+}
+.btn {
+  min-height: 34px;
+  border-radius: 7px;
+  padding-inline: 12px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.btn-primary { font-weight: 650; }
+.input {
+  min-height: 38px;
+  border-radius: 7px;
+  font-size: 14px;
+}
+:focus-visible { outline-offset: 3px; }
+
+/* Repository header and code browser */
+.repo-heading {
+  margin-bottom: 20px;
+  padding-top: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.repo-heading-top { min-height: 42px; }
+.repo-title { font-size: 21px; }
+.repo-title .repo-name { font-weight: 680; }
+.repo-visibility { padding: 3px 9px; }
+.repo-heading > p { font-size: 14px !important; line-height: 1.5; }
+.repo-social { gap: 8px; }
+.repo-social .btn { min-height: 34px; border-radius: 7px; }
+.repo-tabs {
+  gap: 5px;
+  margin-top: 16px;
+  border-bottom: 0;
+}
+.repo-tab {
+  min-height: 46px;
+  padding-inline: 13px;
+  border-radius: 7px 7px 0 0;
+  font-size: 13px;
+}
+.repo-tab.is-active::after { left: 10px; right: 10px; bottom: 0; }
+.repo-tab-count { font-size: 11px; }
+.code-layout { grid-template-columns: minmax(0, 1fr) 286px; gap: 24px; }
+.code-toolbar { gap: 10px; margin-bottom: 16px; }
+.branch-switcher-trigger, .code-file-search-trigger, .code-menu-trigger { min-height: 36px; }
+.sidebar-panel { border-radius: 9px; }
+.sidebar-panel h2 { padding: 15px 16px 11px; font-size: 14px; }
+.sidebar-panel-body { padding: 0 16px 16px; font-size: 13px; }
+.sidebar-detail { padding-block: 10px; }
+.repo-contributor-name { font-size: 13px; }
+.repo-contributor-count, .repo-contributor-note { font-size: 12px; }
+.file-browser { border-radius: 9px; }
+.latest-commit-summary { min-height: 72px; gap: 12px; padding: 12px 16px; }
+.latest-commit-message { font-size: 13px; }
+.latest-commit-author, .latest-commit-date, .history-link { font-size: 12px; }
+.file-tree-heading, .file-tree-row { padding-inline: 16px; }
+.file-tree-heading { min-height: 38px; font-size: 12px; }
+.file-tree-row { min-height: 44px; }
+.file-tree-name a, .file-tree-commit { font-size: 13px; }
+.file-tree-date { font-size: 12px; }
+.file-breadcrumb { margin-bottom: 14px; font-size: 13px; }
+.file-code-highlighted .shiki { font-size: 13px; line-height: 1.65; }
+
+/* Workspace dashboard */
+.workspace-page { gap: 24px; }
+.workspace-hero {
+  align-items: center;
+  min-height: 124px;
+  padding: 23px 24px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent);
+}
+.workspace-hero h1 { font-size: 27px; font-weight: 680; letter-spacing: -.035em; }
+.workspace-hero p { margin-top: 7px; font-size: 14px; }
+.workspace-hero-actions { gap: 8px; }
+.workspace-hero-actions .btn { min-height: 38px; padding-inline: 14px; font-size: 13px; }
+.workspace-columns { grid-template-columns: minmax(0, 1.65fr) minmax(290px, .85fr); gap: 24px; }
+.workspace-section-heading { margin-bottom: 14px; }
+.workspace-section-heading h2 { font-size: 16px; font-weight: 650; }
+.workspace-section-heading p { font-size: 13px; }
+.workspace-repository-toolbar { margin-bottom: 13px; }
+.workspace-repository-list { border-radius: 9px; box-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent); }
+.workspace-repository {
+  min-height: 88px;
+  padding: 14px 17px;
+  transition: background .14s ease, box-shadow .14s ease;
+}
+.workspace-repository:focus-visible { position: relative; z-index: 1; }
+.workspace-repository-name { font-size: 15px; }
+.workspace-repository-description { font-size: 13px; }
+.workspace-repository-meta { gap: 14px; font-size: 12px; }
+.workspace-count { font-size: 12px; }
+.workspace-activity { border-radius: 9px; }
+.workspace-activity-item { grid-template-columns: 20px minmax(0, 1fr); gap: 11px; padding: 14px 15px; }
+.workspace-activity-icon { width: 20px; height: 20px; }
+.workspace-activity-line, .workspace-activity-title { font-size: 13px; }
+.workspace-activity-meta { font-size: 12px; }
+.workspace-activity-empty { min-height: 120px; padding: 18px; }
+.workspace-activity-empty strong, .workspace-activity-empty > span:last-child { font-size: 13px; }
+.workspace-pagination { margin-top: 14px; font-size: 13px; }
+
+/* Keep the two themes readable and the compact layouts comfortable. */
+.light .card, .light .sidebar-panel, .light .workspace-hero, .light .workspace-repository-list {
+  box-shadow: 0 1px 2px rgb(31 35 40 / 5%), 0 3px 8px rgb(31 35 40 / 3%);
+}
+.light .site-header { box-shadow: 0 1px 0 var(--border); }
+
+@media (max-width: 900px) {
+  .site-nav { padding-inline: 16px; gap: 12px; }
+  .site-main { padding-inline: 20px; }
+  .code-layout { grid-template-columns: minmax(0, 1fr) 248px; gap: 16px; }
+  .workspace-columns { grid-template-columns: minmax(0, 1.35fr) minmax(260px, .9fr); gap: 16px; }
+}
+
+@media (max-width: 720px) {
+  .site-nav { min-height: 58px; padding-inline: 12px; gap: 9px; }
+  .site-nav-link { gap: 0; font-size: 0; }
+  .site-main { padding: 22px 16px 36px; }
+  .workspace-hero { align-items: flex-start; flex-direction: column; gap: 15px; padding: 19px; }
+  .workspace-hero h1 { font-size: 24px; }
+  .workspace-hero-actions { justify-content: flex-start; }
+  .workspace-columns { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .repo-heading { padding-top: 0; }
+  .repo-title { font-size: 20px; }
+  .code-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 500px) {
+  .site-main { padding-inline: 12px; }
+  .workspace-page { gap: 20px; }
+  .workspace-hero { padding: 16px; }
+  .workspace-hero-actions { width: 100%; }
+  .workspace-hero-actions .btn { flex: 1; justify-content: center; padding-inline: 8px; }
+  .workspace-repository { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 13px 14px; }
+  .workspace-repository-counts { justify-content: flex-start; }
+  .repo-social { gap: 6px; }
+  .repo-social .btn { min-height: 32px; padding-inline: 8px; }
+  .repo-tab { min-height: 43px; padding-inline: 9px; }
+  .latest-commit-summary { min-height: 66px; }
+}
+
+@media (max-width: 360px) {
+  .site-nav { padding-inline: 8px; }
+  .site-main { padding-inline: 10px; }
+  .workspace-hero-actions { flex-direction: column; }
+  .workspace-hero-actions .btn { width: 100%; }
 }
