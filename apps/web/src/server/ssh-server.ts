@@ -14,7 +14,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { db, sshKeys, organizations, repositories, orgMembers, users } from "@forge/db";
+import { db, sshKeys, organizations, repositories, orgMembers, users, sshFingerprintFromBlob } from "@forge/db";
 import { repoGitDir } from "@forge/git";
 import { roleCanRead, roleCanWrite } from "./role-policy";
 import ssh2 from "ssh2";
@@ -40,29 +40,32 @@ interface SshUser {
 
 /** Parse a stored public-key line into a ParsedKey (null when unparsable). */
 function parseStoredKey(publicKey: string): ParsedKey | null {
-  const parsed = utils.parseKey(publicKey);
-  return parsed instanceof Error ? null : parsed;
+  try {
+    const parsed = utils.parseKey(publicKey);
+    return parsed instanceof Error ? null : parsed;
+  } catch {
+    return null;
+  }
 }
 
 /** Find the user that owns the exact public key blob presented by the client. */
 async function userForClientKey(data: Buffer): Promise<SshUser | null> {
+  const fingerprint = sshFingerprintFromBlob(data);
   const rows = await db
     .select({
       keyId: sshKeys.id,
       publicKey: sshKeys.publicKey,
       userId: sshKeys.userId,
+      handle: users.handle,
     })
-    .from(sshKeys);
+    .from(sshKeys)
+    .innerJoin(users, eq(users.id, sshKeys.userId))
+    .where(eq(sshKeys.fingerprint, fingerprint));
   for (const row of rows) {
     const stored = parseStoredKey(row.publicKey);
     if (!stored) continue;
     if (stored.getPublicSSH().equals(data)) {
-      const u = (await db
-        .select({ id: users.id, handle: users.handle })
-        .from(users)
-        .where(eq(users.id, row.userId))
-        .limit(1))[0];
-      if (u) return { userId: u.id, handle: u.handle, keyId: row.keyId };
+      return { userId: row.userId, handle: row.handle, keyId: row.keyId };
     }
   }
   return null;

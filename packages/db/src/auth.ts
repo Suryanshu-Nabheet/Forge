@@ -569,7 +569,12 @@ export function sshFingerprint(publicKey: string): string {
   const blob = parts[1];
   if (!blob) return "unknown";
   const decoded = Buffer.from(blob, "base64");
-  const hash = createHash("sha256").update(decoded).digest("base64").replace(/=+$/, "");
+  return sshFingerprintFromBlob(decoded);
+}
+
+/** Fingerprint an SSH wire-format public-key blob without parsing every stored key. */
+export function sshFingerprintFromBlob(blob: Buffer): string {
+  const hash = createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
   return `SHA256:${hash}`;
 }
 
