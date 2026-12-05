@@ -1008,6 +1008,33 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .search-page > .space-y-3 { margin-top: 14px; }
 
 /* Pull request list */
+.pr-checks { overflow: hidden; }
+.pr-check-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 15px; }
+.pr-check-row + .pr-check-row { border-top: 1px solid var(--border); }
+.pr-check-score, .pr-check-build-icon { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font: 650 12px var(--font-mono); }
+.pr-check-build-icon { color: var(--text-faint); font-size: 16px; }
+.pr-check-build-icon.is-succeeded, .pr-check-build-icon.is-running { color: var(--green); }
+.pr-check-build-icon.is-building { color: var(--yellow); }
+.pr-check-build-icon.is-failed { color: var(--red); }
+.pr-check-copy { min-width: 0; }
+.pr-check-heading { display: flex; min-width: 0; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; }
+.pr-check-heading > strong { font-size: 12px; font-weight: 650; }
+.pr-check-context, .pr-check-metadata { color: var(--text-faint); font-size: 11px; }
+.pr-check-metadata { font-family: var(--font-mono); }
+.pr-check-description { margin-top: 3px; color: var(--text-dim); font-size: 12px; line-height: 1.45; }
+.pr-check-description a { color: var(--accent); text-decoration: none; }
+.pr-check-description a:hover { text-decoration: underline; }
+.live-logs { overflow: hidden; margin-bottom: 16px; }
+.live-logs-summary { display: flex; align-items: center; gap: 9px; padding: 11px 14px; cursor: pointer; list-style: none; user-select: none; }
+.live-logs-summary::-webkit-details-marker { display: none; }
+.live-logs-summary::before { content: "▸"; color: var(--text-faint); font-size: 12px; transition: transform .12s ease; }
+.live-logs[open] > .live-logs-summary::before { transform: rotate(90deg); }
+.live-logs-title { font-size: 12px; font-weight: 600; }
+.live-logs-status { margin-left: auto; color: var(--text-faint); font-size: 11px; }
+.live-logs-status.is-live { color: var(--green); }
+.live-logs-content { padding: 0 14px 14px; }
+.live-logs-output { max-height: 192px; overflow: auto; border: 1px solid var(--border); border-radius: 5px; padding: 12px; background: var(--bg); font: 11.5px/1.55 var(--font-mono); }
+.live-logs-empty { padding-top: 2px; color: var(--text-faint); font-size: 12px; }
 .pull-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .pull-list-heading .btn { min-height: 35px; flex: none; font-size: 12px; }
 .pull-list-summary { display: flex; align-items: center; gap: 14px; margin: -7px 0 12px; padding: 0 2px; color: var(--text-dim); font-size: 11px; }

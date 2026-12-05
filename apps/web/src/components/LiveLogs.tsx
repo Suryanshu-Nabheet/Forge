@@ -12,11 +12,12 @@ export interface LogEvent {
   message: string;
 }
 
-export function LiveLogs({ org, repo, prNumber, initial }: {
-  org: string; repo: string; prNumber: number; initial: LogEvent[];
+export function LiveLogs({ org, repo, prNumber, initial, defaultOpen = false }: {
+  org: string; repo: string; prNumber: number; initial: LogEvent[]; defaultOpen?: boolean;
 }) {
   const [events, setEvents] = useState<LogEvent[]>(initial);
   const [live, setLive] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const boxRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
@@ -44,30 +45,34 @@ export function LiveLogs({ org, repo, prNumber, initial }: {
   }, [org, repo, prNumber, router]);
 
   useEffect(() => {
-    boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight });
-  }, [events]);
-
-  if (events.length === 0) {
-    return (
-      <div className="mt-3 text-[12px] text-[var(--text-faint)] mono">
-        No build logs yet — they stream here while the sandbox runs.
-      </div>
-    );
-  }
+    if (open && boxRef.current) boxRef.current.scrollTo({ top: boxRef.current.scrollHeight });
+  }, [events, open]);
 
   return (
-    <div className="mt-3">
-      <div className="flex items-center gap-2 mb-1.5 text-[11px] text-[var(--text-faint)]">
-        <span className={live ? "text-[var(--green)]" : ""}>{live ? "● live" : "○ offline"}</span>
-        <span>build + job logs</span>
-      </div>
-      <div ref={boxRef} className="max-h-48 overflow-auto rounded p-3 border mono text-[11.5px] leading-relaxed bg-[var(--bg)]">
-        {events.map((e) => (
-          <div key={e.id} className={e.level === "error" ? "text-[var(--red)]" : e.level === "warn" ? "text-[var(--yellow)]" : ""}>
-            {e.message}
+    <details
+      className="live-logs card"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="live-logs-summary">
+        <span className="live-logs-title">Build and job logs</span>
+        <span className={`live-logs-status${live ? " is-live" : ""}`} aria-live="polite">
+          {live ? "Live" : events.length > 0 ? `${events.length} events` : "Waiting for logs"}
+        </span>
+      </summary>
+      <div className="live-logs-content">
+        {events.length === 0 ? (
+          <p className="live-logs-empty" role="status">No build logs yet. They will appear here when a job starts.</p>
+        ) : (
+          <div ref={boxRef} role="log" aria-label="Build and job logs" aria-live="polite" className="live-logs-output">
+            {events.map((e) => (
+              <div key={e.id} className={e.level === "error" ? "text-[var(--red)]" : e.level === "warn" ? "text-[var(--yellow)]" : ""}>
+                {e.message}
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
-    </div>
+    </details>
   );
 }

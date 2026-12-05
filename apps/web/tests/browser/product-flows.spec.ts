@@ -341,7 +341,15 @@ test.describe("Forge browser product flows", () => {
     await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/pulls/1`);
+    await expect(page.getByRole("region", { name: "Pull request checks" })).toBeVisible();
+    const buildLogs = page.locator("details.live-logs");
+    await expect(buildLogs.locator("summary")).toContainText("Build and job logs");
     await captureResponsiveUi(page, "pull-request-detail");
+    const logsInitiallyOpen = await buildLogs.evaluate((element) => (element as HTMLDetailsElement).open);
+    if (logsInitiallyOpen) await buildLogs.locator("summary").click();
+    await expect(buildLogs).not.toHaveAttribute("open");
+    await buildLogs.locator("summary").click();
+    await expect(buildLogs).toHaveAttribute("open", "");
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
   });

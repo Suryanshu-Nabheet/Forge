@@ -76,52 +76,65 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         {pr.headBranch} → {pr.baseBranch} · {totalAdd}+ {totalDel}− · {diff.length} file{diff.length === 1 ? "" : "s"}
       </div>
 
-      {/* AI risk card */}
-      {pr.riskScore !== null && (
-        <div className="card p-4 mb-4 flex items-center gap-4">
-          <div className={`text-2xl font-bold mono ${prRiskColor(pr.riskScore)}`}>{Math.round(pr.riskScore)}</div>
-          <div className="flex-1">
-            <div className="text-[13px] font-medium">Autonomous review · {pr.reviewMode ? `${pr.reviewMode} mode` : "mode not recorded"} · risk {riskLabel(pr.riskScore)}</div>
-            <div className="text-[13px] text-[var(--text-dim)]">{pr.riskSummary}</div>
-          </div>
-        </div>
-      )}
-
-      {/* Build and live preview card */}
-      {latestPreview && (
-        <div className="card p-4 mb-4">
-          <div className="flex items-center gap-2 text-[13px]">
-            <span className="font-medium">{latestPreview.url ? "Live preview" : latestPreview.status === "building" ? "Preview build" : "Build check"}</span>
-            <PreviewStatus status={latestPreview.status} adapter={latestPreview.adapter} />
-            <span className="flex-1" />
-            <span className="mono text-xs text-[var(--text-faint)]">{latestPreview.commitSha.slice(0, 7)}</span>
-            {latestPreview.durationMs !== null && (
-              <span className="mono text-xs text-[var(--text-faint)]">{(latestPreview.durationMs / 1000).toFixed(1)}s</span>
-            )}
-          </div>
-          {latestPreview.url ? (
-            <div className="mt-1 flex items-center gap-3">
-              <a className="text-xs text-[var(--purple)]" href={latestPreview.url} target="_blank" rel="noreferrer">Open live preview</a>
-              {latestPreview.expiresAt && <span className="text-[11px] text-[var(--text-faint)]">Expires {new Date(latestPreview.expiresAt).toLocaleTimeString()}</span>}
+      {(pr.riskScore !== null || latestPreview) && (
+        <section className="pr-checks card mb-4" aria-label="Pull request checks">
+          {pr.riskScore !== null && (
+            <div className="pr-check-row">
+              <span className={`pr-check-score ${prRiskColor(pr.riskScore)}`}>{Math.round(pr.riskScore)}</span>
+              <div className="pr-check-copy">
+                <div className="pr-check-heading">
+                  <strong>Autonomous review</strong>
+                  <span className="pr-check-context">{pr.reviewMode ? `${pr.reviewMode} mode` : "mode not recorded"}</span>
+                  <span className="pr-check-context">Risk {riskLabel(pr.riskScore)}</span>
+                </div>
+                <p className="pr-check-description">{pr.riskSummary}</p>
+              </div>
             </div>
-          ) : latestPreview.status === "exited" && latestPreview.expiresAt ? (
-            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This live preview has expired.</p>
-          ) : latestPreview.status === "exited" && pr.status !== "open" ? (
-            <p className="mt-1 text-[11px] text-[var(--text-faint)]">The live preview stopped when this pull request closed.</p>
-          ) : latestPreview.status === "exited" ? (
-            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This live preview is no longer running.</p>
-          ) : latestPreview.status === "building" ? (
-            <p className="mt-1 text-[11px] text-[var(--text-faint)]">The build is running in an isolated preview environment.</p>
-          ) : latestPreview.status === "failed" ? (
-            <p className="mt-1 text-[11px] text-[var(--text-faint)]">The build or app startup failed. See the logs below.</p>
-          ) : (
-            <p className="mt-1 text-[11px] text-[var(--text-faint)]">This commit has a build check but no live start script.</p>
           )}
-        </div>
+          {latestPreview && (
+            <div className="pr-check-row">
+              <span className={`pr-check-build-icon is-${latestPreview.status}`} aria-hidden="true">
+                {latestPreview.status === "succeeded" || latestPreview.status === "running" ? "✓" : latestPreview.status === "failed" ? "×" : "·"}
+              </span>
+              <div className="pr-check-copy">
+                <div className="pr-check-heading">
+                  <strong>{latestPreview.url ? "Live preview" : latestPreview.status === "building" ? "Preview build" : "Build check"}</strong>
+                  <PreviewStatus status={latestPreview.status} adapter={latestPreview.adapter} />
+                  <span className="pr-check-metadata">{latestPreview.commitSha.slice(0, 7)}</span>
+                  {latestPreview.durationMs !== null && (
+                    <span className="pr-check-metadata">{(latestPreview.durationMs / 1000).toFixed(1)}s</span>
+                  )}
+                </div>
+                {latestPreview.url ? (
+                  <p className="pr-check-description">
+                    <a href={latestPreview.url} target="_blank" rel="noreferrer">Open live preview</a>
+                    {latestPreview.expiresAt && <span> · Expires {new Date(latestPreview.expiresAt).toLocaleTimeString()}</span>}
+                  </p>
+                ) : latestPreview.status === "exited" && latestPreview.expiresAt ? (
+                  <p className="pr-check-description">This live preview has expired.</p>
+                ) : latestPreview.status === "exited" && pr.status !== "open" ? (
+                  <p className="pr-check-description">The live preview stopped when this pull request closed.</p>
+                ) : latestPreview.status === "exited" ? (
+                  <p className="pr-check-description">This live preview is no longer running.</p>
+                ) : latestPreview.status === "building" ? (
+                  <p className="pr-check-description">The build is running in an isolated preview environment.</p>
+                ) : latestPreview.status === "failed" ? (
+                  <p className="pr-check-description">The build or app startup failed. See the logs below.</p>
+                ) : (
+                  <p className="pr-check-description">This commit has a build check but no live start script.</p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
       )}
-      <div className="card p-4 mb-4">
-        <LiveLogs org={org} repo={repo} prNumber={pr.number} initial={jobEvents.map((e) => ({ id: e.id, level: e.level, message: e.message }))} />
-      </div>
+      <LiveLogs
+        org={org}
+        repo={repo}
+        prNumber={pr.number}
+        initial={jobEvents.map((e) => ({ id: e.id, level: e.level, message: e.message }))}
+        defaultOpen={latestPreview?.status === "building" || latestPreview?.status === "running" || latestPreview?.status === "failed"}
+      />
 
       {/* Actions */}
       <PrActions org={org} repo={repo} number={pr.number} status={pr.status} approvals={approvals} />
