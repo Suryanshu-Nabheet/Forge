@@ -5,7 +5,7 @@
 // GET /api/2fa → { enabled: boolean }
 
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db, users, recordAudit, generateTotpSecret, verifyTotpAt, generateRecoveryCodes } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
 
@@ -42,11 +42,22 @@ export async function POST(req: Request) {
     }
     const { encryptSecret } = await import("@forge/db");
     const { codes, stored } = generateRecoveryCodes();
-    await db.update(users).set({
+    const enabled = await db.update(users).set({
       totpSecret: encryptSecret(secret),
       totpEnabledAt: new Date(),
+      totpLastCounter: null,
       recoveryCodes: stored,
-    }).where(eq(users.id, user.id));
+    }).where(and(
+      eq(users.id, user.id),
+      isNull(users.totpSecret),
+      isNull(users.totpEnabledAt),
+    )).returning({ id: users.id });
+    if (enabled.length === 0) {
+      return NextResponse.json(
+        { error: "two-factor authentication is already enabled; disable it before setting up a new authenticator" },
+        { status: 409 },
+      );
+    }
     await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.enable", targetType: "account", targetId: user.handle });
     return NextResponse.json({ ok: true, recoveryCodes: codes });
   }

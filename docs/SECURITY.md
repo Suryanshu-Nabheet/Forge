@@ -12,7 +12,7 @@ map of what is enforced and where.
 | Session cookie | sha256 of token at rest, httpOnly, sameSite=lax, 30d | a DB leak does not yield usable sessions |
 | PAT (git/API) | sha256 at rest, optional expiry, soft revocation | shown once at creation |
 | SSH key | public key blob + fingerprint; byte-match + signature verify | key auth only — no password SSH |
-| TOTP 2FA | AES-256-GCM encrypted secret (`FORGE_SECRET`-derived key) | RFC 6238, ±1 period skew, last-counter replay guard; 8 single-use recovery codes (sha256 at rest) |
+| TOTP 2FA | AES-256-GCM encrypted secret (`FORGE_SECRET`-derived key) | RFC 6238, ±1 period skew, atomic replay guard shared across replicas; replacing an active factor requires disabling it first; 8 single-use recovery codes (sha256 at rest) |
 
 **Brute-force limiting**: 5 failed logins per email per minute → 429 with
 `Retry-After`. Covers password and 2FA-code stages. In-memory by default;

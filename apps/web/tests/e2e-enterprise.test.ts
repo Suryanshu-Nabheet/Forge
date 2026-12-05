@@ -520,7 +520,7 @@ describe("audit log", () => {
 describe("two-factor authentication", () => {
   it("requires a TOTP code at login after enrollment and supports recovery codes", async () => {
     // Import the real TOTP helpers to compute valid codes in-test.
-    const { totpCode } = await import("@forge/db");
+    const { generateTotpSecret, totpCode } = await import("@forge/db");
 
     // Fresh user enrolls 2FA through the API.
     const reg = await fetch(`${BASE}/api/auth/register`, {
@@ -552,6 +552,16 @@ describe("two-factor authentication", () => {
     const status = await fetch(`${BASE}/api/2fa`, { headers: { cookie: tessCookie } });
     expect(((await status.json()) as { enabled: boolean }).enabled).toBe(true);
 
+    // An authenticated session must not replace an already active factor
+    // without first completing the existing factor's disable flow.
+    const replacementSecret = generateTotpSecret();
+    const replacement = await fetch(`${BASE}/api/2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: tessCookie },
+      body: JSON.stringify({ action: "confirm", code: totpCode(replacementSecret), secret: replacementSecret }),
+    });
+    expect(replacement.status).toBe(409);
+
     // Login with the correct password now stalls at the TOTP challenge.
     const login1 = await fetch(`${BASE}/api/auth/login`, {
       method: "POST",
@@ -570,14 +580,42 @@ describe("two-factor authentication", () => {
     });
     expect(login2.status).toBe(401);
 
-    // Correct code completes the login.
-    const login3 = await fetch(`${BASE}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "tess@corp.dev", password: "longpassword1", code: totpCode(enrollBody.secret) }),
-    });
-    expect(login3.ok).toBe(true);
-    expect(login3.headers.get("set-cookie")).toMatch(/^forge_session=/);
+    // Hold the account row so both requests read the same previous TOTP
+    // counter before either update can commit. Exactly one request may use
+    // this code, even when login requests land on different app replicas.
+    const code = totpCode(enrollBody.secret);
+    const observer = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
+    let waitingForCounterWrite = false;
+    await db.query("BEGIN");
+    try {
+      await db.query("SELECT id FROM users WHERE email = $1 FOR UPDATE", ["tess@corp.dev"]);
+      await observer.connect();
+      const concurrentLogins = Promise.all([1, 2].map(() => fetch(`${BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "tess@corp.dev", password: "longpassword1", code }),
+      })));
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const result = await observer.query<{ waiting: number }>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity
+           WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'`,
+        );
+        if ((result.rows[0]?.waiting ?? 0) >= 2) {
+          waitingForCounterWrite = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await db.query("COMMIT");
+      const responses = await concurrentLogins;
+      expect(waitingForCounterWrite).toBe(true);
+      expect(responses.map((response) => response.status).sort((a, b) => a - b)).toEqual([200, 401]);
+      expect(responses.find((response) => response.ok)?.headers.get("set-cookie")).toMatch(/^forge_session=/);
+    } finally {
+      await db.query("ROLLBACK").catch(() => {});
+      await observer.end().catch(() => {});
+    }
 
     // Recovery code: use one, confirm it is single-use.
     const recovery = confirmBody.recoveryCodes[0]!;

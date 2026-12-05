@@ -13,7 +13,7 @@ import {
   loginUser, createSession, loginBlockedAsync, recordLoginFailureAsync, clearLoginFailuresAsync,
   recordAudit, verifyTotpAt, decryptSecret, consumeRecoveryCode,
 } from "@forge/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { db, users } from "@forge/db";
 
 function clientIp(req: Request): string | null {
@@ -61,15 +61,30 @@ export async function POST(req: Request) {
         counter = null; // decryption failure → treat as invalid code
       }
       // Replay guard (RFC 6238 §5.2): reject counters at/below the last
-      // accepted one, and record the accepted counter atomically enough
-      // for the single-process model.
+      // accepted one before attempting the atomic update below.
       const last = row.totpLastCounter ?? null;
       if (counter === null || (last !== null && counter <= last)) {
         await recordLoginFailureAsync(email, ip);
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
         return NextResponse.json({ error: "invalid code" }, { status: 401 });
       }
-      await db.update(users).set({ totpLastCounter: counter }).where(eq(users.id, user.id));
+      // The conditional update is the replay guard's enforcement point. A
+      // plain read followed by an update lets two app replicas accept the
+      // same counter concurrently. PostgreSQL rechecks this predicate after
+      // a competing row update commits, so only one request can advance it.
+      const accepted = await db.update(users)
+        .set({ totpLastCounter: counter })
+        .where(and(
+          eq(users.id, user.id),
+          eq(users.totpSecret, row.totpSecret),
+          or(isNull(users.totpLastCounter), lt(users.totpLastCounter, counter)),
+        ))
+        .returning({ id: users.id });
+      if (accepted.length === 0) {
+        await recordLoginFailureAsync(email, ip);
+        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+        return NextResponse.json({ error: "invalid code" }, { status: 401 });
+      }
     } else if (body.recoveryCode) {
       if (!row.recoveryCodes) {
         return NextResponse.json({ error: "no recovery codes available" }, { status: 400 });
