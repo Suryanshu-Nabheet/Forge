@@ -157,13 +157,14 @@ export async function loginUser(email: string, password: string): Promise<AuthUs
 }
 
 // ---------- login rate limiting (brute-force protection) ----------
-// In-memory sliding window keyed by email+ip; 5 failures/min → 429 territory.
-// The map is pruned periodically so spraying distinct email|ip pairs cannot
-// grow it without bound. (Single-process only, like the rest of the MVP.)
+// Attempts are reserved before password/code verification. That makes the
+// limit atomic under concurrent requests; failed attempts remain in the
+// sliding window and successful checks release their own reservation.
 const MAX_FAILURES = 5;
 const WINDOW_MS = 60_000;
 const MAX_TRACKED_KEYS = 10_000;
-const failures = new Map<string, number[]>();
+type LoginAttempt = { id: string; timestamp: number; status: "pending" | "failed" };
+const loginAttempts = new Map<string, LoginAttempt[]>();
 const lockoutAuditUntil = new Map<string, number>();
 const SIGNUP_RATE_LIMIT = positiveIntegerSetting("FORGE_SIGNUP_RATE_LIMIT", 20, 100_000);
 const SIGNUP_RATE_WINDOW_MS = positiveIntegerSetting("FORGE_SIGNUP_RATE_WINDOW_SECONDS", 900, 86_400) * 1000;
@@ -181,12 +182,8 @@ function positiveIntegerSetting(name: string, fallback: number, maximum: number)
 // locking people out.
 
 interface RedisLike {
-  lrange(key: string, start: number, stop: number): Promise<string[]>;
-  rpush(key: string, ...values: string[]): Promise<number>;
-  ltrim(key: string, start: number, stop: number): Promise<"OK" | null>;
   set(key: string, value: string, ...args: Array<string | number>): Promise<string | null>;
   eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
-  expire(key: string, seconds: number): Promise<number>;
   del(key: string, ...keys: string[]): Promise<number>;
 }
 
@@ -216,10 +213,17 @@ async function getRedis(): Promise<RedisLike | null> {
   return redis;
 }
 
-const failuresKey = (email: string, ip: string) => `forge:loginfail:${Buffer.from(`${email}|${ip}`).toString("base64url")}`;
+const loginAttemptBucket = (email: string, ip: string) => JSON.stringify([email, ip]);
+const loginAttemptKey = (email: string, ip: string) => `forge:loginattempt:${Buffer.from(loginAttemptBucket(email, ip)).toString("base64url")}`;
 const lockoutAuditKey = (email: string, ip: string) => `forge:loginlockout:${Buffer.from(JSON.stringify([email, ip])).toString("base64url")}`;
-const localLockoutAuditKey = (email: string, ip: string) => JSON.stringify([email, ip]);
+const localLockoutAuditKey = loginAttemptBucket;
 const signupRateKey = (ip: string) => `forge:signuprate:${Buffer.from(ip).toString("base64url")}`;
+
+export interface LoginAttemptDecision {
+  allowed: boolean;
+  retryAfterSeconds: number;
+  reservationId?: string;
+}
 
 export interface SignupRateLimitDecision {
   allowed: boolean;
@@ -292,56 +296,156 @@ export async function checkSignupRateLimitAsync(clientIp: string): Promise<Signu
   return localSignupRateLimit(clientIp);
 }
 
-async function redisBlocked(email: string, ip: string): Promise<boolean | null> {
-  const r = await getRedis();
-  if (!r) return null;
-  try {
-    const now = Date.now();
-    const cutoff = now - WINDOW_MS;
-    const key = failuresKey(email, ip);
-    const raw = await r.lrange(key, 0, -1);
-    const fresh = raw.map(Number).filter((t) => t > cutoff);
-    await r.ltrim(key, -MAX_FAILURES * 2, -1);
-    return fresh.length >= MAX_FAILURES;
-  } catch {
-    return null; // degrade to in-memory
-  }
-}
-
-async function redisRecord(email: string, ip: string): Promise<void> {
-  const r = await getRedis();
-  if (!r) return;
-  try {
-    const key = failuresKey(email, ip);
-    await r.rpush(key, String(Date.now()));
-    await r.expire(key, Math.ceil(WINDOW_MS / 1000) + 5);
-  } catch { /* degrade */ }
-}
-
 async function redisClear(email: string, ip: string): Promise<void> {
   const r = await getRedis();
   if (!r) return;
   try {
-    await r.del(failuresKey(email, ip), lockoutAuditKey(email, ip));
+    await r.del(loginAttemptKey(email, ip), lockoutAuditKey(email, ip));
   } catch { /* degrade */ }
 }
 
-// The public API stays synchronous-looking to callers; the login route
-// awaits the async variants when Redis is configured.
-export async function loginBlockedAsync(email: string, ip: string): Promise<boolean> {
-  const viaRedis = await redisBlocked(email, ip);
-  if (viaRedis !== null) return viaRedis;
-  return loginBlocked(email, ip);
+const LOGIN_ATTEMPT_RESERVE_SCRIPT = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local token = ARGV[4]
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  local retry = window - (now - tonumber(oldest[2]))
+  return {0, math.max(1, math.ceil(retry / 1000))}
+end
+redis.call('ZADD', key, now, token .. ':p')
+redis.call('PEXPIRE', key, window + 1000)
+return {1, 0}
+`;
+
+const LOGIN_ATTEMPT_COMPLETE_SCRIPT = `
+local key = KEYS[1]
+local token = ARGV[1]
+local succeeded = ARGV[2] == '1'
+local pending = token .. ':p'
+local failed = token .. ':f'
+local score = redis.call('ZSCORE', key, pending)
+local failedScore = redis.call('ZSCORE', key, failed)
+if not score and not failedScore then return 0 end
+if succeeded then
+  local members = redis.call('ZRANGE', key, 0, -1)
+  for _, member in ipairs(members) do
+    if member == pending or string.sub(member, -2) == ':f' then
+      redis.call('ZREM', key, member)
+    end
+  end
+elseif score then
+  redis.call('ZREM', key, pending)
+  redis.call('ZADD', key, tonumber(score), failed)
+end
+return 1
+`;
+
+function pruneLocalLoginAttempts(now: number): void {
+  for (const [key, attempts] of loginAttempts) {
+    const fresh = attempts.filter((attempt) => now - attempt.timestamp < WINDOW_MS);
+    if (fresh.length === 0) loginAttempts.delete(key);
+    else loginAttempts.set(key, fresh);
+  }
 }
 
-export async function recordLoginFailureAsync(email: string, ip: string): Promise<void> {
-  await redisRecord(email, ip);
-  recordLoginFailure(email, ip); // in-memory fallback covers the Redis-less case
+function reserveLocalLoginAttempt(email: string, ip: string, reservationId: string, now = Date.now()): LoginAttemptDecision {
+  const key = loginAttemptBucket(email, ip);
+  const attempts = (loginAttempts.get(key) ?? []).filter((attempt) => now - attempt.timestamp < WINDOW_MS);
+  if (attempts.length >= MAX_FAILURES) {
+    loginAttempts.set(key, attempts);
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((attempts[0]!.timestamp + WINDOW_MS - now) / 1000)),
+    };
+  }
+
+  if (!loginAttempts.has(key) && loginAttempts.size >= MAX_TRACKED_KEYS) {
+    pruneLocalLoginAttempts(now);
+    if (loginAttempts.size >= MAX_TRACKED_KEYS) {
+      const oldest = loginAttempts.keys().next().value;
+      if (oldest !== undefined) loginAttempts.delete(oldest);
+    }
+  }
+  attempts.push({ id: reservationId, timestamp: now, status: "pending" });
+  loginAttempts.set(key, attempts);
+  return { allowed: true, retryAfterSeconds: 0, reservationId };
+}
+
+/** Atomically reserve a login check before doing password or 2FA verification. */
+export async function reserveLoginAttemptAsync(email: string, ip: string): Promise<LoginAttemptDecision> {
+  const reservationId = randomBytes(16).toString("hex");
+  const r = await getRedis();
+  if (r) {
+    try {
+      const key = loginAttemptKey(email, ip);
+      const result = await r.eval(
+        LOGIN_ATTEMPT_RESERVE_SCRIPT,
+        1,
+        key,
+        String(Date.now()),
+        String(WINDOW_MS),
+        String(MAX_FAILURES),
+        reservationId,
+      );
+      if (!Array.isArray(result) || result.length < 2) throw new Error("invalid Redis login limiter response");
+      const allowed = Number(result[0]) === 1;
+      return {
+        allowed,
+        retryAfterSeconds: Math.max(0, Number(result[1]) || 0),
+        ...(allowed ? { reservationId } : {}),
+      };
+    } catch { /* use bounded process-local fallback while Redis is unavailable */ }
+  }
+  return reserveLocalLoginAttempt(email, ip, reservationId);
+}
+
+function completeLocalLoginAttempt(email: string, ip: string, reservationId: string, succeeded: boolean): void {
+  const key = loginAttemptBucket(email, ip);
+  const now = Date.now();
+  const attempts = (loginAttempts.get(key) ?? []).filter((attempt) => now - attempt.timestamp < WINDOW_MS);
+  const current = attempts.find((attempt) => attempt.id === reservationId);
+  if (!current) return;
+  if (succeeded) {
+    const remaining = attempts.filter((attempt) => attempt.id !== reservationId && attempt.status === "pending");
+    if (remaining.length === 0) loginAttempts.delete(key);
+    else loginAttempts.set(key, remaining);
+  } else {
+    current.status = "failed";
+    loginAttempts.set(key, attempts);
+  }
+}
+
+/** Keep failed reservations; a success clears older failures and itself. */
+export async function completeLoginAttemptAsync(
+  email: string,
+  ip: string,
+  reservationId: string | undefined,
+  succeeded: boolean,
+): Promise<void> {
+  if (!reservationId) return;
+  const r = await getRedis();
+  if (r) {
+    try {
+      const key = loginAttemptKey(email, ip);
+      const updated = await r.eval(LOGIN_ATTEMPT_COMPLETE_SCRIPT, 1, key, reservationId, succeeded ? "1" : "0");
+      if (Number(updated) === 1) {
+        completeLocalLoginAttempt(email, ip, reservationId, succeeded);
+        return;
+      }
+    } catch { /* update the bounded process-local fallback if available */ }
+  }
+  completeLocalLoginAttempt(email, ip, reservationId, succeeded);
 }
 
 export async function clearLoginFailuresAsync(email: string, ip: string): Promise<void> {
   await redisClear(email, ip);
-  clearLoginFailures(email, ip);
+  loginAttempts.delete(loginAttemptBucket(email, ip));
+  lockoutAuditUntil.delete(localLockoutAuditKey(email, ip));
 }
 
 /** Claim the one lockout audit event for this account bucket and window. */
@@ -364,37 +468,6 @@ export async function shouldRecordLoginLockoutAsync(email: string, ip: string): 
   }
   lockoutAuditUntil.set(key, now + WINDOW_MS);
   return true;
-}
-
-function pruneFailures(now: number): void {
-  for (const [key, list] of failures) {
-    const fresh = list.filter((t) => now - t < WINDOW_MS);
-    if (fresh.length === 0) failures.delete(key);
-    else failures.set(key, fresh);
-  }
-}
-
-export function loginBlocked(email: string, ip: string): boolean {
-  const now = Date.now();
-  if (failures.size > MAX_TRACKED_KEYS) pruneFailures(now);
-  const key = `${email}|${ip}`;
-  const list = (failures.get(key) ?? []).filter((t) => now - t < WINDOW_MS);
-  failures.set(key, list);
-  return list.length >= MAX_FAILURES;
-}
-
-export function recordLoginFailure(email: string, ip: string): void {
-  const now = Date.now();
-  if (failures.size > MAX_TRACKED_KEYS) pruneFailures(now);
-  const key = `${email}|${ip}`;
-  const list = failures.get(key) ?? [];
-  list.push(now);
-  failures.set(key, list);
-}
-
-export function clearLoginFailures(email: string, ip: string): void {
-  failures.delete(`${email}|${ip}`);
-  lockoutAuditUntil.delete(localLockoutAuditKey(email, ip));
 }
 
 // ---------- personal access tokens ----------

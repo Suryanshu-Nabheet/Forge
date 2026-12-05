@@ -3,12 +3,13 @@
 // response is { totpRequired: true } WITHOUT a session; the client then
 // repeats the request with { code } (or { recoveryCode }) to finish.
 // Rate limited: 5 failed attempts per account and verified client address
-// per minute → 429. The custom server attests the source address; forwarded
-// headers are used only when their socket peer matches trusted proxy config.
+// per minute → 429. Concurrent checks reserve slots before verification.
+// The custom server attests the source address; forwarded headers are used
+// only when their socket peer matches trusted proxy config.
 
 import { NextResponse } from "next/server";
 import {
-  loginUser, createSession, loginBlockedAsync, recordLoginFailureAsync, clearLoginFailuresAsync,
+  loginUser, createSession, reserveLoginAttemptAsync, completeLoginAttemptAsync,
   shouldRecordLoginLockoutAsync, recordAudit, verifyTotpAt, decryptSecret, consumeRecoveryCode,
 } from "@forge/db";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
@@ -36,13 +37,14 @@ export async function POST(req: Request) {
   }
   const ip = clientIpFromRequest(req) ?? "unknown";
 
-  if (await loginBlockedAsync(email, ip)) {
+  const attempt = await reserveLoginAttemptAsync(email, ip);
+  if (!attempt.allowed) {
     if (await shouldRecordLoginLockoutAsync(email, ip)) {
       await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_locked", targetType: "account", targetId: email, ip });
     }
     return NextResponse.json(
       { error: "too many attempts — wait a minute and try again" },
-      { status: 429, headers: { "Retry-After": "60" } },
+      { status: 429, headers: { "Retry-After": String(attempt.retryAfterSeconds || 60) } },
     );
   }
 
@@ -51,7 +53,7 @@ export async function POST(req: Request) {
   if (code || recoveryCode) {
     const user = await loginUser(email, password);
     if (!user) {
-      await recordLoginFailureAsync(email, ip);
+      await completeLoginAttemptAsync(email, ip, attempt.reservationId, false);
       return NextResponse.json({ error: "invalid credentials" }, { status: 401 });
     }
     const row = (await db
@@ -60,6 +62,7 @@ export async function POST(req: Request) {
       .where(eq(users.id, user.id))
       .limit(1))[0];
     if (!row?.totpSecret) {
+      await completeLoginAttemptAsync(email, ip, attempt.reservationId, true);
       return NextResponse.json({ error: "2FA is not enabled on this account" }, { status: 400 });
     }
 
@@ -74,7 +77,7 @@ export async function POST(req: Request) {
       // accepted one before attempting the atomic update below.
       const last = row.totpLastCounter ?? null;
       if (counter === null || (last !== null && counter <= last)) {
-        await recordLoginFailureAsync(email, ip);
+        await completeLoginAttemptAsync(email, ip, attempt.reservationId, false);
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip });
         return NextResponse.json({ error: "invalid code" }, { status: 401 });
       }
@@ -91,17 +94,18 @@ export async function POST(req: Request) {
         ))
         .returning({ id: users.id });
       if (accepted.length === 0) {
-        await recordLoginFailureAsync(email, ip);
+        await completeLoginAttemptAsync(email, ip, attempt.reservationId, false);
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip });
         return NextResponse.json({ error: "invalid code" }, { status: 401 });
       }
     } else if (recoveryCode) {
       if (!row.recoveryCodes) {
+        await completeLoginAttemptAsync(email, ip, attempt.reservationId, true);
         return NextResponse.json({ error: "no recovery codes available" }, { status: 400 });
       }
       const remaining = consumeRecoveryCode(row.recoveryCodes, recoveryCode);
       if (remaining === null) {
-        await recordLoginFailureAsync(email, ip);
+        await completeLoginAttemptAsync(email, ip, attempt.reservationId, false);
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle, ip });
         return NextResponse.json({ error: "invalid recovery code" }, { status: 401 });
       }
@@ -114,13 +118,13 @@ export async function POST(req: Request) {
         .returning({ id: users.id });
       if (consumed.length === 0) {
         // A concurrent login consumed a code from the same list first.
-        await recordLoginFailureAsync(email, ip);
+        await completeLoginAttemptAsync(email, ip, attempt.reservationId, false);
         return NextResponse.json({ error: "invalid recovery code" }, { status: 401 });
       }
       await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_used", targetType: "account", targetId: user.handle, ip });
     }
 
-    await clearLoginFailuresAsync(email, ip);
+    await completeLoginAttemptAsync(email, ip, attempt.reservationId, true);
     await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip });
     const token = await createSession(user.id);
     const res = NextResponse.json({ ok: true, user });
@@ -131,7 +135,7 @@ export async function POST(req: Request) {
   // Stage 1: password-only. If 2FA is on, do NOT create a session yet.
   const user = await loginUser(email, password);
   if (!user) {
-    await recordLoginFailureAsync(email, ip);
+    await completeLoginAttemptAsync(email, ip, attempt.reservationId, false);
     await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_failed", targetType: "account", targetId: email, ip });
     return NextResponse.json({ error: "invalid credentials" }, { status: 401 });
   }
@@ -142,12 +146,13 @@ export async function POST(req: Request) {
     .where(eq(users.id, user.id))
     .limit(1))[0];
   if (row?.totpSecret) {
-    // Password verified — challenge for the second factor. Failure counts
-    // against the same limiter once stage 2 begins.
+    // Password verification succeeded. Release this reservation; the
+    // second-factor request reserves its own slot.
+    await completeLoginAttemptAsync(email, ip, attempt.reservationId, true);
     return NextResponse.json({ totpRequired: true });
   }
 
-  await clearLoginFailuresAsync(email, ip);
+  await completeLoginAttemptAsync(email, ip, attempt.reservationId, true);
   await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip });
   const token = await createSession(user.id);
   const res = NextResponse.json({ ok: true, user });

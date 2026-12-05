@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   db, users, recordAudit, generateTotpSecret, verifyTotpAt, generateRecoveryCodes,
-  consumeRecoveryCode, loginBlockedAsync, recordLoginFailureAsync, clearLoginFailuresAsync,
+  consumeRecoveryCode, reserveLoginAttemptAsync, completeLoginAttemptAsync,
 } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
 import { clientIpFromRequest } from "@/server/client-ip";
@@ -79,18 +79,22 @@ export async function POST(req: Request) {
     }).from(users).where(eq(users.id, user.id)).limit(1))[0];
     if (!row?.totpSecret) return NextResponse.json({ error: "2FA is not enabled" }, { status: 400 });
     const limitKey = `twofa-disable:${clientIpFromRequest(req) ?? "unknown"}`;
-    if (await loginBlockedAsync(user.email, limitKey)) {
+    const attempt = await reserveLoginAttemptAsync(user.email, limitKey);
+    if (!attempt.allowed) {
       return NextResponse.json(
         { error: "too many attempts — wait a minute and try again" },
-        { status: 429, headers: { "Retry-After": "60" } },
+        { status: 429, headers: { "Retry-After": String(attempt.retryAfterSeconds || 60) } },
       );
     }
 
     if (recoveryCode) {
-      if (!row.recoveryCodes) return NextResponse.json({ error: "no recovery codes available" }, { status: 400 });
+      if (!row.recoveryCodes) {
+        await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
+        return NextResponse.json({ error: "no recovery codes available" }, { status: 400 });
+      }
       const remaining = consumeRecoveryCode(row.recoveryCodes, recoveryCode);
       if (remaining === null) {
-        await recordLoginFailureAsync(user.email, limitKey);
+        await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle });
         return NextResponse.json({ error: "invalid recovery code" }, { status: 400 });
       }
@@ -107,11 +111,11 @@ export async function POST(req: Request) {
         eq(users.recoveryCodes, row.recoveryCodes),
       )).returning({ id: users.id });
       if (disabled.length === 0) {
-        await recordLoginFailureAsync(user.email, limitKey);
+        await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
         await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle });
         return NextResponse.json({ error: "invalid recovery code" }, { status: 400 });
       }
-      await clearLoginFailuresAsync(user.email, limitKey);
+      await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, true);
       await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.disable", targetType: "account", targetId: user.handle, data: { method: "recovery_code" } });
       return NextResponse.json({ ok: true });
     }
@@ -125,9 +129,15 @@ export async function POST(req: Request) {
       // A current code cannot be verified against it, so the user is stuck —
       // allow an authenticated disable (the session already proves identity)
       // rather than a raw 500 and permanent lockout.
+      const reset = await db.update(users).set({ totpSecret: null, totpEnabledAt: null, totpLastCounter: null, recoveryCodes: null })
+        .where(and(eq(users.id, user.id), eq(users.totpSecret, row.totpSecret)))
+        .returning({ id: users.id });
+      if (reset.length === 0) {
+        await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
+        return NextResponse.json({ error: "two-factor settings changed; try again" }, { status: 409 });
+      }
+      await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, true);
       await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.disable", targetType: "account", targetId: user.handle, data: { reason: "secret_undecryptable" } });
-      await db.update(users).set({ totpSecret: null, totpEnabledAt: null, totpLastCounter: null, recoveryCodes: null })
-        .where(and(eq(users.id, user.id), eq(users.totpSecret, row.totpSecret)));
       return NextResponse.json({ ok: true, note: "2FA was reset because its secret could no longer be decrypted (FORGE_SECRET changed). Re-enroll." });
     }
     // Replay guard: reject strictly-lower counters. The CURRENT counter is
@@ -137,7 +147,7 @@ export async function POST(req: Request) {
     const counter = verifyTotpAt(secret, code);
     const last = row.totpLastCounter ?? null;
     if (counter === null || (last !== null && counter < last)) {
-      await recordLoginFailureAsync(user.email, limitKey);
+      await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
       await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle });
       return NextResponse.json({ error: "invalid code" }, { status: 400 });
     }
@@ -151,10 +161,10 @@ export async function POST(req: Request) {
       eq(users.totpSecret, row.totpSecret),
     )).returning({ id: users.id });
     if (disabled.length === 0) {
-      await recordLoginFailureAsync(user.email, limitKey);
+      await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
       return NextResponse.json({ error: "two-factor settings changed; try again" }, { status: 409 });
     }
-    await clearLoginFailuresAsync(user.email, limitKey);
+    await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, true);
     await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.disable", targetType: "account", targetId: user.handle });
     return NextResponse.json({ ok: true });
   }

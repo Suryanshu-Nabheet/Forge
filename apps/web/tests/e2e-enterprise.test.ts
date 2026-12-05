@@ -523,6 +523,65 @@ describe("audit log", () => {
     expect(actions.filter((a) => a === "auth.login_failed").length).toBeGreaterThanOrEqual(5);
     expect(actions.filter((a) => a === "auth.login_locked")).toHaveLength(1);
   });
+
+  it("reserves login attempts atomically during a concurrent password burst", async () => {
+    const email = "login-burst-lockout@corp.dev";
+    const responses = await Promise.all(Array.from({ length: 12 }, () => fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "wrong" }),
+    })));
+
+    expect(responses.filter((response) => response.status === 401)).toHaveLength(5);
+    expect(responses.filter((response) => response.status === 429)).toHaveLength(7);
+
+    const result = await db.query<{ action: string }>(
+      `SELECT action FROM audit_log WHERE actor_handle = $1 ORDER BY id`,
+      [email],
+    );
+    const actions = result.rows.map((row) => row.action);
+    expect(actions.filter((action) => action === "auth.login_failed")).toHaveLength(5);
+    expect(actions.filter((action) => action === "auth.login_locked")).toHaveLength(1);
+  });
+
+  it("clears completed failures after a successful login", async () => {
+    const email = "login-reset@corp.dev";
+    const registration = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, name: "Login Reset", handle: "loginreset", password: "longpassword1" }),
+    });
+    expect(registration.ok).toBe(true);
+
+    const failed = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "wrong-password" }),
+    });
+    expect(failed.status).toBe(401);
+
+    const success = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "longpassword1" }),
+    });
+    expect(success.ok).toBe(true);
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const nextFailure = await fetch(`${BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password: "wrong-password" }),
+      });
+      expect(nextFailure.status).toBe(401);
+    }
+    const locked = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "longpassword1" }),
+    });
+    expect(locked.status).toBe(429);
+  });
 });
 
 describe("two-factor authentication", () => {
