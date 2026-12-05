@@ -183,6 +183,9 @@ test.describe("Forge browser product flows", () => {
     expect(signedOut.ok()).toBe(true);
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Repositories", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Public repositories", level: 2 })).toBeVisible();
+    await expect(page.getByText("Explore recently updated public projects.")).toBeVisible();
+    await expect(page.locator(".workspace-section-heading .workspace-text-link")).toHaveCount(0);
     await expect(page.getByText("Repositories and recent work across your Forge account.")).toHaveCount(0);
     await captureResponsiveUi(page, "dashboard");
     await page.goto(`/${org}/${repo}`);

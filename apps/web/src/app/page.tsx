@@ -51,12 +51,13 @@ export default async function Dashboard({ searchParams }: {
         <section className="workspace-section" aria-labelledby="repositories-heading">
           <div className="workspace-section-heading">
             <div>
-              <h2 id="repositories-heading">Repositories</h2>
+              <h2 id="repositories-heading">{query ? "Search results" : user ? "Your repositories" : "Public repositories"}</h2>
               <p>{query
-                ? "Search results across repositories you can access."
-                : pageRepos.length === 0 ? "Projects you can access will appear here." : "Your latest projects, ready to pick up."}</p>
+                ? "Across repositories you can access."
+                : pageRepos.length === 0
+                  ? "Projects you can access will appear here."
+                  : user ? "Your latest projects, ready to pick up." : "Explore recently updated public projects."}</p>
             </div>
-            <a className="workspace-text-link" href={user ? "/new" : "/search"}>{user ? "Create repository" : "Explore code"}<ArrowRight size={14} aria-hidden="true" /></a>
           </div>
 
           <div className="workspace-repository-toolbar">
