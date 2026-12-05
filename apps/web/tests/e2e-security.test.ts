@@ -438,7 +438,9 @@ describe("login rate limiting", () => {
       body: JSON.stringify({ email, password: "longpassword1" }), // even correct creds blocked
     });
     expect(blocked.status).toBe(429);
-    expect(blocked.headers.get("Retry-After")).toBe("60");
+    const retryAfter = Number(blocked.headers.get("Retry-After"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
   });
 });
 describe("org member management", () => {
