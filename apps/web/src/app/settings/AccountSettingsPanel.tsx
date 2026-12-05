@@ -159,11 +159,9 @@ export default function AccountSettingsPanel() {
     <div className="account-settings max-w-3xl">
       <header className="account-settings-heading">
         <div>
-          <p className="account-settings-eyebrow">Your account</p>
           <h1>Account settings</h1>
           <p>Manage sign-in protection and credentials used by Git clients and automation.</p>
         </div>
-        <div className="account-settings-shield" aria-hidden="true"><ShieldCheck size={21} /></div>
       </header>
 
       {error && <div className="account-settings-error" role="alert">{error}</div>}

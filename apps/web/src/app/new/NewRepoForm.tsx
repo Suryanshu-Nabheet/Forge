@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Globe2, LockKeyhole, Plus, ShieldCheck } from "lucide-react";
+import { Globe2, LockKeyhole, ShieldCheck } from "lucide-react";
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,38}$/;
 
@@ -62,11 +62,9 @@ export default function NewRepoForm() {
       <a className="new-repo-back" href="/">← Dashboard</a>
       <header className="new-repo-heading">
         <div>
-          <p className="new-repo-eyebrow">Get started</p>
           <h1>Create a new repository</h1>
           <p>Choose an owner and name, then decide who can see your code.</p>
         </div>
-        <span className="new-repo-heading-icon" aria-hidden="true"><Plus size={20} /></span>
       </header>
 
       <div className="new-repo-layout">

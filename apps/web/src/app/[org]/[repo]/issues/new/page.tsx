@@ -17,7 +17,7 @@ export default function NewIntentPage() {
   const { org: orgSlug, repo: repoName } = useParams<{ org: string; repo: string }>();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [kind, setKind] = useState<IntentKind>("intent");
+  const [kind, setKind] = useState<IntentKind>("issue");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,7 +54,6 @@ export default function NewIntentPage() {
           <h1>Create a new {selectedKind.title.toLowerCase()}</h1>
           <p>Describe the work clearly. You can add labels, an assignee, and a plan after creating it.</p>
         </div>
-        <span className="new-intent-heading-icon" aria-hidden="true"><CircleDot size={21} /></span>
       </header>
 
       <div className="new-intent-layout">
@@ -81,7 +80,7 @@ export default function NewIntentPage() {
           </div>
 
           <div className="new-intent-field">
-            <div className="new-intent-label-row"><label htmlFor="new-intent-description">Description / spec</label><span className="new-intent-optional">Optional</span></div>
+            <div className="new-intent-label-row"><label htmlFor="new-intent-description">Description</label><span className="new-intent-optional">Optional</span></div>
             <textarea
               id="new-intent-description"
               className="input"
@@ -119,7 +118,7 @@ export default function NewIntentPage() {
         <aside className="new-intent-tips">
           <div className="card new-intent-tip-card">
             <div className="new-intent-tip-icon"><Lightbulb size={17} aria-hidden="true" /></div>
-            <h2>Help your team get started</h2>
+            <h2>Include these details</h2>
             <ul>
               <li><strong>State the goal</strong><span>What should change when this work is done?</span></li>
               <li><strong>Include context</strong><span>Add steps to reproduce or explain why it matters.</span></li>

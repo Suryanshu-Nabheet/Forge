@@ -188,10 +188,15 @@ test.describe("Forge browser product flows", () => {
     await signIn(page, owner);
     await page.goto(`/${org}/${repo}/issues/new`);
     await captureResponsiveUi(page, "new-issue");
-    const createIntentButton = page.getByRole("button", { name: "Create intent" });
-    await expect(createIntentButton).toBeDisabled();
+    const createButton = page.locator(".new-intent-submit-row button");
+    await expect(createButton).toHaveText("Create issue");
+    await expect(createButton).toBeDisabled();
+    await expect(page.getByRole("heading", { name: "Create a new issue" })).toBeVisible();
     await page.getByPlaceholder("Rate-limit the auth endpoint").fill("Browser-created issue");
     await page.getByPlaceholder(/What should happen/).fill("Confirm the issue flow works in a browser.");
+    await page.getByRole("radio", { name: /Intent/ }).check();
+    await expect(page.getByRole("heading", { name: "Create a new intent" })).toBeVisible();
+    await expect(createButton).toHaveText("Create intent");
     await page.getByRole("radio", { name: /Issue/ }).check();
     await expect(page.getByRole("heading", { name: "Create a new issue" })).toBeVisible();
     const issueEndpoint = `**/api/${org}/${repo}/issues`;

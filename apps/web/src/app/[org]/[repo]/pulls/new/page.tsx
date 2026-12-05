@@ -99,7 +99,6 @@ function NewPullForm() {
           <h1>Open a pull request</h1>
           <p>Propose changes from a branch and give reviewers the context they need.</p>
         </div>
-        <span className="new-pr-heading-icon" aria-hidden="true"><GitPullRequest size={20} /></span>
       </header>
 
       <div className="new-pr-layout">
