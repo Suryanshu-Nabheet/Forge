@@ -167,6 +167,36 @@ describe("markdown renderer", () => {
   });
 });
 
+describe("route recovery UI", () => {
+  it("announces repository loading and marks the skeleton busy", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const mod = await import("../src/components/RouteRecovery");
+    const html = renderToStaticMarkup(React.createElement(mod.RouteLoadingFallback));
+
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-label="Loading repository"');
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("Loading repository…");
+    expect(html).toContain('aria-hidden="true"');
+  });
+
+  it("offers safe retry and dashboard recovery without showing internal errors", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const AppRouteError = (await import("../src/app/error")).default;
+    const error = Object.assign(new Error("private database connection detail"), { digest: "ERR-123" });
+    const html = renderToStaticMarkup(React.createElement(AppRouteError, { error, reset: () => {} }));
+
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("This page could not be loaded");
+    expect(html).toContain("Try again");
+    expect(html).toContain("Back to dashboard");
+    expect(html).not.toContain("private database connection detail");
+    expect(html).not.toContain("ERR-123");
+  });
+});
+
 
 // ---------- issue auto-triage (deterministic) ----------
 

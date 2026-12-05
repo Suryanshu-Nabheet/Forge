@@ -5,7 +5,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 ## UI/UX & Keyboard-First Polish (`apps/web`)
 
 - [x] Make command-palette arrow navigation wrap and support Home/End, with browser coverage.
-- [ ] Add a clear loading state for repository routes and a recoverable route error boundary.
+- [x] Add a clear loading state for repository routes and a recoverable route error boundary.
 - [ ] Announce branch-deletion failures accessibly and preserve enough context to retry safely.
 - [ ] Make keyboard shortcuts discoverable from the command palette and help UI.
 
