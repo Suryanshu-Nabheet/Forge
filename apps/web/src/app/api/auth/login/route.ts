@@ -9,7 +9,7 @@
 
 import { NextResponse } from "next/server";
 import {
-  loginUser, createSession, reserveLoginAttemptAsync, completeLoginAttemptAsync,
+  loginUser, createSession, checkLoginIpRateLimitAsync, reserveLoginAttemptAsync, completeLoginAttemptAsync,
   shouldRecordLoginLockoutAsync, recordAudit, verifyTotpAt, decryptSecret, consumeRecoveryCode,
 } from "@forge/db";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
@@ -36,6 +36,24 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "authentication field is too long" }, { status: 400 });
   }
   const ip = clientIpFromRequest(req) ?? "unknown";
+
+  const ipLimit = await checkLoginIpRateLimitAsync(ip);
+  if (!ipLimit.allowed) {
+    if (await shouldRecordLoginLockoutAsync("__ip_login_limit__", ip)) {
+      await recordAudit({
+        actorId: null,
+        actorHandle: null,
+        action: "auth.login_ip_limited",
+        targetType: "ip",
+        targetId: ip,
+        ip,
+      });
+    }
+    return NextResponse.json(
+      { error: "too many login requests from this address — wait before trying again" },
+      { status: 429, headers: { "Retry-After": String(ipLimit.retryAfterSeconds || 60) } },
+    );
+  }
 
   const attempt = await reserveLoginAttemptAsync(email, ip);
   if (!attempt.allowed) {

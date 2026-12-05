@@ -93,7 +93,8 @@ Forge stores state in both PostgreSQL and `FORGE_STORAGE_ROOT`. Back up and rest
 | `FORGE_PORT` / `FORGE_SSH_PORT` | Web and SSH listen ports; set the SSH port to `0` to disable SSH |
 | `ANTHROPIC_API_KEY` | Enables Claude-backed review, Q&A, and planning where configured |
 | `FORGE_EMBEDDINGS_URL` / `FORGE_EMBEDDINGS_MODEL` | Optional OpenAI-compatible embeddings provider and model |
-| `REDIS_URL` | Shares login rate limiting and live-log event fanout across replicas |
+| `REDIS_URL` | Shares login and signup rate limits and live-log event fanout across replicas |
+| `FORGE_LOGIN_IP_RATE_LIMIT` | Login request cap per verified client IP per minute (default `300`) |
 | `FORGE_WEBHOOK_EGRESS` | Controls outbound webhook destinations |
 
 ## Development

@@ -19,14 +19,17 @@ per minute → 429 with `Retry-After`. Concurrent checks reserve a slot before
 password or code verification; successful checks release their own slot and
 clear completed failures without removing checks still in progress. Covers
 password and 2FA-code stages, and TOTP or recovery-code attempts to disable
-2FA. Signup is limited to 20 valid attempts per client IP per 15 minutes by
+2FA. Login requests are also capped at 300 per verified client IP per minute
+by default (`FORGE_LOGIN_IP_RATE_LIMIT`), limiting sprays across many account
+names. Signup is limited to 20 valid attempts per client IP per 15 minutes by
 default. In-memory by default; **Redis-shared across replicas when
 `REDIS_URL` is set**.
 
 The custom Node server trusts `X-Forwarded-For` only when the direct socket peer
 matches `FORGE_TRUSTED_PROXY_CIDRS`, and then only accepts one valid IP address.
 Configure the last proxy to overwrite that header. Without trusted proxy config,
-Forge uses the socket peer, so clients behind one proxy share a signup bucket.
+Forge uses the socket peer, so clients behind one proxy share signup and login
+IP buckets.
 
 Login and signup accept JSON request bodies up to 16 KiB. Fields are
 type-checked and bounded before expensive password work or database writes;

@@ -62,6 +62,7 @@ beforeAll(async () => {
       FORGE_TRUSTED_PROXY_CIDRS: "",
       FORGE_SIGNUP_RATE_LIMIT: "2",
       FORGE_SIGNUP_RATE_WINDOW_SECONDS: "60",
+      FORGE_LOGIN_IP_RATE_LIMIT: "5",
       REDIS_URL: process.env.FORGE_TEST_REDIS_URL ?? "",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -83,7 +84,7 @@ afterAll(async () => {
   await rm(DATA, { recursive: true, force: true }).catch(() => {});
 }, 60_000);
 
-describe("signup rate limiting", () => {
+describe("auth rate limiting", () => {
   it("cannot be bypassed by rotating a client-supplied forwarding header", async () => {
     expect((await register("signup-one@test.dev", "signup-one", "198.51.100.1")).status).toBe(200);
     expect((await register("signup-two@test.dev", "signup-two", "198.51.100.2")).status).toBe(200);
@@ -96,5 +97,20 @@ describe("signup rate limiting", () => {
     expect(stillBlocked.status).toBe(429);
     const result = await db.query("SELECT count(*)::int AS count FROM users");
     expect(result.rows[0]?.count).toBe(2);
+  });
+
+  it("caps login password checks across distinct account names from one IP", async () => {
+    const responses = await Promise.all(Array.from({ length: 8 }, (_, index) => fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: `spray-${index}@test.dev`, password: "wrong-password" }),
+    })));
+
+    expect(responses.filter((response) => response.status === 401)).toHaveLength(5);
+    expect(responses.filter((response) => response.status === 429)).toHaveLength(3);
+    const limited = await db.query<{ action: string }>(
+      `SELECT action FROM audit_log WHERE action = 'auth.login_ip_limited'`,
+    );
+    expect(limited.rows).toHaveLength(1);
   });
 });

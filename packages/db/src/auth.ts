@@ -163,12 +163,14 @@ export async function loginUser(email: string, password: string): Promise<AuthUs
 const MAX_FAILURES = 5;
 const WINDOW_MS = 60_000;
 const MAX_TRACKED_KEYS = 10_000;
+const LOGIN_IP_RATE_LIMIT = positiveIntegerSetting("FORGE_LOGIN_IP_RATE_LIMIT", 300, 100_000);
 type LoginAttempt = { id: string; timestamp: number; status: "pending" | "failed" };
 const loginAttempts = new Map<string, LoginAttempt[]>();
 const lockoutAuditUntil = new Map<string, number>();
 const SIGNUP_RATE_LIMIT = positiveIntegerSetting("FORGE_SIGNUP_RATE_LIMIT", 20, 100_000);
 const SIGNUP_RATE_WINDOW_MS = positiveIntegerSetting("FORGE_SIGNUP_RATE_WINDOW_SECONDS", 900, 86_400) * 1000;
 const signupAttempts = new Map<string, number[]>();
+const loginIpAttempts = new Map<string, number[]>();
 
 function positiveIntegerSetting(name: string, fallback: number, maximum: number): number {
   const value = Number(process.env[name]);
@@ -217,6 +219,7 @@ const loginAttemptBucket = (email: string, ip: string) => JSON.stringify([email,
 const loginAttemptKey = (email: string, ip: string) => `forge:loginattempt:${Buffer.from(loginAttemptBucket(email, ip)).toString("base64url")}`;
 const lockoutAuditKey = (email: string, ip: string) => `forge:loginlockout:${Buffer.from(JSON.stringify([email, ip])).toString("base64url")}`;
 const localLockoutAuditKey = loginAttemptBucket;
+const loginIpRateKey = (ip: string) => `forge:loginiprate:${Buffer.from(ip).toString("base64url")}`;
 const signupRateKey = (ip: string) => `forge:signuprate:${Buffer.from(ip).toString("base64url")}`;
 
 export interface LoginAttemptDecision {
@@ -225,39 +228,48 @@ export interface LoginAttemptDecision {
   reservationId?: string;
 }
 
-export interface SignupRateLimitDecision {
+export interface RateLimitDecision {
   allowed: boolean;
   retryAfterSeconds: number;
 }
 
-function localSignupRateLimit(ip: string, now = Date.now()): SignupRateLimitDecision {
-  const cutoff = now - SIGNUP_RATE_WINDOW_MS;
-  const attempts = (signupAttempts.get(ip) ?? []).filter((timestamp) => timestamp > cutoff);
-  if (attempts.length >= SIGNUP_RATE_LIMIT) {
-    signupAttempts.set(ip, attempts);
+export type SignupRateLimitDecision = RateLimitDecision;
+export type LoginIpRateLimitDecision = RateLimitDecision;
+
+function localSlidingWindowRateLimit(
+  attemptsByKey: Map<string, number[]>,
+  key: string,
+  limit: number,
+  windowMs: number,
+  now = Date.now(),
+): RateLimitDecision {
+  const cutoff = now - windowMs;
+  const attempts = (attemptsByKey.get(key) ?? []).filter((timestamp) => timestamp > cutoff);
+  if (attempts.length >= limit) {
+    attemptsByKey.set(key, attempts);
     return {
       allowed: false,
-      retryAfterSeconds: Math.max(1, Math.ceil((attempts[0]! + SIGNUP_RATE_WINDOW_MS - now) / 1000)),
+      retryAfterSeconds: Math.max(1, Math.ceil((attempts[0]! + windowMs - now) / 1000)),
     };
   }
 
-  if (!signupAttempts.has(ip) && signupAttempts.size >= MAX_TRACKED_KEYS) {
-    for (const [key, values] of signupAttempts) {
+  if (!attemptsByKey.has(key) && attemptsByKey.size >= MAX_TRACKED_KEYS) {
+    for (const [bucket, values] of attemptsByKey) {
       const fresh = values.filter((timestamp) => timestamp > cutoff);
-      if (fresh.length === 0) signupAttempts.delete(key);
-      else signupAttempts.set(key, fresh);
+      if (fresh.length === 0) attemptsByKey.delete(bucket);
+      else attemptsByKey.set(bucket, fresh);
     }
-    if (signupAttempts.size >= MAX_TRACKED_KEYS) {
-      const oldest = signupAttempts.keys().next().value;
-      if (oldest !== undefined) signupAttempts.delete(oldest);
+    if (attemptsByKey.size >= MAX_TRACKED_KEYS) {
+      const oldest = attemptsByKey.keys().next().value;
+      if (oldest !== undefined) attemptsByKey.delete(oldest);
     }
   }
   attempts.push(now);
-  signupAttempts.set(ip, attempts);
+  attemptsByKey.set(key, attempts);
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-const SIGNUP_RATE_LIMIT_SCRIPT = `
+const SHARED_RATE_LIMIT_SCRIPT = `
 local key = KEYS[1]
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
@@ -276,24 +288,43 @@ redis.call('PEXPIRE', key, window + 1000)
 return {1, 0}
 `;
 
-/** Consume one signup attempt, shared between replicas when Redis is configured. */
-export async function checkSignupRateLimitAsync(clientIp: string): Promise<SignupRateLimitDecision> {
+async function checkSharedSlidingWindowRateLimitAsync(
+  key: string,
+  attemptsByKey: Map<string, number[]>,
+  bucket: string,
+  limit: number,
+  windowMs: number,
+): Promise<RateLimitDecision> {
   const r = await getRedis();
   if (r) {
     try {
       const result = await r.eval(
-        SIGNUP_RATE_LIMIT_SCRIPT,
+        SHARED_RATE_LIMIT_SCRIPT,
         1,
-        signupRateKey(clientIp),
-        String(SIGNUP_RATE_WINDOW_MS),
-        String(SIGNUP_RATE_LIMIT),
+        key,
+        String(windowMs),
+        String(limit),
         randomBytes(16).toString("hex"),
       );
       if (!Array.isArray(result) || result.length < 2) throw new Error("invalid Redis rate limit response");
       return { allowed: Number(result[0]) === 1, retryAfterSeconds: Math.max(0, Number(result[1]) || 0) };
     } catch { /* use the bounded local fallback while Redis is unavailable */ }
   }
-  return localSignupRateLimit(clientIp);
+  return localSlidingWindowRateLimit(attemptsByKey, bucket, limit, windowMs);
+}
+
+/** Consume one signup attempt, shared between replicas when Redis is configured. */
+export async function checkSignupRateLimitAsync(clientIp: string): Promise<SignupRateLimitDecision> {
+  return checkSharedSlidingWindowRateLimitAsync(
+    signupRateKey(clientIp), signupAttempts, clientIp, SIGNUP_RATE_LIMIT, SIGNUP_RATE_WINDOW_MS,
+  );
+}
+
+/** Bound login work across different account names from the same client IP. */
+export async function checkLoginIpRateLimitAsync(clientIp: string): Promise<LoginIpRateLimitDecision> {
+  return checkSharedSlidingWindowRateLimitAsync(
+    loginIpRateKey(clientIp), loginIpAttempts, clientIp, LOGIN_IP_RATE_LIMIT, WINDOW_MS,
+  );
 }
 
 async function redisClear(email: string, ip: string): Promise<void> {
