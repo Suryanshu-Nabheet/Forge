@@ -427,11 +427,11 @@ test.describe("Forge browser product flows", () => {
     const accountWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(accountWidth.document, `account settings overflow at ${accountWidth.viewport}px`).toBeLessThanOrEqual(accountWidth.viewport + 1);
 
-    const logoBackground = page.locator(".forge-mark rect").first();
-    const darkLogoColor = await logoBackground.evaluate((element) => getComputedStyle(element).fill);
+    const logoMark = page.locator(".forge-mark").first();
+    const darkLogoColor = await logoMark.evaluate((element) => getComputedStyle(element).color);
     await page.getByRole("button", { name: "Switch to light theme" }).click();
     await expect(page.locator("html")).toHaveClass(/light/);
-    const lightLogoColor = await logoBackground.evaluate((element) => getComputedStyle(element).fill);
+    const lightLogoColor = await logoMark.evaluate((element) => getComputedStyle(element).color);
     expect(lightLogoColor).not.toBe(darkLogoColor);
     await page.reload();
     await expect(page.locator("html")).toHaveClass(/light/);

@@ -10,7 +10,6 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unread: number; userName: string | null; userHandle: string | null; initialTheme: "dark" | "light" }) {
   const pathname = usePathname();
   const isDashboard = pathname === "/";
-  const isSearch = pathname.startsWith("/search");
   const isInbox = pathname.startsWith("/notifications");
 
   return (
@@ -20,9 +19,6 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
         <div className="site-nav-links">
           <Link href="/" aria-current={isDashboard ? "page" : undefined} className={"site-nav-link" + (isDashboard ? " is-active" : "")}>
             <LayoutDashboard size={16} aria-hidden="true" /><span>Dashboard</span>
-          </Link>
-          <Link href="/search" aria-current={isSearch ? "page" : undefined} className={"site-nav-link" + (isSearch ? " is-active" : "")}>
-            <Search size={16} aria-hidden="true" /><span>Search</span>
           </Link>
           <Link href="/notifications" aria-current={isInbox ? "page" : undefined} className={"site-nav-link" + (isInbox ? " is-active" : "")}>
             <Inbox size={16} aria-hidden="true" /><span>Inbox</span>
@@ -40,7 +36,7 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
           <kbd><Command size={11} aria-hidden="true" />K</kbd>
         </button>
         <div className="site-nav-actions">
-          <Link href="/new" className="new-repo-button"><Plus size={16} aria-hidden="true" /><span>New</span></Link>
+          <Link href="/new" className="new-repo-button" aria-label="Create a new repository" title="Create a new repository"><Plus size={16} aria-hidden="true" /><span>New</span></Link>
           <ThemeToggle initialTheme={initialTheme} />
           {userName && userHandle ? (
             <SignOutButton name={userName} handle={userHandle} />
