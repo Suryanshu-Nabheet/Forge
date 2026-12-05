@@ -413,21 +413,58 @@ test.describe("Forge browser product flows", () => {
     const dashboardWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(dashboardWidth.document, `dashboard overflow at ${dashboardWidth.viewport}px`).toBeLessThanOrEqual(dashboardWidth.viewport + 1);
 
-    const repositorySearch = page.getByRole("searchbox", { name: "Search repositories on this page" });
+    for (let index = 1; index <= 31; index += 1) {
+      const response = await page.request.post(baseURL + "/api/repos", {
+        data: {
+          orgSlug: org,
+          name: "search-fixture-" + String(index).padStart(2, "0"),
+          description: "Global repository search fixture",
+          visibility: "public",
+        },
+      });
+      expect(response.ok(), "repository search fixture " + index + " should be created").toBe(true);
+    }
+
+    await mobileSearch.click();
+    await mobilePalette.fill(repo);
+    await page.getByRole("option", { name: new RegExp("^" + org + "/" + repo) }).click();
+    await expect(page).toHaveURL(baseURL + "/" + org + "/" + repo);
+    await page.goto("/");
+
+    const repositorySearch = page.getByRole("searchbox", { name: "Search repositories" });
     await repositorySearch.fill(repo);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]q=${repo}`));
     await expect(page.locator(".workspace-repository")).toHaveCount(1);
     await expect(page.locator(".workspace-repository")).toContainText(`${org}/${repo}`);
 
-    await page.getByRole("searchbox", { name: "Search repositories on this page" }).fill("no-such-repository");
+    await repositorySearch.fill("search-fixture");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.locator(".workspace-repository")).toHaveCount(30);
+    await page.getByRole("link", { name: "Older repositories" }).click();
+    await expect(page.locator(".workspace-repository")).toHaveCount(1);
+    await expect(page.getByRole("searchbox", { name: "Search repositories" })).toHaveValue("search-fixture");
+    await page.getByRole("link", { name: "Newer repositories" }).click();
+    await expect(page.locator(".workspace-repository")).toHaveCount(30);
+
+    await repositorySearch.fill("no-such-repository");
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.getByRole("heading", { name: "No repositories match this search" })).toBeVisible();
     await page.locator(".workspace-repository-toolbar").getByRole("link", { name: "Clear repository search" }).click();
-    await expect(page.getByRole("searchbox", { name: "Search repositories on this page" })).toHaveValue("");
-    await expect(page.locator(".workspace-repository")).toHaveCount(1);
+    await expect(page.getByRole("searchbox", { name: "Search repositories" })).toHaveValue("");
+    await expect(page.locator(".workspace-repository")).toHaveCount(30);
+
+    await page.goto("/" + org);
+    const organizationSearch = page.getByRole("searchbox", { name: "Search repositories" });
+    await organizationSearch.fill("Browser coverage repository");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.locator(".org-repository-row")).toHaveCount(1);
+    await expect(page.locator(".org-repository-row")).toContainText(repo);
 
     await page.goto("/search");
+    const searchSubmit = page.getByRole("button", { name: "Search", exact: true });
+    await expect(searchSubmit).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(searchSubmit).toHaveCSS("background-color", "rgb(31, 111, 235)");
     const searchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(searchWidth.document, `search overflow at ${searchWidth.viewport}px`).toBeLessThanOrEqual(searchWidth.viewport + 1);
     await page.keyboard.press("Control+k");

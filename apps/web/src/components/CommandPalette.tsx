@@ -16,6 +16,12 @@ interface Action {
   run: () => void;
 }
 
+interface RepositoryChoice {
+  orgSlug: string;
+  name: string;
+  description?: string | null;
+}
+
 /** Fuzzy subsequence score; 0 = no match. Higher is better. */
 function fuzzyScore(needle: string, haystack: string): number {
   const n = needle.toLowerCase();
@@ -39,10 +45,12 @@ function fuzzyScore(needle: string, haystack: string): number {
   return score;
 }
 
-export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name: string }> }) {
+export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [remoteRepos, setRemoteRepos] = useState<RepositoryChoice[]>([]);
+  const [searchingRepos, setSearchingRepos] = useState(false);
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -91,21 +99,57 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
     el?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
+  useEffect(() => {
+    const value = query.trim();
+    setRemoteRepos([]);
+    setSearchingRepos(false);
+    if (!open || !value) return;
+
+    const controller = new AbortController();
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setSearchingRepos(true);
+      try {
+        const response = await fetch("/api/repos?q=" + encodeURIComponent(value), { signal: controller.signal });
+        if (!response.ok) {
+          if (active) setRemoteRepos([]);
+          return;
+        }
+        const payload = await response.json() as { repos?: RepositoryChoice[] };
+        if (active) setRemoteRepos(Array.isArray(payload.repos) ? payload.repos : []);
+      } catch {
+        if (active && !controller.signal.aborted) setRemoteRepos([]);
+      } finally {
+        if (active) setSearchingRepos(false);
+      }
+    }, 125);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query]);
+
+  const candidateRepos = new Map<string, RepositoryChoice>();
+  for (const repo of repos) candidateRepos.set(repo.orgSlug + "/" + repo.name, repo);
+  for (const repo of remoteRepos) candidateRepos.set(repo.orgSlug + "/" + repo.name, repo);
+
   const actions: Action[] = [
     { id: "home", label: "Go to dashboard", group: "Navigate", hint: "/", run: () => router.push("/") },
     { id: "new", label: "Create new repository", group: "Create", hint: "/new", run: () => router.push("/new") },
     { id: "search", label: "Semantic & literal code search", group: "Navigate", hint: "/search", keywords: "grep regex", run: () => router.push("/search") },
     { id: "settings", label: "Settings — SSH keys, PATs, 2FA", group: "Navigate", hint: "/settings", run: () => router.push("/settings") },
     { id: "inbox", label: "Inbox — notifications & review queue", group: "Navigate", hint: "/notifications", keywords: "review requests", run: () => router.push("/notifications") },
-    ...repos.flatMap((r) => {
-      const slug = `${r.orgSlug}/${r.name}`;
+    ...Array.from(candidateRepos.values()).flatMap((r) => {
+      const slug = r.orgSlug + "/" + r.name;
       return [
-        { id: `repo-${slug}`, label: slug, group: "Repository" as const, hint: "code", run: () => router.push(`/${slug}`) },
-        { id: `pr-${slug}`, label: `Pull requests — ${slug}`, group: "Repository" as const, keywords: "pr", run: () => router.push(`/${slug}/pulls`) },
-        { id: `is-${slug}`, label: `Issues — ${slug}`, group: "Repository" as const, keywords: "intents", run: () => router.push(`/${slug}/issues`) },
-        { id: `br-${slug}`, label: `Branches — ${slug}`, group: "Repository" as const, run: () => router.push(`/${slug}/branches`) },
-        { id: `rel-${slug}`, label: `Releases — ${slug}`, group: "Repository" as const, run: () => router.push(`/${slug}/releases`) },
-        { id: `ask-${slug}`, label: `Ask AI — ${slug}`, group: "Repository" as const, run: () => router.push(`/${slug}/ask`) },
+        { id: "repo-" + slug, label: slug, group: "Repository" as const, hint: "code", keywords: "code " + (r.description ?? ""), run: () => router.push("/" + slug) },
+        { id: "pr-" + slug, label: "Pull requests — " + slug, group: "Repository" as const, keywords: "pr", run: () => router.push("/" + slug + "/pulls") },
+        { id: "is-" + slug, label: "Issues — " + slug, group: "Repository" as const, keywords: "intents", run: () => router.push("/" + slug + "/issues") },
+        { id: "br-" + slug, label: "Branches — " + slug, group: "Repository" as const, run: () => router.push("/" + slug + "/branches") },
+        { id: "rel-" + slug, label: "Releases — " + slug, group: "Repository" as const, run: () => router.push("/" + slug + "/releases") },
+        { id: "ask-" + slug, label: "Ask AI — " + slug, group: "Repository" as const, run: () => router.push("/" + slug + "/ask") },
       ];
     }),
   ];
@@ -195,7 +239,7 @@ export function CommandPalette({ repos }: { repos: Array<{ orgSlug: string; name
           onKeyDown={onKey}
         />
         <div id="command-results" role="listbox" aria-label="Command results" className="max-h-[340px] overflow-y-auto" ref={listRef}>
-          {scored.length === 0 && <div role="status" className="px-4 py-6 text-center text-[13px] text-[var(--text-dim)]">No matches</div>}
+          {scored.length === 0 && <div role="status" className="px-4 py-6 text-center text-[13px] text-[var(--text-dim)]">{searchingRepos ? "Searching repositories…" : "No matches"}</div>}
           {rows.map((row, i) =>
             row.type === "header" ? (
               <div key={`h-${i}`} role="presentation" className="px-4 pt-2.5 pb-1 text-[10px] uppercase tracking-wide text-[var(--text-faint)]">

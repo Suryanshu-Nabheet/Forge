@@ -26,17 +26,10 @@ export default async function Dashboard({ searchParams }: {
   const direction = cursor && params.direction === "newer" ? "newer" : "older";
   const query = (params.q ?? "").trim().slice(0, 100);
   const [repoPage, activity] = await Promise.all([
-    listReposPage(user?.id ?? null, { cursor, direction, limit: PAGE_SIZE }),
+    listReposPage(user?.id ?? null, { cursor, direction, limit: PAGE_SIZE, query }),
     recentActivity(15, user?.id ?? null),
   ]);
   const pageRepos = repoPage.repos;
-  const normalizedQuery = query.toLocaleLowerCase();
-  const repos = normalizedQuery
-    ? pageRepos.filter((repo) =>
-        repo.orgSlug.toLocaleLowerCase().includes(normalizedQuery)
-        || repo.name.toLocaleLowerCase().includes(normalizedQuery)
-        || (repo.description ?? "").toLocaleLowerCase().includes(normalizedQuery))
-    : pageRepos;
   return (
     <div className="workspace-page">
       <section className="workspace-hero">
@@ -60,7 +53,7 @@ export default async function Dashboard({ searchParams }: {
             <div>
               <h2 id="repositories-heading">Repositories</h2>
               <p>{query
-                ? `${repos.length} of ${pageRepos.length} repositories on this page match.`
+                ? "Search results across repositories you can access."
                 : pageRepos.length === 0 ? "Projects you can access will appear here." : "Your latest projects, ready to pick up."}</p>
             </div>
             <a className="workspace-text-link" href={user ? "/new" : "/search"}>{user ? "Create repository" : "Explore code"}<ArrowRight size={14} aria-hidden="true" /></a>
@@ -69,25 +62,25 @@ export default async function Dashboard({ searchParams }: {
           <div className="workspace-repository-toolbar">
             <form action="/" method="get" role="search" className="repo-list-search">
               <Search size={14} aria-hidden="true" />
-              <input type="search" name="q" defaultValue={query} maxLength={100} placeholder="Filter these repositories" aria-label="Search repositories on this page" />
+              <input type="search" name="q" defaultValue={query} maxLength={100} placeholder="Search by name, owner, or description" aria-label="Search repositories" />
               <button type="submit" className="btn">Search</button>
             </form>
             {query && <a className="workspace-text-link" href="/" aria-label="Clear repository search">Clear search</a>}
           </div>
 
-          {pageRepos.length === 0 && !cursor ? (
+          {pageRepos.length === 0 && !cursor && query ? (
+            <div className="workspace-empty card">
+              <span className="workspace-empty-icon"><Search size={22} aria-hidden="true" /></span>
+              <h3>No repositories match this search</h3>
+              <p>Try a different repository name, owner, or description.</p>
+              <a className="workspace-text-link" href="/" aria-label="Clear repository search">Clear search<ArrowRight size={14} aria-hidden="true" /></a>
+            </div>
+          ) : pageRepos.length === 0 && !cursor ? (
             <div className="workspace-empty card">
               <span className="workspace-empty-icon"><ForgeMark size={30} /></span>
               <h3>No repositories to show</h3>
               <p>{user ? "Create your first repository, then push a commit to get started." : "There are no public repositories yet. Sign in to create a project or search code you can access."}</p>
               <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary"><Plus size={15} aria-hidden="true" />{user ? "Create a repository" : "Sign in to create"}</a>
-            </div>
-          ) : pageRepos.length > 0 && repos.length === 0 ? (
-            <div className="workspace-empty card">
-              <span className="workspace-empty-icon"><Search size={22} aria-hidden="true" /></span>
-              <h3>No repositories match this search</h3>
-              <p>Try a different name, owner, or description.</p>
-              <a className="workspace-text-link" href="/" aria-label="Clear repository search">Clear search<ArrowRight size={14} aria-hidden="true" /></a>
             </div>
           ) : pageRepos.length === 0 ? (
             <div className="workspace-empty card">
@@ -97,7 +90,7 @@ export default async function Dashboard({ searchParams }: {
             </div>
           ) : (
             <div className="workspace-repository-list">
-              {repos.map((repo) => (
+              {pageRepos.map((repo) => (
                 <a key={repo.id} href={`/${repo.orgSlug}/${repo.name}`} className="workspace-repository card">
                   <span className="workspace-repository-main">
                     <span className="workspace-repository-title">

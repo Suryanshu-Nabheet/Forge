@@ -46,16 +46,10 @@ export default async function OrgPage({ params, searchParams }: {
     ? and(eq(repositories.orgId, org.id), eq(repositories.visibility, "public"))
     : eq(repositories.orgId, org.id);
   const [repoPage, countRows] = await Promise.all([
-    listOrgReposPage(org.id, you !== "none", { cursor, direction, limit: PAGE_SIZE }),
+    listOrgReposPage(org.id, you !== "none", { cursor, direction, limit: PAGE_SIZE, query }),
     db.select({ total: count() }).from(repositories).where(visibilityFilter),
   ]);
   const pageRepos = repoPage.repos;
-  const searchText = query.toLocaleLowerCase();
-  const repos = searchText
-    ? pageRepos.filter((repo) =>
-        repo.name.toLocaleLowerCase().includes(searchText)
-        || (repo.description ?? "").toLocaleLowerCase().includes(searchText))
-    : pageRepos;
   const totalRepos = countRows[0]?.total ?? 0;
 
   return (
@@ -78,7 +72,7 @@ export default async function OrgPage({ params, searchParams }: {
           <div>
             <h2 id="org-repositories-heading">Repositories</h2>
             <p>{query
-              ? `${repos.length} of ${pageRepos.length} repositories on this page match.`
+              ? "Search results across repositories in this organization."
               : "Projects owned by this organization."}</p>
           </div>
           <span className="org-repository-total">{totalRepos} total</span>
@@ -87,13 +81,13 @@ export default async function OrgPage({ params, searchParams }: {
         <div className="org-repository-toolbar">
           <form action={`/${orgSlug}`} method="get" role="search" className="repo-list-search">
             <Search size={14} aria-hidden="true" />
-            <input type="search" name="q" defaultValue={query} maxLength={100} placeholder="Filter repositories" aria-label="Search repositories on this page" />
+            <input type="search" name="q" defaultValue={query} maxLength={100} placeholder="Search by name or description" aria-label="Search repositories" />
             <button type="submit" className="btn">Search</button>
           </form>
           {query && <Link className="org-clear-search" href={`/${orgSlug}`} aria-label="Clear repository search">Clear search</Link>}
         </div>
 
-        {pageRepos.length === 0 && !cursor && totalRepos === 0 ? (
+        {pageRepos.length === 0 && !cursor && !query && totalRepos === 0 ? (
           <div className="org-empty card">
             <span className="org-empty-icon"><FolderGit2 size={22} aria-hidden="true" /></span>
             <h3>No repositories yet</h3>
@@ -102,7 +96,7 @@ export default async function OrgPage({ params, searchParams }: {
               ? <Link className="btn btn-primary" href="/new"><Plus size={15} aria-hidden="true" />Create repository</Link>
               : <span className="org-empty-note">An organization member can create the first repository.</span>}
           </div>
-        ) : pageRepos.length > 0 && repos.length === 0 ? (
+        ) : pageRepos.length === 0 && !cursor && query ? (
           <div className="org-empty card">
             <span className="org-empty-icon"><Search size={21} aria-hidden="true" /></span>
             <h3>No repositories match this search</h3>
@@ -116,7 +110,7 @@ export default async function OrgPage({ params, searchParams }: {
           </div>
         ) : (
           <div className="org-repository-list card">
-            {repos.map((repo) => (
+            {pageRepos.map((repo) => (
               <Link key={repo.id} href={`/${orgSlug}/${repo.name}`} className="org-repository-row">
                 <span className="org-repository-icon"><FolderGit2 size={18} aria-hidden="true" /></span>
                 <span className="org-repository-main">

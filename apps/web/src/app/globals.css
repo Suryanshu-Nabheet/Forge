@@ -12,6 +12,7 @@
   --text-dim: #b1bac4;
   --text-faint: #8b949e;
   --accent: #4493f8;
+  --accent-button: #1f6feb;
   --accent-dim: #1f3b60;
   --accent-on: #ffffff;
   --green: #56d364;
@@ -33,6 +34,7 @@
   --text-dim: #59636e;
   --text-faint: #687384;
   --accent: #0969da;
+  --accent-button: #0969da;
   --accent-dim: #ddf4ff;
   --accent-on: #ffffff;
   --green: #1a7f37;
@@ -95,12 +97,12 @@ body {
 .btn:hover { background: var(--bg-hover); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-button);
+  border-color: var(--accent-button);
   color: var(--accent-on);
   font-weight: 600;
 }
-.btn-primary:hover { filter: brightness(1.08); background: var(--accent); color: var(--accent-on); }
+.btn-primary:hover { filter: brightness(1.08); background: var(--accent-button); color: var(--accent-on); }
 .input {
   background: var(--bg);
   border: 1px solid var(--border-strong);
@@ -397,7 +399,7 @@ body {
   min-height: 34px;
   padding: 0 11px;
   border-radius: 6px;
-  background: var(--accent);
+  background: var(--accent-button);
   color: var(--accent-on);
   font-weight: 650;
   font-size: 12px;
@@ -981,7 +983,6 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .search-clear { flex: none; border: 0; background: transparent; color: var(--text-faint); cursor: pointer; font-size: 11px; }
 .search-clear:hover { color: var(--text); }
 .search-submit { min-width: 102px; justify-content: center; font-size: 12px; }
-.search-submit.btn-primary { color: var(--bg); }
 .search-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 11px; color: var(--text-faint); font-size: 11px; }
 .search-regex-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); cursor: pointer; }
 .search-regex-toggle input { accent-color: var(--accent); }

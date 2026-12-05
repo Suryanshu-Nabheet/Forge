@@ -79,6 +79,7 @@ export interface RepoListPageOptions {
   cursor?: RepoListCursor;
   direction?: "older" | "newer";
   limit?: number;
+  query?: string;
 }
 
 /**
@@ -144,7 +145,7 @@ async function pageRepos(where: NonNullable<ReturnType<typeof and>>, options: Re
     })
     .from(repositories)
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
-    .where(and(where, cursorFilter))
+    .where(and(where, cursorFilter, repoSearchFilter(options.query)))
     .orderBy(
       direction === "newer" ? asc(repositories.updatedAt) : desc(repositories.updatedAt),
       direction === "newer" ? asc(repositories.id) : desc(repositories.id),
@@ -175,6 +176,17 @@ async function pageRepos(where: NonNullable<ReturnType<typeof and>>, options: Re
     olderCursor: makeCursor(pageRows.at(-1)),
     newerCursor: makeCursor(pageRows[0]),
   };
+}
+
+function repoSearchFilter(query: string | undefined) {
+  const value = query?.trim().slice(0, 100).replace(/[\\%_]/g, (character) => "\\" + character);
+  if (!value) return undefined;
+  const pattern = "%" + value + "%";
+  return or(
+    ilike(organizations.slug, pattern),
+    ilike(repositories.name, pattern),
+    ilike(repositories.description, pattern),
+  );
 }
 
 export async function findRepo(orgSlug: string, repoName: string) {
