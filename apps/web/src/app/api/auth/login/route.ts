@@ -16,6 +16,7 @@ import {
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { db, users } from "@forge/db";
 import { readAuthPayload } from "@/server/auth-input";
+import { sessionCookieOptions } from "@/server/session-cookie";
 
 function clientIp(req: Request): string | null {
   // Socket address is unavailable in route handlers; use the proxy header
@@ -131,12 +132,7 @@ export async function POST(req: Request) {
     await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
     const token = await createSession(user.id);
     const res = NextResponse.json({ ok: true, user });
-    res.cookies.set("forge_session", token, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 30 * 86400,
-    });
+    res.cookies.set("forge_session", token, sessionCookieOptions(30 * 86400));
     return res;
   }
 
@@ -163,11 +159,6 @@ export async function POST(req: Request) {
   await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
   const token = await createSession(user.id);
   const res = NextResponse.json({ ok: true, user });
-  res.cookies.set("forge_session", token, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 30 * 86400,
-  });
+  res.cookies.set("forge_session", token, sessionCookieOptions(30 * 86400));
   return res;
 }

@@ -9,7 +9,7 @@ map of what is enforced and where.
 | Factor | Storage | Notes |
 |---|---|---|
 | Password | scrypt, versioned params (`scrypt:N:r:p:salt:hash`), N=2^15 | params recorded in the hash for future upgrades |
-| Session cookie | sha256 of token at rest, httpOnly, sameSite=lax, 30d | a DB leak does not yield usable sessions |
+| Session cookie | sha256 of token at rest, httpOnly, secure in production, sameSite=lax, 30d | a DB leak does not yield usable sessions |
 | PAT (git/API) | sha256 at rest, optional expiry, soft revocation | shown once at creation |
 | SSH key | public key blob + fingerprint; byte-match + signature verify | key auth only — no password SSH |
 | TOTP 2FA | AES-256-GCM encrypted secret (`FORGE_SECRET`-derived key) | RFC 6238, ±1 period skew, atomic replay guard shared across replicas; replacing an active factor requires disabling it with a current TOTP or unused recovery code; 8 single-use recovery codes (sha256 at rest) |

@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { registerUserWithSession } from "@forge/db";
 import { readAuthPayload } from "@/server/auth-input";
+import { sessionCookieOptions } from "@/server/session-cookie";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HANDLE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}$/;
@@ -43,7 +44,7 @@ export async function POST(req: Request) {
   try {
     const { user, token } = await registerUserWithSession(email, name, handle, password);
     const res = NextResponse.json({ ok: true, user });
-    res.cookies.set("forge_session", token, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 30 * 86400 });
+    res.cookies.set("forge_session", token, sessionCookieOptions(30 * 86400));
     return res;
   } catch (err) {
     if (isUniqueConstraintFailure(err)) {
