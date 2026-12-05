@@ -62,7 +62,7 @@ beforeAll(async () => {
       FORGE_TRUSTED_PROXY_CIDRS: "",
       FORGE_SIGNUP_RATE_LIMIT: "2",
       FORGE_SIGNUP_RATE_WINDOW_SECONDS: "60",
-      REDIS_URL: "",
+      REDIS_URL: process.env.FORGE_TEST_REDIS_URL ?? "",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

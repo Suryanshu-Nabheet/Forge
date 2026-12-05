@@ -259,9 +259,10 @@ function localSignupRateLimit(ip: string, now = Date.now()): SignupRateLimitDeci
 
 const SIGNUP_RATE_LIMIT_SCRIPT = `
 local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local window = tonumber(ARGV[2])
-local limit = tonumber(ARGV[3])
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
 redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
 local count = redis.call('ZCARD', key)
 if count >= limit then
@@ -270,7 +271,7 @@ if count >= limit then
   redis.call('PEXPIRE', key, window + 1000)
   return {0, math.max(1, math.ceil(retry / 1000))}
 end
-redis.call('ZADD', key, now, ARGV[4])
+redis.call('ZADD', key, now, ARGV[3])
 redis.call('PEXPIRE', key, window + 1000)
 return {1, 0}
 `;
@@ -284,7 +285,6 @@ export async function checkSignupRateLimitAsync(clientIp: string): Promise<Signu
         SIGNUP_RATE_LIMIT_SCRIPT,
         1,
         signupRateKey(clientIp),
-        String(Date.now()),
         String(SIGNUP_RATE_WINDOW_MS),
         String(SIGNUP_RATE_LIMIT),
         randomBytes(16).toString("hex"),
@@ -306,10 +306,11 @@ async function redisClear(email: string, ip: string): Promise<void> {
 
 const LOGIN_ATTEMPT_RESERVE_SCRIPT = `
 local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local window = tonumber(ARGV[2])
-local limit = tonumber(ARGV[3])
-local token = ARGV[4]
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local token = ARGV[3]
 redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
 local count = redis.call('ZCARD', key)
 if count >= limit then
@@ -387,7 +388,6 @@ export async function reserveLoginAttemptAsync(email: string, ip: string): Promi
         LOGIN_ATTEMPT_RESERVE_SCRIPT,
         1,
         key,
-        String(Date.now()),
         String(WINDOW_MS),
         String(MAX_FAILURES),
         reservationId,
