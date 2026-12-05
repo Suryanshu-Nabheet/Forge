@@ -1,9 +1,10 @@
 // POST /api/auth/register — create account + session.
 
 import { NextResponse } from "next/server";
-import { registerUserWithSession } from "@forge/db";
+import { checkSignupRateLimitAsync, registerUserWithSession } from "@forge/db";
 import { readAuthPayload } from "@/server/auth-input";
 import { sessionCookieOptions } from "@/server/session-cookie";
+import { clientIpFromRequest } from "@/server/client-ip";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HANDLE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}$/;
@@ -40,6 +41,14 @@ export async function POST(req: Request) {
   if (!name || name.length > 100) return NextResponse.json({ error: "name must be 1-100 characters" }, { status: 400 });
   if (password.length < 8) return NextResponse.json({ error: "password must be at least 8 characters" }, { status: 400 });
   if (password.length > 1024) return NextResponse.json({ error: "password must be at most 1024 characters" }, { status: 400 });
+
+  const rateLimit = await checkSignupRateLimitAsync(clientIpFromRequest(req) ?? "unknown");
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: "too many signup attempts from this address — wait before trying again" },
+      { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSeconds) } },
+    );
+  }
 
   try {
     const { user, token } = await registerUserWithSession(email, name, handle, password);

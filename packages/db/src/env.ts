@@ -19,6 +19,24 @@ export async function validateEnv(isProduction: boolean): Promise<EnvProblems> {
     fatal.push("DATABASE_URL is not set — production would silently target the local default database");
   }
 
+  for (const [name, maximum] of [["FORGE_SIGNUP_RATE_LIMIT", 100_000], ["FORGE_SIGNUP_RATE_WINDOW_SECONDS", 86_400]] as const) {
+    const raw = process.env[name];
+    if (raw === undefined || raw === "") continue;
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
+      const message = `${name} must be an integer from 1 to ${maximum}`;
+      if (isProduction) fatal.push(message);
+      else warnings.push(message);
+    }
+  }
+
+  if (isProduction && process.env.FORGE_EXTERNAL_URL && !process.env.FORGE_TRUSTED_PROXY_CIDRS) {
+    warnings.push(
+      "FORGE_EXTERNAL_URL is set without FORGE_TRUSTED_PROXY_CIDRS — signup throttling will see the proxy address for every client. " +
+      "Configure trusted proxy CIDRs and have the final proxy overwrite X-Forwarded-For with one client IP.",
+    );
+  }
+
   if (isProduction && !process.env.FORGE_HOOK_TOKEN) {
     warnings.push(
       "FORGE_HOOK_TOKEN is auto-generated per process — web/worker splits or multi-replica " +

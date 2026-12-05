@@ -74,7 +74,7 @@ export FORGE_SECRET="$(openssl rand -hex 32)"
 docker compose up -d --build
 ```
 
-Forge listens on port `3000` for the web app and `2222` for SSH. Set `FORGE_EXTERNAL_URL` to the public HTTPS address when running behind a reverse proxy. The first user can register through the web app; the demo seed command is for development only.
+Forge listens on port `3000` for the web app and `2222` for SSH. Set `FORGE_EXTERNAL_URL` to the public HTTPS address when running behind a reverse proxy. If the proxy forwards signup traffic, configure `FORGE_TRUSTED_PROXY_CIDRS` and have the final proxy overwrite `X-Forwarded-For` with one client IP so per-client signup and login limits work correctly. The first user can register through the web app; the demo seed command is for development only.
 
 Live pull-request previews are opt-in. They require Docker access and the Compose override in `docker-compose.previews.yml`; Docker socket access gives Forge control over that daemon. Review the preview requirements and network behavior in the comments in that file before enabling it.
 

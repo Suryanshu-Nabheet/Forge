@@ -2,11 +2,9 @@
 // Two-factor flow: when the password verifies and TOTP is enabled, the
 // response is { totpRequired: true } WITHOUT a session; the client then
 // repeats the request with { code } (or { recoveryCode }) to finish.
-// Rate limited: 5 failed attempts per account per minute → 429.
-// Keyed by email only — X-Forwarded-For is client-controlled unless a
-// trusted proxy overwrites it, and trusting it would let an attacker
-// rotate fake IPs to bypass the limit. Deployments behind a proxy that
-// sanitizes XFF can extend the key with the real client IP.
+// Rate limited: 5 failed attempts per account and verified client address
+// per minute → 429. The custom server attests the source address; forwarded
+// headers are used only when their socket peer matches trusted proxy config.
 
 import { NextResponse } from "next/server";
 import {
@@ -17,13 +15,7 @@ import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { db, users } from "@forge/db";
 import { readAuthPayload } from "@/server/auth-input";
 import { sessionCookieOptions } from "@/server/session-cookie";
-
-function clientIp(req: Request): string | null {
-  // Socket address is unavailable in route handlers; use the proxy header
-  // only as a best-effort annotation for audit (never for authz decisions).
-  const fwd = req.headers.get("x-forwarded-for");
-  return fwd ? fwd.split(",")[0]!.trim() : null;
-}
+import { clientIpFromRequest } from "@/server/client-ip";
 
 export async function POST(req: Request) {
   const parsed = await readAuthPayload(req);
@@ -42,11 +34,11 @@ export async function POST(req: Request) {
   if (email.length > 320 || (typeof code === "string" && code.length > 32) || (typeof recoveryCode === "string" && recoveryCode.length > 64)) {
     return NextResponse.json({ error: "authentication field is too long" }, { status: 400 });
   }
-  const ip = "login"; // single bucket; see note above
+  const ip = clientIpFromRequest(req) ?? "unknown";
 
   if (await loginBlockedAsync(email, ip)) {
     if (await shouldRecordLoginLockoutAsync(email, ip)) {
-      await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_locked", targetType: "account", targetId: email, ip: clientIp(req) });
+      await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_locked", targetType: "account", targetId: email, ip });
     }
     return NextResponse.json(
       { error: "too many attempts — wait a minute and try again" },
@@ -83,7 +75,7 @@ export async function POST(req: Request) {
       const last = row.totpLastCounter ?? null;
       if (counter === null || (last !== null && counter <= last)) {
         await recordLoginFailureAsync(email, ip);
-        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip });
         return NextResponse.json({ error: "invalid code" }, { status: 401 });
       }
       // The conditional update is the replay guard's enforcement point. A
@@ -100,7 +92,7 @@ export async function POST(req: Request) {
         .returning({ id: users.id });
       if (accepted.length === 0) {
         await recordLoginFailureAsync(email, ip);
-        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle, ip });
         return NextResponse.json({ error: "invalid code" }, { status: 401 });
       }
     } else if (recoveryCode) {
@@ -110,7 +102,7 @@ export async function POST(req: Request) {
       const remaining = consumeRecoveryCode(row.recoveryCodes, recoveryCode);
       if (remaining === null) {
         await recordLoginFailureAsync(email, ip);
-        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+        await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_failed", targetType: "account", targetId: user.handle, ip });
         return NextResponse.json({ error: "invalid recovery code" }, { status: 401 });
       }
       // Conditional update guards the single-use guarantee against a
@@ -125,11 +117,11 @@ export async function POST(req: Request) {
         await recordLoginFailureAsync(email, ip);
         return NextResponse.json({ error: "invalid recovery code" }, { status: 401 });
       }
-      await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_used", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+      await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.recovery_used", targetType: "account", targetId: user.handle, ip });
     }
 
     await clearLoginFailuresAsync(email, ip);
-    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip });
     const token = await createSession(user.id);
     const res = NextResponse.json({ ok: true, user });
     res.cookies.set("forge_session", token, sessionCookieOptions(30 * 86400));
@@ -140,7 +132,7 @@ export async function POST(req: Request) {
   const user = await loginUser(email, password);
   if (!user) {
     await recordLoginFailureAsync(email, ip);
-    await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_failed", targetType: "account", targetId: email, ip: clientIp(req) });
+    await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_failed", targetType: "account", targetId: email, ip });
     return NextResponse.json({ error: "invalid credentials" }, { status: 401 });
   }
 
@@ -156,7 +148,7 @@ export async function POST(req: Request) {
   }
 
   await clearLoginFailuresAsync(email, ip);
-  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip: clientIp(req) });
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.login", targetType: "account", targetId: user.handle, ip });
   const token = await createSession(user.id);
   const res = NextResponse.json({ ok: true, user });
   res.cookies.set("forge_session", token, sessionCookieOptions(30 * 86400));

@@ -11,6 +11,7 @@ import {
   consumeRecoveryCode, loginBlockedAsync, recordLoginFailureAsync, clearLoginFailuresAsync,
 } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
+import { clientIpFromRequest } from "@/server/client-ip";
 
 export async function GET() {
   const user = await requireUser();
@@ -77,7 +78,7 @@ export async function POST(req: Request) {
       recoveryCodes: users.recoveryCodes,
     }).from(users).where(eq(users.id, user.id)).limit(1))[0];
     if (!row?.totpSecret) return NextResponse.json({ error: "2FA is not enabled" }, { status: 400 });
-    const limitKey = "twofa-disable";
+    const limitKey = `twofa-disable:${clientIpFromRequest(req) ?? "unknown"}`;
     if (await loginBlockedAsync(user.email, limitKey)) {
       return NextResponse.json(
         { error: "too many attempts — wait a minute and try again" },

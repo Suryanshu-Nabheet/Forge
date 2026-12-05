@@ -5,6 +5,7 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { timingSafeEqual } from "node:crypto";
 import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
+import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -19,6 +20,10 @@ async function main() {
   for (const w of problems.warnings) console.warn(`[forge] env warning: ${w}`);
   if (problems.fatal.length > 0) {
     for (const f of problems.fatal) console.error(`[forge] FATAL: ${f}`);
+    process.exit(1);
+  }
+  if (trustedProxyConfigError) {
+    console.error(`[forge] FATAL: ${trustedProxyConfigError}`);
     process.exit(1);
   }
 
@@ -138,6 +143,7 @@ async function main() {
       // proxy layer — nginx/caddy — in every supported deployment; an
       // in-process writeHead interceptor measured as never engaging on
       // Next 15's response paths and was removed after adversarial review.)
+      attachTrustedClientIp(req);
       await nextHandler(req, res);
     } catch (err) {
       console.error("[server] request error:", err);

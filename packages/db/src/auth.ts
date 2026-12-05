@@ -165,6 +165,14 @@ const WINDOW_MS = 60_000;
 const MAX_TRACKED_KEYS = 10_000;
 const failures = new Map<string, number[]>();
 const lockoutAuditUntil = new Map<string, number>();
+const SIGNUP_RATE_LIMIT = positiveIntegerSetting("FORGE_SIGNUP_RATE_LIMIT", 20, 100_000);
+const SIGNUP_RATE_WINDOW_MS = positiveIntegerSetting("FORGE_SIGNUP_RATE_WINDOW_SECONDS", 900, 86_400) * 1000;
+const signupAttempts = new Map<string, number[]>();
+
+function positiveIntegerSetting(name: string, fallback: number, maximum: number): number {
+  const value = Number(process.env[name]);
+  return Number.isSafeInteger(value) && value > 0 && value <= maximum ? value : fallback;
+}
 
 // ---------- Redis-backed limiter (multi-replica deployments) ----------
 // Feature-detected: REDIS_URL set → shared sliding window across replicas.
@@ -177,6 +185,7 @@ interface RedisLike {
   rpush(key: string, ...values: string[]): Promise<number>;
   ltrim(key: string, start: number, stop: number): Promise<"OK" | null>;
   set(key: string, value: string, ...args: Array<string | number>): Promise<string | null>;
+  eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
   expire(key: string, seconds: number): Promise<number>;
   del(key: string, ...keys: string[]): Promise<number>;
 }
@@ -210,6 +219,78 @@ async function getRedis(): Promise<RedisLike | null> {
 const failuresKey = (email: string, ip: string) => `forge:loginfail:${Buffer.from(`${email}|${ip}`).toString("base64url")}`;
 const lockoutAuditKey = (email: string, ip: string) => `forge:loginlockout:${Buffer.from(JSON.stringify([email, ip])).toString("base64url")}`;
 const localLockoutAuditKey = (email: string, ip: string) => JSON.stringify([email, ip]);
+const signupRateKey = (ip: string) => `forge:signuprate:${Buffer.from(ip).toString("base64url")}`;
+
+export interface SignupRateLimitDecision {
+  allowed: boolean;
+  retryAfterSeconds: number;
+}
+
+function localSignupRateLimit(ip: string, now = Date.now()): SignupRateLimitDecision {
+  const cutoff = now - SIGNUP_RATE_WINDOW_MS;
+  const attempts = (signupAttempts.get(ip) ?? []).filter((timestamp) => timestamp > cutoff);
+  if (attempts.length >= SIGNUP_RATE_LIMIT) {
+    signupAttempts.set(ip, attempts);
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((attempts[0]! + SIGNUP_RATE_WINDOW_MS - now) / 1000)),
+    };
+  }
+
+  if (!signupAttempts.has(ip) && signupAttempts.size >= MAX_TRACKED_KEYS) {
+    for (const [key, values] of signupAttempts) {
+      const fresh = values.filter((timestamp) => timestamp > cutoff);
+      if (fresh.length === 0) signupAttempts.delete(key);
+      else signupAttempts.set(key, fresh);
+    }
+    if (signupAttempts.size >= MAX_TRACKED_KEYS) {
+      const oldest = signupAttempts.keys().next().value;
+      if (oldest !== undefined) signupAttempts.delete(oldest);
+    }
+  }
+  attempts.push(now);
+  signupAttempts.set(ip, attempts);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+const SIGNUP_RATE_LIMIT_SCRIPT = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  local retry = window - (now - tonumber(oldest[2]))
+  redis.call('PEXPIRE', key, window + 1000)
+  return {0, math.max(1, math.ceil(retry / 1000))}
+end
+redis.call('ZADD', key, now, ARGV[4])
+redis.call('PEXPIRE', key, window + 1000)
+return {1, 0}
+`;
+
+/** Consume one signup attempt, shared between replicas when Redis is configured. */
+export async function checkSignupRateLimitAsync(clientIp: string): Promise<SignupRateLimitDecision> {
+  const r = await getRedis();
+  if (r) {
+    try {
+      const result = await r.eval(
+        SIGNUP_RATE_LIMIT_SCRIPT,
+        1,
+        signupRateKey(clientIp),
+        String(Date.now()),
+        String(SIGNUP_RATE_WINDOW_MS),
+        String(SIGNUP_RATE_LIMIT),
+        randomBytes(16).toString("hex"),
+      );
+      if (!Array.isArray(result) || result.length < 2) throw new Error("invalid Redis rate limit response");
+      return { allowed: Number(result[0]) === 1, retryAfterSeconds: Math.max(0, Number(result[1]) || 0) };
+    } catch { /* use the bounded local fallback while Redis is unavailable */ }
+  }
+  return localSignupRateLimit(clientIp);
+}
 
 async function redisBlocked(email: string, ip: string): Promise<boolean | null> {
   const r = await getRedis();

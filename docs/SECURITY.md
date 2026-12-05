@@ -14,10 +14,16 @@ map of what is enforced and where.
 | SSH key | public key blob + fingerprint; byte-match + signature verify | key auth only — no password SSH |
 | TOTP 2FA | AES-256-GCM encrypted secret (`FORGE_SECRET`-derived key) | RFC 6238, ±1 period skew, atomic replay guard shared across replicas; replacing an active factor requires disabling it with a current TOTP or unused recovery code; 8 single-use recovery codes (sha256 at rest) |
 
-**Brute-force limiting**: 5 failed logins per email per minute → 429 with
-`Retry-After`. Covers password and 2FA-code stages, and TOTP or recovery-code
-attempts to disable 2FA. In-memory by default;
+**Brute-force limiting**: 5 failed logins per email and verified client IP
+per minute → 429 with `Retry-After`. Covers password and 2FA-code stages, and
+TOTP or recovery-code attempts to disable 2FA. Signup is limited to 20 valid
+attempts per client IP per 15 minutes by default. In-memory by default;
 **Redis-shared across replicas when `REDIS_URL` is set**.
+
+The custom Node server trusts `X-Forwarded-For` only when the direct socket peer
+matches `FORGE_TRUSTED_PROXY_CIDRS`, and then only accepts one valid IP address.
+Configure the last proxy to overwrite that header. Without trusted proxy config,
+Forge uses the socket peer, so clients behind one proxy share a signup bucket.
 
 Login and signup accept JSON request bodies up to 16 KiB. Fields are
 type-checked and bounded before expensive password work or database writes;
