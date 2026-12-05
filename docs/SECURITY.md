@@ -74,6 +74,8 @@ membership changes, merges, approvals, settings and webhook changes, 2FA
 enable/disable, review-thread resolution, releases, branch deletions).
 `GET /api/audit` returns the caller's own events (SQL-scoped). Retention:
 append-only by design; the janitor prunes other tables but never audit rows.
+Repeated requests during one login lockout window create only one lockout
+event, preventing blocked retries from growing this table without bound.
 
 ## Incident checklist
 

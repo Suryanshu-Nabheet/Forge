@@ -11,7 +11,7 @@
 import { NextResponse } from "next/server";
 import {
   loginUser, createSession, loginBlockedAsync, recordLoginFailureAsync, clearLoginFailuresAsync,
-  recordAudit, verifyTotpAt, decryptSecret, consumeRecoveryCode,
+  shouldRecordLoginLockoutAsync, recordAudit, verifyTotpAt, decryptSecret, consumeRecoveryCode,
 } from "@forge/db";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { db, users } from "@forge/db";
@@ -44,7 +44,9 @@ export async function POST(req: Request) {
   const ip = "login"; // single bucket; see note above
 
   if (await loginBlockedAsync(email, ip)) {
-    await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_locked", targetType: "account", targetId: email, ip: clientIp(req) });
+    if (await shouldRecordLoginLockoutAsync(email, ip)) {
+      await recordAudit({ actorId: null, actorHandle: email, action: "auth.login_locked", targetType: "account", targetId: email, ip: clientIp(req) });
+    }
     return NextResponse.json(
       { error: "too many attempts — wait a minute and try again" },
       { status: 429, headers: { "Retry-After": "60" } },

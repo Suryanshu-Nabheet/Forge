@@ -508,12 +508,20 @@ describe("audit log", () => {
       });
       await new Promise((res) => setTimeout(res, 10));
     }
+    for (let i = 0; i < 3; i++) {
+      const blocked = await fetch(`${BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "nobody@corp.dev", password: "wrong" }),
+      });
+      expect(blocked.status).toBe(429);
+    }
     const r = await db.query(
       `SELECT action FROM audit_log WHERE action LIKE 'auth.login%' AND actor_handle = 'nobody@corp.dev' ORDER BY id`,
     );
     const actions = (r.rows as Array<{ action: string }>).map((x) => x.action);
     expect(actions.filter((a) => a === "auth.login_failed").length).toBeGreaterThanOrEqual(5);
-    expect(actions).toContain("auth.login_locked");
+    expect(actions.filter((a) => a === "auth.login_locked")).toHaveLength(1);
   });
 });
 

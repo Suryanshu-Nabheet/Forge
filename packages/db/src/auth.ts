@@ -133,6 +133,7 @@ const MAX_FAILURES = 5;
 const WINDOW_MS = 60_000;
 const MAX_TRACKED_KEYS = 10_000;
 const failures = new Map<string, number[]>();
+const lockoutAuditUntil = new Map<string, number>();
 
 // ---------- Redis-backed limiter (multi-replica deployments) ----------
 // Feature-detected: REDIS_URL set → shared sliding window across replicas.
@@ -144,6 +145,7 @@ interface RedisLike {
   lrange(key: string, start: number, stop: number): Promise<string[]>;
   rpush(key: string, ...values: string[]): Promise<number>;
   ltrim(key: string, start: number, stop: number): Promise<"OK" | null>;
+  set(key: string, value: string, ...args: Array<string | number>): Promise<string | null>;
   expire(key: string, seconds: number): Promise<number>;
   del(key: string, ...keys: string[]): Promise<number>;
 }
@@ -175,6 +177,8 @@ async function getRedis(): Promise<RedisLike | null> {
 }
 
 const failuresKey = (email: string, ip: string) => `forge:loginfail:${Buffer.from(`${email}|${ip}`).toString("base64url")}`;
+const lockoutAuditKey = (email: string, ip: string) => `forge:loginlockout:${Buffer.from(JSON.stringify([email, ip])).toString("base64url")}`;
+const localLockoutAuditKey = (email: string, ip: string) => JSON.stringify([email, ip]);
 
 async function redisBlocked(email: string, ip: string): Promise<boolean | null> {
   const r = await getRedis();
@@ -206,7 +210,7 @@ async function redisClear(email: string, ip: string): Promise<void> {
   const r = await getRedis();
   if (!r) return;
   try {
-    await r.del(failuresKey(email, ip));
+    await r.del(failuresKey(email, ip), lockoutAuditKey(email, ip));
   } catch { /* degrade */ }
 }
 
@@ -226,6 +230,28 @@ export async function recordLoginFailureAsync(email: string, ip: string): Promis
 export async function clearLoginFailuresAsync(email: string, ip: string): Promise<void> {
   await redisClear(email, ip);
   clearLoginFailures(email, ip);
+}
+
+/** Claim the one lockout audit event for this account bucket and window. */
+export async function shouldRecordLoginLockoutAsync(email: string, ip: string): Promise<boolean> {
+  const r = await getRedis();
+  if (r) {
+    try {
+      return (await r.set(lockoutAuditKey(email, ip), "1", "EX", Math.ceil(WINDOW_MS / 1000), "NX")) === "OK";
+    } catch { /* fall back to the process-local guard */ }
+  }
+
+  const now = Date.now();
+  const key = localLockoutAuditKey(email, ip);
+  const expiresAt = lockoutAuditUntil.get(key);
+  if (expiresAt !== undefined && expiresAt > now) return false;
+  if (expiresAt !== undefined) lockoutAuditUntil.delete(key);
+  if (lockoutAuditUntil.size >= MAX_TRACKED_KEYS) {
+    const oldest = lockoutAuditUntil.keys().next().value;
+    if (oldest !== undefined) lockoutAuditUntil.delete(oldest);
+  }
+  lockoutAuditUntil.set(key, now + WINDOW_MS);
+  return true;
 }
 
 function pruneFailures(now: number): void {
@@ -256,6 +282,7 @@ export function recordLoginFailure(email: string, ip: string): void {
 
 export function clearLoginFailures(email: string, ip: string): void {
   failures.delete(`${email}|${ip}`);
+  lockoutAuditUntil.delete(localLockoutAuditKey(email, ip));
 }
 
 // ---------- personal access tokens ----------
