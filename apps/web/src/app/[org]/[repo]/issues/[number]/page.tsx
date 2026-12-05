@@ -91,7 +91,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
 
       {/* AI plan */}
       <div className="mb-4">
-        <div className="flex items-center justify-between mb-2">
+        <div className="intent-plan-header mb-2">
           <h2 className="text-base font-semibold">Implementation plan</h2>
           <PlanActions org={org} repo={repo} number={num} hasPlan={intent.planState === "ready"} planState={intent.planState} />
         </div>

@@ -59,8 +59,8 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex gap-2">
+    <div className="intent-plan-actions space-y-2">
+      <div className="intent-plan-action-buttons flex gap-2">
         <button className="btn btn-primary" disabled={busy !== null} onClick={() => run("plan")}>
           {busy === "plan" ? "⟳ Drafting plan…" : hasPlan ? "Re-draft plan" : "Draft implementation plan"}
         </button>

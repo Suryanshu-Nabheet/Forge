@@ -35,6 +35,7 @@ test.describe("Forge browser product flows", () => {
     await register(page, owner);
 
     await page.goto("/new");
+    await captureResponsiveUi(page, "new-repository");
     await page.getByLabel("Org slug").fill(org);
     await page.getByLabel("Repository name").fill(repo);
     await page.getByLabel("Description").fill("Browser coverage repository");
@@ -98,6 +99,7 @@ test.describe("Forge browser product flows", () => {
       .toHaveText("Seed browser search content");
 
     await page.goto("/settings");
+    await captureResponsiveUi(page, "account-settings");
     await page.getByRole("button", { name: "Enable 2FA" }).click();
     const twoFactorSection = page.getByRole("heading", { name: "Two-factor authentication" }).locator("xpath=../../..");
     const secret = (await twoFactorSection.locator(".account-settings-secret code").textContent())?.trim() ?? "";
@@ -155,6 +157,7 @@ test.describe("Forge browser product flows", () => {
     }, { timeout: 60_000, intervals: [500, 1000, 2000] }).toBe("ready");
 
     await page.goto("/search");
+    await captureResponsiveUi(page, "search");
     await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Start with a question or a phrase" })).toBeVisible();
     await page.getByRole("button", { name: /rate limiting logic/ }).click();
@@ -184,6 +187,7 @@ test.describe("Forge browser product flows", () => {
   test("creates an issue, updates repository settings, and shows signed-out recovery", async ({ page }) => {
     await signIn(page, owner);
     await page.goto(`/${org}/${repo}/issues/new`);
+    await captureResponsiveUi(page, "new-issue");
     const createIntentButton = page.getByRole("button", { name: "Create intent" });
     await expect(createIntentButton).toBeDisabled();
     await page.getByPlaceholder("Rate-limit the auth endpoint").fill("Browser-created issue");
@@ -215,6 +219,7 @@ test.describe("Forge browser product flows", () => {
     await page.getByLabel("Write a reply").fill("Browser issue discussion reply.");
     await page.getByRole("button", { name: "Post reply" }).click();
     await expect(page.getByText("Browser issue discussion reply.", { exact: true })).toBeVisible();
+    await captureResponsiveUi(page, "issue-detail");
 
     await page.goto(`/${org}/${repo}/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
@@ -232,9 +237,11 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText("No issues match these filters")).toBeVisible();
     await page.getByRole("link", { name: "Clear issue filters" }).click();
     await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
+    await captureResponsiveUi(page, "issue-list");
 
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await captureResponsiveUi(page, "inbox");
     const issueNotifications = page.locator(".inbox-notification-row").filter({ hasText: "Browser-created issue" });
     await expect(issueNotifications).toHaveCount(3);
     await expect(issueNotifications.first()).toContainText("Browser-created issue");
@@ -244,6 +251,7 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/settings`);
+    await captureResponsiveUi(page, "repository-settings");
     await page.getByLabel("Protected branch names, separated by commas").fill("main, release");
     await page.getByRole("button", { name: "Save protection rules" }).click();
     await expect(page.getByText("2 protected")).toBeVisible();
@@ -280,6 +288,7 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText(`@${reviewer.handle}`, { exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/pulls/new?base=main&head=feature-browser`);
+    await captureResponsiveUi(page, "new-pull-request");
     await expect(page.locator("select").nth(1)).toHaveValue("feature-browser");
     await expect(page.getByRole("link", { name: /Review branch comparison/ })).toBeVisible();
     await page.getByPlaceholder("Merge feature X into main").fill("Browser pull request");
@@ -303,6 +312,7 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
     await expect(page.locator(".pull-status-pill")).toHaveText("Open");
+    await captureResponsiveUi(page, "pull-request-list");
     const pullFilters = page.getByRole("navigation", { name: "Pull request filters" });
     await pullFilters.getByRole("link", { name: /Closed/ }).click();
     await expect(page).toHaveURL(/state=closed/);
@@ -315,6 +325,7 @@ test.describe("Forge browser product flows", () => {
     await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/pulls/1`);
+    await captureResponsiveUi(page, "pull-request-detail");
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
   });
