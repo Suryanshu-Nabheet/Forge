@@ -22,7 +22,9 @@ attempts to disable 2FA. In-memory by default;
 Login and signup accept JSON request bodies up to 16 KiB. Fields are
 type-checked and bounded before expensive password work or database writes;
 new signup passwords may contain up to 1,024 characters. Existing login
-passwords remain usable up to the request-body limit.
+passwords remain usable up to the request-body limit. Signup commits the
+account, first session, and registration audit event in one transaction, so a
+failed session write leaves no partial account.
 
 ## Authorization
 

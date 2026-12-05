@@ -1,11 +1,24 @@
 // POST /api/auth/register — create account + session.
 
 import { NextResponse } from "next/server";
-import { registerUser, createSession, recordAudit } from "@forge/db";
+import { registerUserWithSession } from "@forge/db";
 import { readAuthPayload } from "@/server/auth-input";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HANDLE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}$/;
+
+function isUniqueConstraintFailure(error: unknown): boolean {
+  const seen = new Set<object>();
+  let current = error;
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const candidate = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (candidate.code === "23505") return true;
+    if (typeof candidate.message === "string" && /unique|duplicate key/i.test(candidate.message)) return true;
+    current = candidate.cause;
+  }
+  return false;
+}
 
 export async function POST(req: Request) {
   const parsed = await readAuthPayload(req);
@@ -28,14 +41,15 @@ export async function POST(req: Request) {
   if (password.length > 1024) return NextResponse.json({ error: "password must be at most 1024 characters" }, { status: 400 });
 
   try {
-    const user = await registerUser(email, name, handle, password);
-    const token = await createSession(user.id);
-    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.register", targetType: "account", targetId: user.handle });
+    const { user, token } = await registerUserWithSession(email, name, handle, password);
     const res = NextResponse.json({ ok: true, user });
     res.cookies.set("forge_session", token, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 30 * 86400 });
     return res;
   } catch (err) {
-    const msg = err instanceof Error && err.message.includes("unique") ? "email or handle already taken" : "registration failed";
-    return NextResponse.json({ error: msg }, { status: 409 });
+    if (isUniqueConstraintFailure(err)) {
+      return NextResponse.json({ error: "email or handle already taken" }, { status: 409 });
+    }
+    console.error("[auth/register] registration transaction failed:", err);
+    return NextResponse.json({ error: "registration could not be completed" }, { status: 500 });
   }
 }

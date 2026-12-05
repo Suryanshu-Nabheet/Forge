@@ -132,6 +132,49 @@ describe("auth flows", () => {
     expect(jar.cookie).toMatch(/^forge_session=/);
     const u = (await sql("select handle from users where email='zoe@test.dev'"))[0];
     expect(u).toEqual({ handle: "zoe" });
+
+    const duplicate = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "zoe@test.dev", name: "Zoe", handle: "zoe", password: "longpassword1" }),
+    });
+    expect(duplicate.status).toBe(409);
+    expect(await sql("select action from audit_log where actor_handle='zoe' ORDER BY id")).toEqual([{ action: "auth.register" }]);
+  });
+
+  it("rolls back signup if the initial session cannot be stored", async () => {
+    await sql(`CREATE FUNCTION fail_signup_session() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND email = 'atomic-signup@test.dev') THEN
+          RAISE EXCEPTION 'forced session failure' USING ERRCODE = 'XX000';
+        END IF;
+        RETURN NEW;
+      END;
+    $$`);
+    await sql("CREATE TRIGGER fail_signup_session BEFORE INSERT ON sessions FOR EACH ROW EXECUTE FUNCTION fail_signup_session()");
+
+    try {
+      const failed = await fetch(`${BASE}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "atomic-signup@test.dev", name: "Atomic Signup", handle: "atomic-signup", password: "longpassword1" }),
+      });
+      expect(failed.status).toBe(500);
+      expect((await sql("select id from users where email='atomic-signup@test.dev'")).length).toBe(0);
+      expect((await sql("select id from audit_log where actor_handle='atomic-signup'")).length).toBe(0);
+    } finally {
+      await sql("DROP TRIGGER fail_signup_session ON sessions");
+      await sql("DROP FUNCTION fail_signup_session()");
+    }
+
+    const retry = await fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "atomic-signup@test.dev", name: "Atomic Signup", handle: "atomic-signup", password: "longpassword1" }),
+    });
+    expect(retry.status).toBe(200);
+    expect(retry.headers.get("set-cookie")).toMatch(/^forge_session=/);
+    expect(await sql("select action from audit_log where actor_handle='atomic-signup'")).toEqual([{ action: "auth.register" }]);
   });
 
   it("rejects weak passwords and bad handles", async () => {

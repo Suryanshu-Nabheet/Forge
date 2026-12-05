@@ -113,6 +113,37 @@ export async function registerUser(email: string, name: string, handle: string, 
   return row;
 }
 
+/** Create an account, its first session, and its audit event as one unit. */
+export async function registerUserWithSession(
+  email: string,
+  name: string,
+  handle: string,
+  password: string,
+): Promise<{ user: AuthUser; token: string }> {
+  const passwordHash = hashPassword(password);
+  const token = randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400_000);
+  const user = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(users)
+      .values({ email, name, handle, passwordHash })
+      .returning({ id: users.id, email: users.email, name: users.name, handle: users.handle, avatarUrl: users.avatarUrl });
+    if (!row) throw new Error("registration failed");
+
+    await tx.insert(sessions).values({ token: sha256Hex(token), userId: row.id, expiresAt });
+    await tx.insert(auditLog).values({
+      actorId: row.id,
+      actorHandle: row.handle,
+      action: "auth.register",
+      targetType: "account",
+      targetId: row.handle,
+    });
+    return row;
+  });
+
+  return { user, token };
+}
+
 export async function loginUser(email: string, password: string): Promise<AuthUser | null> {
   const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
   const user = rows[0];
