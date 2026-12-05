@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { db, pullRequests, users, prReviewRequests } from "@forge/db";
+import { db, users, prReviewRequests } from "@forge/db";
 import { findVisibleRepo } from "@/server/authz";
 import { getPr, prDiff, prComments, prPreviews, prJobEvents, listApprovals } from "@/server/api";
 import { repoGitDir, isMergeable } from "@forge/git";
@@ -242,7 +242,6 @@ function HunkBlock({ hunk, fileComments, org, repo, number, filePath }: {
           : [];
         const bg = l.type === "add" ? "color-mix(in srgb, var(--green) 10%, var(--bg))" : l.type === "remove" ? "color-mix(in srgb, var(--red) 10%, var(--bg))" : "transparent";
         const marker = l.type === "add" ? "+" : l.type === "remove" ? "−" : " ";
-        const num = l.type === "remove" ? l.oldLine : l.newLine;
         return (
           <tr key={li} style={{ background: bg }}>
             <td className="pl-4 pr-2 text-[var(--text-faint)] select-none w-10 text-right align-top">{l.oldLine ?? ""}</td>

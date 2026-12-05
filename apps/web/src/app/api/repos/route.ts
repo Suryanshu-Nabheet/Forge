@@ -1,7 +1,7 @@
 // Repository creation and visible repository search.
 
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db, organizations, repositories, orgMembers, recordAudit } from "@forge/db";
 import { initBareRepo, repoGitDir, setProtectedBranches } from "@forge/git";
 import { listReposPage } from "@/server/api";
@@ -105,7 +105,7 @@ export async function POST(req: Request) {
   try {
     await initBareRepo(orgSlug, name);
     await setProtectedBranches(repoGitDir(orgSlug, name), protectedBranches);
-  } catch (err) {
+  } catch {
     await db.delete(repositories).where(eq(repositories.id, repo!.id));
     if (createdOrgHere) {
       // Best-effort cleanup of the org this request created (cascades to

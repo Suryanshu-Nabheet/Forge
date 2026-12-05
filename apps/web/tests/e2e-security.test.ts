@@ -20,7 +20,6 @@ const DATA = `${ROOT}/data-test3`;
 const NEXT_DIST = `.next-security-test-${process.pid}`;
 
 let server: ReturnType<typeof spawn> | null = null;
-let hookToken = "";
 const db = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
 
 function jarFetch(jar: { cookie: string }) {
@@ -80,7 +79,6 @@ beforeAll(async () => {
   server.stdout?.on("data", () => {});
   server.stderr?.on("data", () => {});
   await waitForServer();
-  hookToken = "test-hook-token-123";
 }, 240_000);
 
 afterAll(async () => {

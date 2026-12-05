@@ -3,7 +3,7 @@
 // (Org- or platform-level scoping can be layered on without a schema change.)
 
 import { NextResponse } from "next/server";
-import { db, auditLog, recentAudit } from "@forge/db";
+import { db, auditLog } from "@forge/db";
 import { eq, desc } from "drizzle-orm";
 import { requireUser, unauthorized } from "@/server/session";
 

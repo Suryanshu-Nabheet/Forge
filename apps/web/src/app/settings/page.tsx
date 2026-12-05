@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { currentUser } from "@/server/session";
 import AccountSettingsPanel from "./AccountSettingsPanel";
 
@@ -11,7 +12,7 @@ export default async function SettingsPage() {
           <p className="text-[13px] text-[var(--text-dim)] mb-4">
             Sign in to manage SSH keys, personal access tokens, and two-factor authentication.
           </p>
-          <a className="btn btn-primary" href="/login?next=%2Fsettings">Sign in</a>
+          <Link className="btn btn-primary" href="/login?next=%2Fsettings">Sign in</Link>
         </div>
       </div>
     );

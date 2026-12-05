@@ -9,7 +9,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
-import { adminDsn, testDbDsn } from "./helpers/db";
+import { testDbDsn } from "./helpers/db";
 import { freePort } from "./free-port";
 import { stopTestServer } from "./server-process";
 import { dockerSandboxAvailable, stopDockerPreview } from "@forge/sandbox";

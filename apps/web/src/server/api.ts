@@ -4,7 +4,7 @@
 import { and, asc, desc, eq, gt, ilike, inArray, lt, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@forge/db";
 import {
-  users, organizations, repositories, branches, commits,
+  users, organizations, repositories, branches,
   pullRequests, reviewComments, intents, intentLinks, activities,
   jobRuns, jobEvents, previews, prApprovals,
   stars, watchers, forkedRepos, webhooks, webhookDeliveries as webhookDeliveriesTable,
@@ -14,8 +14,7 @@ import type {
   WebhookSummary, WebhookDeliverySummary, WebhookEventName,
 } from "@forge/shared";
 import {
-  repoGitDir, lsTree, catFileText, catFileType, isBinary, revParse, revListCommits,
-  diffCommits, defaultBranch, commitInfo,
+  lsTree, catFileText, catFileType, isBinary, revParse, revListCommits, diffCommits,
 } from "@forge/git";
 
 // ---------- repos ----------

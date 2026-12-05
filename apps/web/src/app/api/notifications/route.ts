@@ -9,7 +9,7 @@ import { countPendingReviewRequests } from "@/server/api";
 
 const PAGE_SIZE = 50;
 
-export async function GET(req: Request) {
+export async function GET() {
   const user = await requireUser();
   if (!user) return unauthorized();
 

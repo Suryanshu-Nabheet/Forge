@@ -22,6 +22,7 @@ export default function AskPage() {
   const [index, setIndex] = useState<IndexState | null>(null);
   const [indexError, setIndexError] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
+  const shouldPollIndex = index === null || index.status === "queued" || index.status === "indexing";
 
   const refreshIndexStatus = useCallback(async () => {
     const res = await fetch(`/api/${org}/${repo}/index`);
@@ -49,10 +50,10 @@ export default function AskPage() {
     };
     void poll();
     const timer = window.setInterval(() => {
-      if (index?.status === "queued" || index?.status === "indexing" || index === null) void poll();
+      if (shouldPollIndex) void poll();
     }, 2000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [org, repo, index?.status]);
+  }, [org, repo, shouldPollIndex]);
 
   async function rebuildIndex() {
     setRebuilding(true);

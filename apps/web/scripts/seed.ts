@@ -66,8 +66,8 @@ async function main() {
     const existing = (await db.select({ id: intents.id }).from(intents)
       .where(and(eq(intents.repoId, repo.id), eq(intents.number, it.number))).limit(1))[0];
     if (!existing) {
-      const { number: _n, ...rest } = it;
-      await db.insert(intents).values({ repoId: repo.id, number: it.number, ...rest });
+      const { number, ...rest } = it;
+      await db.insert(intents).values({ repoId: repo.id, number, ...rest });
     }
   }
 

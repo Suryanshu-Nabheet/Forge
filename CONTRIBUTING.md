@@ -11,11 +11,30 @@ pnpm dev          # http://localhost:3000
 
 ## Before you send anything
 
-`pnpm check` runs the full gate — typecheck, production build, dependency
-audit, and all 126 tests. It must be green.
+`pnpm check` runs lint and workspace type checking, builds all workspace
+packages, audits production dependencies, and runs the complete unit/integration
+suite.
+Keep this command green before submitting a change. The suite size can change;
+the test runner output is the source of truth for the current count.
 
-Tests boot real servers and drive real `git`; you need local Postgres
-(and a free port range 3105–3109 for the e2e suites).
+Tests boot real servers and drive real `git`. They create and drop isolated
+databases named `forge_*`, so use a disposable PostgreSQL instance and an admin
+connection through `FORGE_TEST_DATABASE_URL`. The end-to-end suites also need
+free ports 3105–3109. For example:
+
+```bash
+FORGE_TEST_DATABASE_URL=postgresql://forge:forge@localhost:5432/postgres pnpm check
+```
+
+The Chromium browser suite builds and starts the production app, then exercises
+the main user flows in a real browser. Install its browser once with
+`pnpm test:browser:install`, then run it with:
+
+```bash
+FORGE_TEST_DATABASE_URL=postgresql://forge:forge@localhost:5432/postgres pnpm test:browser
+```
+
+CI runs both `pnpm check` and the browser suite against PostgreSQL 17.
 
 ## Conventions
 

@@ -1,7 +1,7 @@
 // /[org]/[repo]/blame/[[...path]] — per-line file authorship (git blame).
 
 import { findVisibleRepo } from "@/server/authz";
-import { listBranchesDb, resolveBranchSha, repoBlob } from "@/server/api";
+import { listBranchesDb } from "@/server/api";
 import { repoGitDir, blameFile, revParse, isBinary } from "@forge/git";
 import Link from "next/link";
 

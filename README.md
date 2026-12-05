@@ -105,6 +105,7 @@ Useful commands from the repository root:
 | --- | --- |
 | `pnpm dev` | Start the web app, Git transports, and in-process worker |
 | `pnpm check` | Run the project quality gate |
+| `pnpm lint` | Lint web application source, scripts, and tests |
 | `pnpm typecheck` | Type-check workspace packages |
 | `pnpm build` | Build the workspace |
 | `pnpm test` | Run unit and integration tests |
@@ -116,7 +117,10 @@ Useful commands from the repository root:
 | `pnpm worker` | Run the worker as a separate process |
 | `pnpm backup` | Create paired database and repository backups |
 
-Browser tests create and drop a separate database. Set `FORGE_TEST_DATABASE_URL` to a PostgreSQL admin connection that can create databases before running them:
+The test suites create and drop isolated databases named `forge_*`. Use a
+disposable PostgreSQL instance and set `FORGE_TEST_DATABASE_URL` to an admin
+connection that can create and drop databases. This is required by `pnpm test`,
+`pnpm check`, and the browser suite:
 
 ```bash
 FORGE_TEST_DATABASE_URL=postgresql://user:password@localhost:5432/postgres pnpm test:browser
@@ -137,8 +141,8 @@ The runner uses `/usr/bin/chromium` when available. Otherwise, install Playwrigh
 | `packages/sandbox` | Isolated build and preview runners |
 | `packages/shared` | Shared domain types |
 
-More detail: [architecture](ARCHITECTURE.md) · [contributing](CONTRIBUTING.md) · [backup and restore](docs/backup.md)
+More detail: [architecture](ARCHITECTURE.md) · [contributing](CONTRIBUTING.md) · [security policy](docs/SECURITY.md) · [backup and restore](docs/backup.md)
 
 ## License
 
-MIT.
+Released under the [MIT License](LICENSE).

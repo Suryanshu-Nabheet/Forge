@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Globe2, LockKeyhole, ShieldCheck } from "lucide-react";
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,38}$/;
@@ -51,7 +52,7 @@ export default function NewRepoForm() {
         <h1>New repository</h1>
         <div className="card new-repo-session-ended">
           <p>Your session ended. Sign in again to create this repository.</p>
-          <a className="btn btn-primary" href="/login?next=%2Fnew">Sign in</a>
+          <Link className="btn btn-primary" href="/login?next=%2Fnew">Sign in</Link>
         </div>
       </div>
     );
@@ -59,7 +60,7 @@ export default function NewRepoForm() {
 
   return (
     <div className="new-repo-page">
-      <a className="new-repo-back" href="/">← Dashboard</a>
+      <Link className="new-repo-back" href="/">← Dashboard</Link>
       <header className="new-repo-heading">
         <div>
           <h1>Create a new repository</h1>

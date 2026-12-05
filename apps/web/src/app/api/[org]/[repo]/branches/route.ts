@@ -52,7 +52,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   try {
     // Direct ref deletion on the bare repo (no working tree needed).
     await exec("git", ["--git-dir", gitDir, "update-ref", "-d", `refs/heads/${branch}`]);
-  } catch (err) {
+  } catch {
     return NextResponse.json({ error: "ref deletion failed" }, { status: 500 });
   }
 

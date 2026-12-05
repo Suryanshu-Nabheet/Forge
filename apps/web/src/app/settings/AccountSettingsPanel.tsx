@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { CopyButton } from "@/components/CopyButton";
 import { KeyRound, Plus, ShieldCheck, Terminal, Trash2 } from "lucide-react";
 
@@ -137,7 +138,7 @@ export default function AccountSettingsPanel() {
         <p className="text-[13px] text-[var(--text-dim)] mb-5">Manage the keys, tokens, and sign-in protection for your Forge account.</p>
         <div className="card p-5">
           <p className="text-[13px] text-[var(--text-dim)] mb-4">Your session ended. Sign in again to continue managing your account.</p>
-          <a className="btn btn-primary" href="/login?next=%2Fsettings">Sign in</a>
+          <Link className="btn btn-primary" href="/login?next=%2Fsettings">Sign in</Link>
         </div>
       </div>
     );

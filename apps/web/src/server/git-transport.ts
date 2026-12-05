@@ -53,7 +53,6 @@ async function authenticate(req: IncomingMessage): Promise<GitAuthResult> {
   if (authz.startsWith("Basic ")) {
     const decoded = Buffer.from(authz.slice(6), "base64").toString();
     const idx = decoded.indexOf(":");
-    const user = idx === -1 ? decoded : decoded.slice(0, idx);
     const pass = idx === -1 ? "" : decoded.slice(idx + 1);
     const pat = await verifyPat(pass);
     if (pat) return { userId: pat.userId, scopes: pat.scopes };
@@ -175,7 +174,6 @@ async function pipeCgi(
   // project root is the parent repos dir, and PATH_INFO carries org/repo.git.
   const { reposRoot } = await import("@forge/git");
   const reposDir = reposRoot();
-  const gitDir = path.join(reposDir, parsed.orgSlug, `${parsed.repoName}.git`);
   const env = {
     ...process.env,
     GIT_PROJECT_ROOT: reposDir,

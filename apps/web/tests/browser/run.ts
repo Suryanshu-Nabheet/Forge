@@ -21,10 +21,8 @@ const child = spawn("pnpm", ["exec", "playwright", "test", "--config=playwright.
   stdio: "inherit",
 });
 
-let receivedSignal: NodeJS.Signals | undefined;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    receivedSignal = signal;
     child.kill(signal);
   });
 }

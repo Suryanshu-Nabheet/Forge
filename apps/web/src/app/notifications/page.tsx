@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   ArrowRight, Bell, CheckCheck, Clock3, GitBranch, GitMerge, GitPullRequest,
   ShieldCheck, Tag, Wrench, X,
@@ -185,7 +186,7 @@ export default function NotificationsPage() {
             <span className="inbox-empty-icon"><Bell size={20} aria-hidden="true" /></span>
             <h2>Sign in to view your inbox</h2>
             <p>Your notifications and review requests are tied to your account.</p>
-            <a href="/login?next=%2Fnotifications" className="btn btn-primary">Sign in</a>
+            <Link href="/login?next=%2Fnotifications" className="btn btn-primary">Sign in</Link>
           </div>
         )}
         {loaded && loadError && (

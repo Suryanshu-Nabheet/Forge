@@ -1,7 +1,8 @@
 import {
-  ArrowRight, CheckCircle2, Clock3, FolderGit2, GitBranch, GitCommitHorizontal,
+  ArrowRight, CheckCircle2, Clock3, GitBranch, GitCommitHorizontal,
   GitMerge, GitPullRequest, Globe2, LockKeyhole, Plus, Search, Tag,
 } from "lucide-react";
+import Link from "next/link";
 import { ForgeMark } from "@/components/ForgeBrand";
 import { listReposPage, recentActivity } from "@/server/api";
 import { currentUser } from "@/server/session";
@@ -40,10 +41,10 @@ export default async function Dashboard({ searchParams }: {
             : "Browse public repositories and recent project activity."}</p>
         </div>
         <div className="workspace-hero-actions">
-          <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary">
+          <Link href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary">
             <Plus size={16} aria-hidden="true" />{user ? "New repository" : "Sign in to create"}
-          </a>
-          <a href="/search" className="btn"><Search size={15} aria-hidden="true" />Search code</a>
+          </Link>
+          <Link href="/search" className="btn"><Search size={15} aria-hidden="true" />Search code</Link>
         </div>
       </section>
 
@@ -66,7 +67,7 @@ export default async function Dashboard({ searchParams }: {
               <input type="search" name="q" defaultValue={query} maxLength={100} placeholder="Search by name, owner, or description" aria-label="Search repositories" />
               <button type="submit" className="btn">Search</button>
             </form>
-            {query && <a className="workspace-text-link" href="/" aria-label="Clear repository search">Clear search</a>}
+            {query && <Link className="workspace-text-link" href="/" aria-label="Clear repository search">Clear search</Link>}
           </div>
 
           {pageRepos.length === 0 && !cursor && query ? (
@@ -74,25 +75,25 @@ export default async function Dashboard({ searchParams }: {
               <span className="workspace-empty-icon"><Search size={22} aria-hidden="true" /></span>
               <h3>No repositories match this search</h3>
               <p>Try a different repository name, owner, or description.</p>
-              <a className="workspace-text-link" href="/" aria-label="Clear repository search">Clear search<ArrowRight size={14} aria-hidden="true" /></a>
+              <Link className="workspace-text-link" href="/" aria-label="Clear repository search">Clear search<ArrowRight size={14} aria-hidden="true" /></Link>
             </div>
           ) : pageRepos.length === 0 && !cursor ? (
             <div className="workspace-empty card">
               <span className="workspace-empty-icon"><ForgeMark size={30} /></span>
               <h3>No repositories to show</h3>
               <p>{user ? "Create your first repository, then push a commit to get started." : "There are no public repositories yet. Sign in to create a project or search code you can access."}</p>
-              <a href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary"><Plus size={15} aria-hidden="true" />{user ? "Create a repository" : "Sign in to create"}</a>
+              <Link href={user ? "/new" : "/login?next=%2Fnew"} className="btn btn-primary"><Plus size={15} aria-hidden="true" />{user ? "Create a repository" : "Sign in to create"}</Link>
             </div>
           ) : pageRepos.length === 0 ? (
             <div className="workspace-empty card">
               <h3>You’ve reached the end</h3>
               <p>There are no repositories on this page.</p>
-              <a className="workspace-text-link" href="/">Return to the newest repositories<ArrowRight size={14} aria-hidden="true" /></a>
+              <Link className="workspace-text-link" href="/">Return to the newest repositories<ArrowRight size={14} aria-hidden="true" /></Link>
             </div>
           ) : (
             <div className="workspace-repository-list">
               {pageRepos.map((repo) => (
-                <a key={repo.id} href={`/${repo.orgSlug}/${repo.name}`} className="workspace-repository card">
+                <Link key={repo.id} href={`/${repo.orgSlug}/${repo.name}`} className="workspace-repository card">
                   <span className="workspace-repository-main">
                     <span className="workspace-repository-title">
                       <span className="workspace-repository-name">{repo.orgSlug}<span aria-hidden="true">/</span><strong>{repo.name}</strong></span>
@@ -108,14 +109,14 @@ export default async function Dashboard({ searchParams }: {
                     {repo.openPrCount > 0 && <span className="workspace-count workspace-count-purple"><GitPullRequest size={13} aria-hidden="true" />{repo.openPrCount} open</span>}
                     {repo.openIntentCount > 0 && <span className="workspace-count workspace-count-green"><CheckCircle2 size={13} aria-hidden="true" />{repo.openIntentCount} active</span>}
                   </span>
-                </a>
+                </Link>
               ))}
             </div>
           )}
           {pageRepos.length > 0 && (repoPage.hasNewer || repoPage.hasOlder) && (
             <nav aria-label="Repository pages" className="workspace-pagination">
-              {repoPage.hasNewer && repoPage.newerCursor ? <a href={pageHref(repoPage.newerCursor, "newer", query)}>← Newer repositories</a> : <span />}
-              {repoPage.hasOlder && repoPage.olderCursor ? <a href={pageHref(repoPage.olderCursor, "older", query)}>Older repositories →</a> : <span />}
+              {repoPage.hasNewer && repoPage.newerCursor ? <Link href={pageHref(repoPage.newerCursor, "newer", query)}>← Newer repositories</Link> : <span />}
+              {repoPage.hasOlder && repoPage.olderCursor ? <Link href={pageHref(repoPage.olderCursor, "older", query)}>Older repositories →</Link> : <span />}
             </nav>
           )}
         </section>
@@ -144,14 +145,14 @@ export default async function Dashboard({ searchParams }: {
                     ? `/${repoPath}/issues/${number}`
                     : entry.type === "release_published" ? `/${repoPath}/releases` : `/${repoPath}`;
                 return (
-                  <a key={entry.id} href={href} className="workspace-activity-item">
+                  <Link key={entry.id} href={href} className="workspace-activity-item">
                     <span className={`workspace-activity-icon ${activityTone(entry.type)}`}>{activityIcon(entry.type)}</span>
                     <span className="workspace-activity-copy">
                       <span className="workspace-activity-line"><strong>{entry.actorName ?? "Someone"}</strong> {activityLabel(entry.type)}</span>
                       {title && <span className="workspace-activity-title">{title}</span>}
                       <span className="workspace-activity-meta"><span>{repoPath}</span><span aria-hidden="true">·</span><time dateTime={entry.createdAt.toISOString()}>{timeAgo(entry.createdAt.toISOString())}</time></span>
                     </span>
-                  </a>
+                  </Link>
                 );
               })
             )}

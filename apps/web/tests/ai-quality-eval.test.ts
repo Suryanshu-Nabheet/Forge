@@ -51,7 +51,10 @@ describe("AI quality evaluation set", () => {
         .filter((finding) => finding.category === "security");
       const found = new Set(findings.map((finding) => finding.title));
       const expected = new Set(fixture.expected);
-      for (const title of found) expected.has(title) ? truePositives++ : falsePositives++;
+      for (const title of found) {
+        if (expected.has(title)) truePositives++;
+        else falsePositives++;
+      }
       for (const title of expected) if (!found.has(title)) falseNegatives++;
     }
 
@@ -80,7 +83,10 @@ describe("AI quality evaluation set", () => {
     for (const fixture of cases) {
       const found = new Set(triageLabels(fixture.title, fixture.description));
       const expected = new Set(fixture.expected);
-      for (const label of found) expected.has(label) ? truePositives++ : falsePositives++;
+      for (const label of found) {
+        if (expected.has(label)) truePositives++;
+        else falsePositives++;
+      }
       for (const label of expected) if (!found.has(label)) falseNegatives++;
     }
 

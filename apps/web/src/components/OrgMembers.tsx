@@ -20,7 +20,6 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
   const [newRole, setNewRole] = useState<OrgMemberRole>("write");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [loaded, setLoaded] = useState(false);
 
   async function load() {
     const res = await fetch(`/api/orgs/${org}/members`);
@@ -28,7 +27,6 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
       const data = (await res.json()) as { members: Member[] };
       setMembers(data.members);
     }
-    setLoaded(true);
   }
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

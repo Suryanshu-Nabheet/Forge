@@ -4,13 +4,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { adminDsn, testDbDsn } from "./helpers/db";
 import { runProcessBuild } from "@forge/sandbox";
-import { initBareRepo, extractArchive, repoGitDir } from "@forge/git";
+import { initBareRepo, extractArchive } from "@forge/git";
 
 const exec = promisify(execFile);
 

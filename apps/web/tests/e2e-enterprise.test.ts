@@ -726,7 +726,7 @@ describe("two-factor authentication", () => {
   });
 
   it("lets a recovery code disable 2FA after authenticator access is lost", async () => {
-    const { generateTotpSecret, totpCode } = await import("@forge/db");
+    const { totpCode } = await import("@forge/db");
     const email = "lost-authenticator@corp.dev";
     const registration = await fetch(`${BASE}/api/auth/register`, {
       method: "POST",
@@ -782,7 +782,7 @@ describe("two-factor authentication", () => {
   });
 
   it("rate limits attempts to disable two-factor authentication", async () => {
-    const { generateTotpSecret, totpCode, verifyTotpAt } = await import("@forge/db");
+    const { totpCode, verifyTotpAt } = await import("@forge/db");
     const email = "disable-limit@corp.dev";
     const registration = await fetch(`${BASE}/api/auth/register`, {
       method: "POST",
@@ -1558,8 +1558,9 @@ describe("empty-repo first-PR flows (final-check regressions)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: "Bootstrap", description: "first code" }),
     });
-    const issueBody = (await issue.json()) as { number: number };
     expect(issue.ok).toBe(true);
+    const issueBody = (await issue.json()) as { number: number };
+    expect(issueBody.number).toBe(1);
 
     // Second commit on the branch fires the hook and opens the PR.
     await exec("bash", ["-c", `cd ${work}-eb && printf 'second\\n' >> a.txt && git commit --all --quiet -m second`]);

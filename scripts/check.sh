@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Full quality gate: typecheck, production build, complete test suite,
-# dependency audit. What CI would run.
+# Full quality gate: lint, typecheck, workspace production build, complete suite,
+# dependency audit. Browser workflows run separately in CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+echo "== lint =="
+pnpm lint
 
 echo "== typecheck =="
 pnpm typecheck
 
-echo "== production build =="
-pnpm --filter @forge/web exec next build
+echo "== workspace production build =="
+pnpm build
 
 echo "== dependency audit =="
 pnpm audit --prod

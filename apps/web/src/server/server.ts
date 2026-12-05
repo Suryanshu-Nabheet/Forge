@@ -1,7 +1,7 @@
 // Forge custom server: Next.js UI + git smart HTTP + internal hooks + SSE.
 // This is the single process story: `pnpm dev` boots web + git + workers together.
 
-import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
@@ -51,7 +51,7 @@ async function main() {
     try {
       const { db, repositories, organizations } = await import("@forge/db");
       const { installHooks, repoGitDir, setProtectedBranches } = await import("@forge/git");
-      const { and, eq } = await import("drizzle-orm");
+      const { eq } = await import("drizzle-orm");
       const rows = await db
         .select({ orgSlug: organizations.slug, name: repositories.name, protectedBranches: repositories.protectedBranches })
         .from(repositories)

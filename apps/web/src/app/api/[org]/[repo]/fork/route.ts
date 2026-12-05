@@ -5,12 +5,11 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { db, organizations, repositories, orgMembers, forkedRepos, branches, commits } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
 import { findVisibleRepo, roleCanWrite, roleInOrg } from "@/server/authz";
-import { reposRoot, repoGitDir, setProtectedBranches, gitIn } from "@forge/git";
+import { repoGitDir, setProtectedBranches, gitIn } from "@forge/git";
 
 const exec = promisify(execFile);
 
