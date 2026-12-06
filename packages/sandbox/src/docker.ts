@@ -21,6 +21,7 @@ const BUILD_START_FILE = "/tmp/forge-build-start";
 const BUILD_STATUS_FILE = "/tmp/forge-build-status";
 const PREVIEW_RELEASE_FILE = "/tmp/forge-preview-release";
 const MAX_CONCURRENT_DOCKER_BUILDS = 2;
+const MAX_PREVIEW_PROXY_BIND_ATTEMPTS = 3;
 const MAX_INSTALL_ATTEMPTS = 3;
 const NPM_REGISTRY = "https://registry.npmjs.org/";
 const PREVIEW_PORT = 3000;
@@ -31,6 +32,25 @@ const MAX_PREVIEW_TTL_MS = 2 * 60 * 60_000;
 // by the builder. Newer pnpm releases include a native binary that cannot run
 // from that mount. Lockfile v9 is supported by this pinned compatibility CLI.
 const PNPM_COMMAND = "corepack pnpm@9.15.4";
+
+export async function startPreviewProxyWithRetry(
+  start: () => Promise<unknown>,
+  removeFailedProxy: () => Promise<unknown>,
+  onRetry: (nextAttempt: number, maxAttempts: number) => void,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await start();
+      return;
+    } catch (err) {
+      const portCollision = err instanceof Error
+        && /RootlessKit PortManager\.AddPort\(\)[\s\S]*address already in use/i.test(err.message);
+      if (!portCollision || attempt >= MAX_PREVIEW_PROXY_BIND_ATTEMPTS) throw err;
+      await removeFailedProxy().catch(() => {});
+      onRetry(attempt + 1, MAX_PREVIEW_PROXY_BIND_ATTEMPTS);
+    }
+  }
+}
 
 let activeDockerBuilds = 0;
 const dockerWaiters: Array<() => void> = [];
@@ -459,7 +479,11 @@ export async function runDockerPreview(spec: DockerPreviewSpec): Promise<DockerP
       ] : ["--user", "1000:1000"]),
       "node:22-alpine", "node", "-e", PREVIEW_PROXY_SCRIPT,
     ];
-    await dockerControl(proxyArgs, 15_000);
+    await startPreviewProxyWithRetry(
+      () => dockerControl(proxyArgs, 15_000),
+      () => dockerControl(["rm", "-f", proxyName], 5_000),
+      (nextAttempt, maxAttempts) => spec.onLog(`[preview] Docker assigned a host port that was already in use; retrying (${nextAttempt}/${maxAttempts})`),
+    );
     proxyStarted = true;
     await dockerControl(["network", "connect", networkName, proxyName], 10_000);
     await waitForContainerHttp(proxyName, PREVIEW_PROXY_PORT, 15_000, origin.protocol === "https:");
