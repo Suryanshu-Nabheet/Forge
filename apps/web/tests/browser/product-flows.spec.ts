@@ -93,6 +93,32 @@ test.describe("Forge browser product flows", () => {
         await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
       },
     );
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
+      await expect(page.locator(".file-tree-row").filter({ hasText: "search-target.txt" })).toBeVisible();
+    });
+    await expectClientHistoryNavigation(page, "forward", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
+      await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
+    });
+
+    await page.evaluate(({ orgSlug, repoName }) => {
+      window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org: orgSlug, repo: repoName } }));
+    }, { orgSlug: org, repoName: repo });
+    const navigationProgress = page.locator('.repo-navigation-progress[aria-label="Loading repository"]');
+    await expect(navigationProgress).toBeVisible();
+    await expect(navigationProgress).toHaveAttribute("aria-busy", "true");
+    await page.waitForTimeout(15_100);
+    await expect(navigationProgress).toBeHidden();
+    await expect(navigationProgress).toHaveAttribute("aria-busy", "false");
+    await page.evaluate(() => {
+      const hashLink = document.createElement("a");
+      hashLink.href = `${window.location.pathname}${window.location.search}#repository-heading`;
+      document.body.append(hashLink);
+      hashLink.click();
+      hashLink.remove();
+    });
+    await expect(navigationProgress).toBeHidden();
 
     await page.goto(`/${org}/${repo}/commits`);
     await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();
@@ -737,6 +763,27 @@ async function expectClientRouteTransition(
       (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver?.disconnect();
       delete document.documentElement.dataset.forgeRepoProgressSeen;
     });
+  }
+}
+
+async function expectClientHistoryNavigation(
+  page: Page,
+  direction: "back" | "forward",
+  verifyDestination: () => Promise<void>,
+): Promise<void> {
+  let documentNavigations = 0;
+  const trackDocumentNavigation = (request: import("@playwright/test").Request) => {
+    if (request.isNavigationRequest() && request.resourceType() === "document") documentNavigations++;
+  };
+  page.on("request", trackDocumentNavigation);
+  try {
+    if (direction === "back") await page.goBack();
+    else await page.goForward();
+    await verifyDestination();
+    await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
+    expect(documentNavigations).toBe(0);
+  } finally {
+    page.off("request", trackDocumentNavigation);
   }
 }
 

@@ -46,7 +46,8 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
       const destination = new URL(link.href, window.location.href);
       const current = new URL(window.location.href);
       if (destination.origin !== current.origin) return;
-      if (destination.pathname === current.pathname && destination.search === current.search && destination.hash === current.hash) return;
+      // Hash-only links scroll within the current page and do not start a route transition.
+      if (destination.pathname === current.pathname && destination.search === current.search) return;
       const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
       if (destination.pathname !== repoPath && !destination.pathname.startsWith(`${repoPath}/`)) return;
       // Update the indicator in place: a React state update in this shared
@@ -57,12 +58,26 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
       const detail = (event as CustomEvent<{ org?: string; repo?: string }>).detail;
       if (detail?.org === org && detail.repo === repo) start();
     };
+    const onHistoryNavigation = () => {
+      const destination = new URL(window.location.href);
+      const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
+      if (destination.pathname !== repoPath && !destination.pathname.startsWith(`${repoPath}/`)) return;
+      const destinationRoute = `${destination.pathname}?${new URLSearchParams(destination.search).toString()}`;
+      if (previousRoute.current === destinationRoute) return;
+      // Next may commit a cached history entry before this event reaches us.
+      // Start only if the destination is still pending on the next task.
+      window.setTimeout(() => {
+        if (previousRoute.current !== destinationRoute) start();
+      }, 0);
+    };
 
     document.addEventListener("click", onClick, true);
     window.addEventListener("forge:repo-navigation-started", onProgrammaticNavigation);
+    window.addEventListener("popstate", onHistoryNavigation);
     return () => {
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("forge:repo-navigation-started", onProgrammaticNavigation);
+      window.removeEventListener("popstate", onHistoryNavigation);
       if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     };
