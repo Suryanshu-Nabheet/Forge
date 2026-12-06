@@ -480,15 +480,13 @@ describe("queue reaper", () => {
     // Insert a fake stuck job claimed by a dead worker 11 minutes ago.
     // qa_answer has no side effects that could crash the test run; the
     // assertion is that the row leaves 'active'/'worker-dead' state.
-    await db.query(`
+    const inserted = await db.query<{ id: number }>(`
       INSERT INTO job_queue (queue, payload, status, run_at, attempts, max_attempts, locked_at, locked_by)
       VALUES ('qa_answer', '{"repoId": 999999, "branch": "x", "question": "q", "askerId": null}', 'active',
               now() - interval '11 minutes', 1, 3, now() - interval '11 minutes', 'worker-dead')
+      RETURNING id
     `);
-    const before = await db.query(
-      `SELECT id FROM job_queue WHERE locked_by = 'worker-dead' ORDER BY id DESC LIMIT 1`,
-    );
-    const stuckId = (before.rows[0] as { id: number }).id;
+    const stuckId = inserted.rows[0]!.id;
 
     const deadline = Date.now() + 20_000;
     let escaped = false;
