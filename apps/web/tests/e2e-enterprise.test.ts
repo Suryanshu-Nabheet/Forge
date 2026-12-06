@@ -1320,16 +1320,68 @@ describe("branches page + deletion", () => {
 
     // Restore the expected tip, then confirm deletion removes ref + DB row.
     await git(["--git-dir", gitDir, "update-ref", "refs/heads/greptest", greptestSha, olderSha]);
-    const del = await sfetch(`/api/corp/grep-repo/branches`, {
+    const deletedActivityCount = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM activities WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND type = 'branch_deleted' AND data->>'branch' = 'greptest'`,
+    );
+    const deleteAuditCount = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM audit_log WHERE action = 'branch.delete' AND target_id = 'corp/grep-repo@greptest'`,
+    );
+    await db.query(`
+      CREATE FUNCTION fail_branch_delete_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action = 'branch.delete' THEN RAISE EXCEPTION 'injected branch deletion audit failure'; END IF;
+        RETURN NEW;
+      END $$;
+    `);
+    await db.query("CREATE TRIGGER fail_branch_delete_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION fail_branch_delete_audit()");
+    try {
+      const failedPersistence = await sfetch(`/api/corp/grep-repo/branches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", branch: "greptest", expectedSha: greptestSha }),
+      });
+      expect(failedPersistence.status).toBe(503);
+      expect(await failedPersistence.json()).toMatchObject({ retryable: true });
+      const refGoneAfterFailure = await git(["--git-dir", gitDir, "rev-parse", "--verify", "refs/heads/greptest"]).catch(() => null);
+      expect(refGoneAfterFailure).toBeNull();
+      const rowAfterFailure = await db.query<{ commit_sha: string }>(
+        `SELECT commit_sha FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND name = 'greptest'`,
+      );
+      expect(rowAfterFailure.rows[0]?.commit_sha).toBe(greptestSha);
+      const activityAfterFailure = await db.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM activities WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND type = 'branch_deleted' AND data->>'branch' = 'greptest'`,
+      );
+      expect(activityAfterFailure.rows[0]?.count).toBe(deletedActivityCount.rows[0]?.count);
+      const auditAfterFailure = await db.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM audit_log WHERE action = 'branch.delete' AND target_id = 'corp/grep-repo@greptest'`,
+      );
+      expect(auditAfterFailure.rows[0]?.count).toBe(deleteAuditCount.rows[0]?.count);
+    } finally {
+      await db.query("DROP TRIGGER fail_branch_delete_audit ON audit_log").catch(() => {});
+      await db.query("DROP FUNCTION fail_branch_delete_audit()").catch(() => {});
+    }
+
+    const recoveryRequests = await Promise.all([0, 1].map(() => sfetch(`/api/corp/grep-repo/branches`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "delete", branch: "greptest", expectedSha: greptestSha }),
-    });
-    expect(del.ok).toBe(true);
+    })));
+    expect(recoveryRequests.map((response) => response.status).sort()).toEqual([200, 404]);
+    const recovered = recoveryRequests.find((response) => response.ok);
+    expect(recovered).toBeDefined();
+    expect(await recovered!.json()).toMatchObject({ ok: true, recovered: true });
     const refGone = await git(["--git-dir", gitDir, "rev-parse", "--verify", "refs/heads/greptest"]).catch(() => null);
     expect(refGone).toBeNull();
     const rowGone = await db.query(`SELECT count(*)::int AS n FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND name = 'greptest'`);
     expect((rowGone.rows[0] as { n: number }).n).toBe(0);
+    const finalActivityCount = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM activities WHERE repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo') AND type = 'branch_deleted' AND data->>'branch' = 'greptest'`,
+    );
+    expect(finalActivityCount.rows[0]?.count).toBe((deletedActivityCount.rows[0]?.count ?? 0) + 1);
+    const finalAuditCount = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM audit_log WHERE action = 'branch.delete' AND target_id = 'corp/grep-repo@greptest'`,
+    );
+    expect(finalAuditCount.rows[0]?.count).toBe((deleteAuditCount.rows[0]?.count ?? 0) + 1);
 
     // Unknown branch 404s.
     const del404 = await sfetch(`/api/corp/grep-repo/branches`, {
