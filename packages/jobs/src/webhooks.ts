@@ -155,7 +155,11 @@ export function signPayload(secret: string, body: string): string {
  * Called from post-receive (push) and PR lifecycle handlers. Delivery failures
  * never throw into the caller — each hook gets its own delivery row.
  */
-export async function dispatchWebhookEvent(repoId: number, payload: WebhookPayload): Promise<number> {
+export async function dispatchWebhookEvent(
+  repoId: number,
+  payload: WebhookPayload,
+  idempotencyKey?: string,
+): Promise<number> {
   const event = payload.event;
   const hooks = await db.select().from(webhooks).where(eq(webhooks.repoId, repoId));
   const matching = hooks.filter((h) => h.active && (h.events ?? []).includes(event));
@@ -167,9 +171,13 @@ export async function dispatchWebhookEvent(repoId: number, payload: WebhookPaylo
     const [delivery] = await db.insert(webhookDeliveries).values({
       webhookId: hook.id,
       event,
+      dedupeKey: idempotencyKey ?? null,
       status: "pending",
       payload,
+    }).onConflictDoNothing({
+      target: [webhookDeliveries.webhookId, webhookDeliveries.dedupeKey],
     }).returning({ id: webhookDeliveries.id });
+    if (!delivery) continue;
 
     const started = Date.now();
     let status: "delivered" | "failed" = "failed";

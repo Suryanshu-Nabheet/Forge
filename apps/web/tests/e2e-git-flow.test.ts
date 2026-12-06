@@ -108,6 +108,21 @@ async function waitForIndexReady(repoName: string, branch: string, timeoutMs = 6
   throw new Error(`semantic index did not become ready: ${profile.rows[0]?.status ?? "missing"}`);
 }
 
+async function waitForPushWebhookCount(webhookId: number, expected: number, timeoutMs = 5_000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  let count = 0;
+  while (Date.now() < deadline) {
+    const result = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM webhook_deliveries WHERE webhook_id = $1 AND event = 'push'`,
+      [webhookId],
+    );
+    count = result.rows[0]?.count ?? 0;
+    if (count >= expected) return count;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return count;
+}
+
 async function git(args: string[], opts?: { cwd?: string }) {
   return exec("git", args, { cwd: opts?.cwd });
 }
@@ -325,6 +340,13 @@ describe("git over HTTP", () => {
     const openPrEventsBefore = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM activities WHERE type = 'pr_opened' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
     );
+    const hook = await db.query<{ id: number }>(`
+      INSERT INTO webhooks (repo_id, url, secret, events, active)
+      SELECT id, 'http://127.0.0.1:1', 'replay-test-secret', '["push"]'::jsonb, true
+      FROM repositories WHERE name = 'fresh'
+      RETURNING id
+    `);
+    expect(hook.rows).toHaveLength(1);
 
     const retry = await fetch(`${BASE}/internal/hooks/post-receive`, {
       method: "POST",
@@ -338,6 +360,25 @@ describe("git over HTTP", () => {
       }),
     });
     expect(retry.status).toBe(200);
+    expect(await waitForPushWebhookCount(hook.rows[0]!.id, 1)).toBe(1);
+
+    const duplicateRetry = await fetch(`${BASE}/internal/hooks/post-receive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
+      body: JSON.stringify({
+        org: "acme2",
+        repo: "fresh",
+        updates: [{ old: "0".repeat(40), new: branch.rows[0]!.commit_sha, ref: "refs/heads/i1-health" }],
+      }),
+    });
+    expect(duplicateRetry.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const pushDeliveries = await db.query<{ count: number; deduped: number }>(
+      `SELECT count(*)::int AS count, count(DISTINCT dedupe_key)::int AS deduped
+       FROM webhook_deliveries WHERE webhook_id = $1 AND event = 'push'`,
+      [hook.rows[0]!.id],
+    );
+    expect(pushDeliveries.rows[0]).toEqual({ count: 1, deduped: 1 });
 
     const repaired = await db.query<{ linked_pr_id: number | null; status: string }>(
       `SELECT linked_pr_id, status FROM intents WHERE id = $1`, [intent.rows[0]!.id],

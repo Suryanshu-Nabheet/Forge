@@ -1,6 +1,7 @@
 // post-receive hook handler: sync refs to DB, auto-open PRs, enqueue jobs.
 
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { db, withAdvisoryLock, type DbSession } from "@forge/db";
 import { organizations, repositories, branches, commits, pullRequests, intents, intentLinks, jobQueue, activities, users, prReviewRequests } from "@forge/db";
 import { repoGitDir, revParse, revListCommits, commitParents, commitStats } from "@forge/git";
@@ -47,7 +48,7 @@ export async function handlePostReceive(body: PostReceiveBody): Promise<{ ok: tr
       // Only the callback for the live ref update emits a push event. A stale
       // callback still repairs metadata but cannot announce an old tip again.
       if (currentSha && currentSha === u.new && u.new !== u.old) {
-        void firePushWebhook(repo.repoId, orgSlug, repoName, branchName, currentSha, gitDir).catch(() => {});
+        void firePushWebhook(repo.repoId, orgSlug, repoName, branchName, u.old, currentSha, gitDir).catch(() => {});
       }
     }
     if (tagMatch) handled++;
@@ -270,6 +271,7 @@ async function firePushWebhook(
   orgSlug: string,
   repoName: string,
   branch: string,
+  oldSha: string,
   newSha: string,
   gitDir: string,
 ): Promise<void> {
@@ -284,12 +286,15 @@ async function firePushWebhook(
     const raw = await revListCommits(gitDir, newSha, 20);
     commitSummaries = raw.map((c) => ({ sha: c.sha, message: c.message, author: c.authorName }));
   } catch { /* empty repo edge */ }
+  const idempotencyKey = createHash("sha256")
+    .update(JSON.stringify([branch, oldSha, newSha]))
+    .digest("hex");
   await dispatchWebhookEvent(repoId, {
     event: "push",
     repository: { org: orgSlug, name: repoName, visibility: repoRows[0].visibility },
     ref: `refs/heads/${branch}`,
     commits: commitSummaries,
-  });
+  }, idempotencyKey);
 }
 
 /** Paths changed between base and head via diff-tree (name-only). */

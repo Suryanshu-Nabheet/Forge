@@ -9,6 +9,7 @@ import {
   boolean,
   jsonb,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { repositories } from "./repos";
 
@@ -36,6 +37,7 @@ export const webhookDeliveries = pgTable(
       .notNull()
       .references(() => webhooks.id, { onDelete: "cascade" }),
     event: text("event").notNull(),
+    dedupeKey: text("dedupe_key"),
     status: text("status").$type<"pending" | "delivered" | "failed">().notNull().default("pending"),
     responseStatus: integer("response_status"),
     durationMs: integer("duration_ms"),
@@ -43,5 +45,8 @@ export const webhookDeliveries = pgTable(
     payload: jsonb("payload").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("webhook_deliveries_hook_idx").on(t.webhookId)],
+  (t) => [
+    index("webhook_deliveries_hook_idx").on(t.webhookId),
+    uniqueIndex("webhook_deliveries_hook_dedupe_idx").on(t.webhookId, t.dedupeKey),
+  ],
 );
