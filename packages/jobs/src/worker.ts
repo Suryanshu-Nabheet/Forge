@@ -9,6 +9,7 @@ import { repoGitDir } from "@forge/git";
 import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQuery, embeddingProviderKey, embeddingProviderModel, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
 import { diffCommits, revParse, catFileText, lsTree } from "@forge/git";
 import type { DiffFile, CodeChunk } from "@forge/shared";
+import { recoverBranchDeletion } from "./branch-deletion";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -334,6 +335,8 @@ async function dispatch(queue: string, payload: Record<string, unknown>, runId: 
       return runIntentPlan(payload as { repoId: number; intentId: number }, runId);
     case "preview_build":
       return runPreviewBuild(payload as { repoId: number; prId: number; commitSha: string; branch: string }, runId);
+    case "branch_delete_reconcile":
+      return recoverBranchDeletion(payload);
     default:
       throw new Error(`unknown queue: ${queue}`);
   }

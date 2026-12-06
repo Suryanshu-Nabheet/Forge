@@ -32,7 +32,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Deduplicate outbound push webhook deliveries across post-receive retries.
 - [x] Recover branch metadata and queued jobs after process failure during locked post-receive work.
 - [x] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
-- [ ] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
+- [x] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 

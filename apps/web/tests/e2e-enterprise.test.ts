@@ -1383,6 +1383,63 @@ describe("branches page + deletion", () => {
     );
     expect(finalAuditCount.rows[0]?.count).toBe((deleteAuditCount.rows[0]?.count ?? 0) + 1);
 
+    // A queued recovery completes the same audit and activity work even if
+    // the caller never retries after a transient persistence failure.
+    const autoBranch = "auto-recover";
+    const repo = await db.query<{ id: number }>(
+      `SELECT id FROM repositories WHERE name = 'grep-repo'`,
+    );
+    expect(repo.rows).toHaveLength(1);
+    await git(["--git-dir", gitDir, "update-ref", `refs/heads/${autoBranch}`, olderSha]);
+    await db.query(
+      `INSERT INTO branches (repo_id, name, commit_sha) VALUES ($1, $2, $3)`,
+      [repo.rows[0]!.id, autoBranch, olderSha],
+    );
+    await db.query(`
+      CREATE FUNCTION fail_auto_branch_delete_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action = 'branch.delete' AND NEW.target_id = 'corp/grep-repo@auto-recover' THEN
+          RAISE EXCEPTION 'injected automatic recovery audit failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+    `);
+    await db.query("CREATE TRIGGER fail_auto_branch_delete_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION fail_auto_branch_delete_audit()");
+    try {
+      const failedAutoRecovery = await sfetch(`/api/corp/grep-repo/branches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", branch: autoBranch, expectedSha: olderSha }),
+      });
+      expect(failedAutoRecovery.status).toBe(503);
+      expect(await failedAutoRecovery.json()).toMatchObject({ retryable: true, recoveryQueued: true });
+    } finally {
+      await db.query("DROP TRIGGER IF EXISTS fail_auto_branch_delete_audit ON audit_log").catch(() => {});
+      await db.query("DROP FUNCTION IF EXISTS fail_auto_branch_delete_audit()").catch(() => {});
+    }
+
+    const recoveryJob = await db.query<{ id: number }>(
+      `SELECT id FROM job_queue WHERE queue = 'branch_delete_reconcile' AND payload->>'branch' = $1 ORDER BY id DESC LIMIT 1`,
+      [autoBranch],
+    );
+    expect(recoveryJob.rows).toHaveLength(1);
+    await waitForJobStatus(recoveryJob.rows[0]!.id);
+    const autoBranchRow = await db.query(
+      `SELECT count(*)::int AS count FROM branches WHERE repo_id = $1 AND name = $2`,
+      [repo.rows[0]!.id, autoBranch],
+    );
+    expect((autoBranchRow.rows[0] as { count: number }).count).toBe(0);
+    const autoActivity = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM activities WHERE repo_id = $1 AND type = 'branch_deleted' AND data->>'branch' = $2`,
+      [repo.rows[0]!.id, autoBranch],
+    );
+    expect(autoActivity.rows[0]?.count).toBe(1);
+    const autoAudit = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM audit_log WHERE action = 'branch.delete' AND target_id = $1 AND data ? 'recoveryId'`,
+      [`corp/grep-repo@${autoBranch}`],
+    );
+    expect(autoAudit.rows[0]?.count).toBe(1);
+
     // Unknown branch 404s.
     const del404 = await sfetch(`/api/corp/grep-repo/branches`, {
       method: "POST",

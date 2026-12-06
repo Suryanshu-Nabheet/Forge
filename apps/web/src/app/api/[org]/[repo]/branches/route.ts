@@ -3,7 +3,9 @@
 
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
-import { db, withAdvisoryLock, repositories, branches, activities, auditLog, type DbSession } from "@forge/db";
+import { randomUUID } from "node:crypto";
+import { db, withAdvisoryLock, repositories, branches, type DbSession } from "@forge/db";
+import { findPendingBranchDeletionRecovery, recordBranchDeletion, scheduleBranchDeletionRecovery, type BranchDeletionRecovery } from "@forge/jobs";
 import { repoGitDir, revParse } from "@forge/git";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -13,43 +15,32 @@ const exec = promisify(execFile);
 
 async function persistBranchDeletion(
   database: DbSession,
-  repoId: number,
-  org: string,
-  repo: string,
-  branch: string,
-  user: { id: number; handle: string },
+  payload: BranchDeletionRecovery,
 ): Promise<boolean> {
   try {
-    await database.transaction(async (tx) => {
-      await tx.delete(branches).where(and(eq(branches.repoId, repoId), eq(branches.name, branch)));
-      await tx.insert(activities).values({
-        repoId,
-        userId: user.id,
-        type: "branch_deleted",
-        data: { branch },
-      });
-      // Branch deletion is destructive, so unlike best-effort audit events,
-      // its audit row must commit with the metadata cleanup.
-      await tx.insert(auditLog).values({
-        actorId: user.id,
-        actorHandle: user.handle,
-        action: "branch.delete",
-        targetType: "branch",
-        targetId: `${org}/${repo}@${branch}`,
-        data: {},
-      });
-    });
+    await recordBranchDeletion(database, payload);
     return true;
   } catch (error) {
-    console.error("[branch-delete] failed to persist deletion", { repo: `${org}/${repo}`, branch, error });
+    console.error("[branch-delete] failed to persist deletion", { repo: `${payload.org}/${payload.repo}`, branch: payload.branch, error });
     return false;
   }
 }
 
 function retryablePersistenceFailure() {
   return NextResponse.json({
-    error: "branch was deleted in Git, but metadata could not be saved; retry the same deletion to finish cleanup",
+    error: "branch was deleted in Git, but metadata could not be saved; automatic recovery is queued",
     retryable: true,
+    recoveryQueued: true,
+  }, { status: 503, headers: { "Retry-After": "1" } });
+}
+
+function recoverySchedulingFailure(branchAlreadyMissing: boolean) {
+  return NextResponse.json({
+    error: branchAlreadyMissing
+      ? "branch metadata could not be saved or recovery scheduled; retry the same deletion"
+      : "branch was not deleted because automatic recovery could not be scheduled; retry",
+    retryable: true,
+    recoveryQueued: false,
   }, { status: 503, headers: { "Retry-After": "1" } });
 }
 
@@ -120,7 +111,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       if (indexedBranch?.commitSha !== expectedSha) {
         return NextResponse.json({ error: "branch not found" }, { status: 404 });
       }
-      if (!await persistBranchDeletion(database, r.repoId, org, repo, branch, user)) return retryablePersistenceFailure();
+      let recoveryId = await findPendingBranchDeletionRecovery(database, r.repoId, branch, expectedSha);
+      if (!recoveryId) {
+        recoveryId = randomUUID();
+        try {
+          await scheduleBranchDeletionRecovery(database, {
+            repoId: r.repoId, org, repo, branch, expectedSha,
+            actorId: user.id, actorHandle: user.handle, recoveryId,
+          });
+        } catch (error) {
+          console.error("[branch-delete] failed to schedule recovery", { repo: `${org}/${repo}`, branch, error });
+          return recoverySchedulingFailure(true);
+        }
+      }
+      const recovery = { repoId: r.repoId, org, repo, branch, expectedSha, actorId: user.id, actorHandle: user.handle, recoveryId };
+      if (!await persistBranchDeletion(database, recovery)) return retryablePersistenceFailure();
       return NextResponse.json({ ok: true, recovered: true });
     }
     if (currentSha !== expectedSha) {
@@ -128,6 +133,26 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
         error: "branch tip changed; review the latest commit and confirm deletion again",
         currentSha,
       }, { status: 409 });
+    }
+
+    const recovery: BranchDeletionRecovery = {
+      repoId: r.repoId,
+      org,
+      repo,
+      branch,
+      expectedSha,
+      actorId: user.id,
+      actorHandle: user.handle,
+      recoveryId: randomUUID(),
+    };
+    try {
+      // Write the durable recovery marker before the destructive Git update.
+      // The worker takes this same branch lock and cannot inspect the ref until
+      // this request either finishes metadata persistence or releases the lock.
+      await scheduleBranchDeletionRecovery(database, recovery);
+    } catch (error) {
+      console.error("[branch-delete] failed to schedule recovery", { repo: `${org}/${repo}`, branch, error });
+      return recoverySchedulingFailure(false);
     }
 
     try {
@@ -146,7 +171,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       return NextResponse.json({ error: "ref deletion failed" }, { status: 500 });
     }
 
-    if (!await persistBranchDeletion(database, r.repoId, org, repo, branch, user)) return retryablePersistenceFailure();
+    if (!await persistBranchDeletion(database, recovery)) return retryablePersistenceFailure();
 
     return NextResponse.json({ ok: true });
   });
