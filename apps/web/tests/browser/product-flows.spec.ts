@@ -81,9 +81,35 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByLabel("HTTPS clone URL")).toHaveValue(new RegExp(`/git/${org}/${repo}\\.git$`));
     await page.locator(".code-menu > summary").click();
     await page.getByRole("button", { name: "Find file" }).click();
-    await page.getByRole("searchbox", { name: "Search repository files" }).fill("src");
+    const fileSearch = page.getByRole("combobox", { name: "Search repository files" });
+    await fileSearch.fill("src");
     const folderResult = page.getByRole("option", { name: "Folder src" });
     await expect(folderResult).toBeVisible();
+    await expect(fileSearch).toHaveAttribute("aria-autocomplete", "list");
+    await expect(fileSearch).toHaveAttribute("aria-expanded", "true");
+    await expect(fileSearch).toHaveAttribute("aria-controls", "file-finder-results");
+    await expect(folderResult).toHaveAttribute("tabindex", "-1");
+    await expect(page.getByRole("listbox", { name: "Matching files and folders" }).locator("p")).toHaveCount(0);
+    const activeDescendantId = await fileSearch.getAttribute("aria-activedescendant");
+    if (!activeDescendantId) throw new Error("The active file result must be exposed through aria-activedescendant.");
+    const activeOption = page.locator(`#${activeDescendantId}`);
+    await expect(activeOption).toHaveAttribute("role", "option");
+    await expect(activeOption).toHaveAttribute("aria-selected", "true");
+    const closeFileFinder = page.getByRole("button", { name: "Close file search" });
+    await fileSearch.press("Tab");
+    await expect(closeFileFinder).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(fileSearch).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(closeFileFinder).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(fileSearch).toBeFocused();
+    await fileSearch.press("ArrowDown");
+    const selectedOption = page.getByRole("option", { selected: true });
+    await expect(selectedOption).toHaveCount(1);
+    const selectedOptionId = await selectedOption.getAttribute("id");
+    if (!selectedOptionId) throw new Error("The selected file result must have an id for aria-activedescendant.");
+    await expect(fileSearch).toHaveAttribute("aria-activedescendant", selectedOptionId);
     await expectClientRouteTransition(
       page,
       folderResult,

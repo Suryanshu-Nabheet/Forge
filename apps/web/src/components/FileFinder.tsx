@@ -25,6 +25,10 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
   const [state, setState] = useState<SearchState>("idle");
   const [activeIndex, setActiveIndex] = useState(0);
 
+  useEffect(() => {
+    document.getElementById(`file-finder-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
   const close = () => {
     setOpen(false);
     setQuery("");
@@ -113,13 +117,15 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
       return;
     }
     if (event.key !== "Tab") return;
-    const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>("input:not([disabled]), button:not([disabled])") ?? [])];
+    const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>("input:not([disabled]), button:not([disabled])") ?? [])]
+      .filter((element) => !element.closest("[hidden]") && element.getClientRects().length > 0);
     const first = focusable[0];
     const last = focusable.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
+    const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
+    if (event.shiftKey && activeIndex <= 0) {
       event.preventDefault();
       last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && (activeIndex === focusable.length - 1 || activeIndex === -1)) {
       event.preventDefault();
       first?.focus();
     }
@@ -148,12 +154,16 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
               <Search size={17} aria-hidden="true" />
               <input
                 ref={inputRef}
-                type="search"
+                type="text"
+                inputMode="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onInputKeyDown}
                 placeholder="Search files and folders…"
                 aria-label="Search repository files"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={query.trim().length > 0 && (state === "loading" || (state === "ready" && entries.length > 0))}
                 aria-controls="file-finder-results"
                 aria-activedescendant={entries.length > 0 ? `file-finder-option-${activeIndex}` : undefined}
                 autoComplete="off"
@@ -162,27 +172,30 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
               <button type="button" className="file-finder-escape" onClick={close} aria-label="Close file search">Esc</button>
             </div>
 
-            <div id="file-finder-results" className="file-finder-results" role="listbox" aria-label="Matching files and folders" aria-busy={state === "loading"}>
-              {!query.trim() && <p className="file-finder-hint">Type a file or folder name. Press ↑ or ↓ to move, then Enter to open.</p>}
+            <div className="file-finder-results">
+              {!query.trim() && <p className="file-finder-hint" role="status">Type a file or folder name. Press ↑ or ↓ to move, then Enter to open.</p>}
               {state === "loading" && <p className="file-finder-hint" role="status">Searching this branch…</p>}
               {state === "error" && <p className="file-finder-hint is-error" role="alert">Could not search files. Try again.</p>}
               {state === "ready" && entries.length === 0 && <p className="file-finder-hint" role="status">No files or folders match “{query.trim()}”.</p>}
-              {entries.map((entry, index) => (
-                <Link
-                  id={`file-finder-option-${index}`}
-                  key={`${entry.type}:${entry.path}`}
-                  href={`/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(entry.path)}`}
-                  prefetch={false}
-                  className={`file-finder-result${index === activeIndex ? " is-active" : ""}`}
-                  role="option"
-                  aria-selected={index === activeIndex}
-                  aria-label={`${entry.type === "tree" ? "Folder" : "File"} ${entry.path}`}
-                  onMouseEnter={() => setActiveIndex(index)}
-                >
-                  {entry.type === "tree" ? <Folder size={16} aria-hidden="true" className="tree-icon is-folder" /> : iconForPath(entry.path)}
-                  <span>{entry.path}{entry.type === "tree" ? "/" : ""}</span>
-                </Link>
-              ))}
+              <div id="file-finder-results" role="listbox" aria-label="Matching files and folders" aria-busy={state === "loading"}>
+                {entries.map((entry, index) => (
+                  <Link
+                    id={`file-finder-option-${index}`}
+                    key={`${entry.type}:${entry.path}`}
+                    href={`/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(entry.path)}`}
+                    prefetch={false}
+                    className={`file-finder-result${index === activeIndex ? " is-active" : ""}`}
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    aria-label={`${entry.type === "tree" ? "Folder" : "File"} ${entry.path}`}
+                    tabIndex={-1}
+                    onMouseEnter={() => setActiveIndex(index)}
+                  >
+                    {entry.type === "tree" ? <Folder size={16} aria-hidden="true" className="tree-icon is-folder" /> : iconForPath(entry.path)}
+                    <span>{entry.path}{entry.type === "tree" ? "/" : ""}</span>
+                  </Link>
+                ))}
+              </div>
               {truncated && <p className="file-finder-hint">Showing the first {entries.length} matches. Add more letters to narrow the search.</p>}
             </div>
             <footer className="file-finder-footer"><span>Searching <code>{branch}</code></span><span><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open</span></footer>
