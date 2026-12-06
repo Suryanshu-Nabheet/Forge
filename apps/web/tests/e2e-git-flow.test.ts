@@ -297,7 +297,7 @@ describe("git over HTTP", () => {
     expect(prHtml).toContain("no live start script");
   }, 210_000);
 
-  it("repairs intent links on a repeated hook without repeating checks", async () => {
+  it("repairs intent links on a duplicate push callback without duplicating PRs or checks", async () => {
     const pr = await db.query<{ id: number; number: number }>(
       `SELECT id, number FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
     );
@@ -311,10 +311,19 @@ describe("git over HTTP", () => {
     expect(intent.rows).toHaveLength(1);
     expect(branch.rows).toHaveLength(1);
 
+    const linksBefore = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM intent_links WHERE intent_id = $1`, [intent.rows[0]!.id],
+    );
+    const pullRequestCountBefore = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pull_requests WHERE head_branch = 'i1-health'`,
+    );
     await db.query(`UPDATE intents SET linked_pr_id = NULL, status = 'open' WHERE id = $1`, [intent.rows[0]!.id]);
     await db.query(`DELETE FROM intent_links WHERE intent_id = $1 AND kind = 'pr'`, [intent.rows[0]!.id]);
     const jobsBefore = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM job_queue WHERE queue IN ('pr_review', 'preview_build', 'semantic_index')`,
+    );
+    const openPrEventsBefore = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM activities WHERE type = 'pr_opened' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
     );
 
     const retry = await fetch(`${BASE}/internal/hooks/post-receive`, {
@@ -323,7 +332,9 @@ describe("git over HTTP", () => {
       body: JSON.stringify({
         org: "acme2",
         repo: "fresh",
-        updates: [{ old: branch.rows[0]!.commit_sha, new: branch.rows[0]!.commit_sha, ref: "refs/heads/i1-health" }],
+        // Replay the original branch-creation callback after its effects have
+        // committed. The live ref and database already point to this commit.
+        updates: [{ old: "0".repeat(40), new: branch.rows[0]!.commit_sha, ref: "refs/heads/i1-health" }],
       }),
     });
     expect(retry.status).toBe(200);
@@ -345,6 +356,22 @@ describe("git over HTTP", () => {
       `SELECT count(*)::int AS n FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
     );
     expect(openPrs.rows[0]!.n).toBe(1);
+    const pullRequestCountAfter = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pull_requests WHERE head_branch = 'i1-health'`,
+    );
+    expect(pullRequestCountAfter.rows).toEqual(pullRequestCountBefore.rows);
+    const linksAfter = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM intent_links WHERE intent_id = $1`, [intent.rows[0]!.id],
+    );
+    expect(linksAfter.rows).toEqual(linksBefore.rows);
+    const openPrEventsAfter = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM activities WHERE type = 'pr_opened' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    expect(openPrEventsAfter.rows).toEqual(openPrEventsBefore.rows);
+    const branchAfter = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    expect(branchAfter.rows).toEqual([{ commit_sha: branch.rows[0]!.commit_sha }]);
   });
 
   it("keeps branch and pull request tips current when an older push callback arrives late", async () => {
