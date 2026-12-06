@@ -215,5 +215,5 @@ function isBaseBranchPushConflict(error: unknown): boolean {
   const output = [details.message, details.stderr]
     .filter((value): value is string => typeof value === "string")
     .join("\n");
-  return /non-fast-forward|fetch first|stale info|failed to update ref/i.test(output);
+  return /non-fast-forward|fetch first|stale info|failed to update ref|cannot lock ref|incorrect old value provided/i.test(output);
 }

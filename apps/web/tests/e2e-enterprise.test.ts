@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, rm, access } from "node:fs/promises";
+import { mkdtemp, rm, access, copyFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
@@ -78,6 +78,41 @@ async function waitForJobStatus(jobId: number, timeoutMs = 30_000): Promise<void
 
 async function git(args: string[], opts?: { cwd?: string }) {
   return exec("git", args, { cwd: opts?.cwd });
+}
+
+async function installBaseAdvanceRace(gitDir: string, oldSha: string, newSha: string): Promise<string> {
+  const hookPath = path.join(gitDir, "hooks", "pre-receive");
+  const originalHookPath = path.join(gitDir, "hooks", "pre-receive-forge-original");
+  const markerPath = path.join(gitDir, "hooks", "advance-main-once");
+  await copyFile(hookPath, originalHookPath);
+  await writeFile(markerPath, `${oldSha} ${newSha}\n`, { mode: 0o600 });
+  await writeFile(hookPath, [
+    "#!/bin/sh",
+    'updates="$(mktemp)"',
+    'cat > "$updates"',
+    `${shellQuote(originalHookPath)} < "$updates"`,
+    "hook_status=$?",
+    'if [ "$hook_status" -ne 0 ]; then rm -f "$updates"; exit "$hook_status"; fi',
+    `if [ -f ${shellQuote(markerPath)} ]; then`,
+    `  read expected advance < ${shellQuote(markerPath)}`,
+    '  while read old new ref; do',
+    '    if [ "$ref" = "refs/heads/main" ] && [ "$old" = "$expected" ]; then',
+    "      unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY",
+    `      git --git-dir=${shellQuote(gitDir)} update-ref refs/heads/main "$advance" "$old" || exit 1`,
+    `      rm -f ${shellQuote(markerPath)}`,
+    "      break",
+    "    fi",
+    '  done < "$updates"',
+    "fi",
+    'rm -f "$updates"',
+    "exit 0",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return markerPath;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 beforeAll(async () => {
@@ -274,6 +309,35 @@ describe("rebase merge strategy", () => {
     expect(approve.ok).toBe(true);
 
     const mergeUrl = `/corp/widget/pulls/${prBody.number}/merge`;
+    const gitDir = path.join(DATA, "repos", "corp", "widget.git");
+    const baseSha = (await git(["--git-dir", gitDir, "rev-parse", "refs/heads/main"])).stdout.trim();
+    const baseTree = (await git(["--git-dir", gitDir, "rev-parse", `${baseSha}^{tree}`])).stdout.trim();
+    const externalBaseSha = (await git([
+      "--git-dir", gitDir,
+      "-c", "user.name=External Base Update",
+      "-c", "user.email=external-base@corp.dev",
+      "commit-tree", baseTree, "-p", baseSha, "-m", "Advance base branch externally",
+    ])).stdout.trim();
+    const raceMarker = await installBaseAdvanceRace(gitDir, baseSha, externalBaseSha);
+
+    const racedMerge = await sfetch(mergeUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strategy: "rebase" }),
+    });
+    const racedMergeBody = await racedMerge.json() as { error?: string };
+    expect(racedMerge.status, racedMergeBody.error).toBe(409);
+    expect(racedMergeBody).toMatchObject({
+      error: "The base branch advanced during this merge. Refresh the pull request, check for conflicts, and try again.",
+    });
+    await expect(access(raceMarker)).rejects.toThrow();
+    expect((await git(["--git-dir", gitDir, "rev-parse", "refs/heads/main"])).stdout.trim()).toBe(externalBaseSha);
+    const prAfterConflict = await db.query<{ status: string }>(
+      `SELECT status FROM pull_requests WHERE repo_id = (SELECT id FROM repositories WHERE name = 'widget') AND number = $1`,
+      [prBody.number],
+    );
+    expect(prAfterConflict.rows[0]?.status).toBe("open");
+
     const mergeRequests = await Promise.all([0, 1].map(() => sfetch(mergeUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -303,8 +367,9 @@ describe("rebase merge strategy", () => {
     expect((row.rows[0] as { merged_commit_sha: string }).merged_commit_sha).toMatch(/^[0-9a-f]{40}$/);
 
     // main advanced to the rebased head
-    const mainSha = (await git(["--git-dir", path.join(DATA, "repos", "corp", "widget.git"), "rev-parse", "main"])).stdout.trim();
+    const mainSha = (await git(["--git-dir", gitDir, "rev-parse", "main"])).stdout.trim();
     expect(mainSha).toBe(merged.merged);
+    await git(["--git-dir", gitDir, "merge-base", "--is-ancestor", externalBaseSha, merged.merged!]);
     const mergeActivities = await db.query<{ count: number }>(`
       SELECT count(*)::int AS count FROM activities
       WHERE repo_id = (SELECT id FROM repositories WHERE name = 'widget')
