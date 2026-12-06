@@ -237,9 +237,24 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".intent-detail-author")).toContainText("Opened by");
     await expect(page.locator(".intent-detail-author")).toContainText("Browser Owner");
     await page.getByLabel("Write a comment").fill("Browser issue discussion comment.");
+    const issueCommentResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/issues/1/comments`),
+    );
     await page.getByRole("button", { name: "Comment", exact: true }).click();
+    const issueCommentResult = await issueCommentResponse;
+    expect(issueCommentResult.ok()).toBe(true);
+    expect(await issueCommentResult.json()).toMatchObject({
+      ok: true,
+      comment: {
+        body: "Browser issue discussion comment.",
+        inReplyTo: null,
+        authorHandle: owner.handle,
+        authorName: owner.name,
+      },
+    });
     const issueComment = page.locator(".intent-comment").filter({ hasText: "Browser issue discussion comment." });
     await expect(issueComment).toBeVisible();
+    await expect(page.getByRole("region", { name: "Discussion" }).getByText("1 comment")).toHaveAttribute("aria-live", "polite");
     await issueComment.getByRole("button", { name: "Reply" }).click();
     await page.getByLabel("Write a reply").fill("Browser issue discussion reply.");
     await page.getByRole("button", { name: "Post reply" }).click();
@@ -382,8 +397,15 @@ test.describe("Forge browser product flows", () => {
       response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/pulls/1/approvals`),
     );
     await reviewerPage.getByRole("button", { name: "Approve" }).click();
-    expect((await approvalResponse).ok()).toBe(true);
+    const approved = await approvalResponse;
+    expect(approved.ok()).toBe(true);
+    expect(await approved.json()).toMatchObject({
+      ok: true,
+      state: "approved",
+      approval: { state: "approved", by: reviewer.name, handle: reviewer.handle },
+    });
     await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
+    await expect(reviewerPage.getByRole("status")).toHaveText("Your review was recorded as approved.");
 
     await expect(page.getByRole("region", { name: "Pull request checks" })).toBeVisible();
     const buildLogs = page.locator("details.live-logs");
@@ -484,10 +506,18 @@ test.describe("Forge browser product flows", () => {
     await expect(mobileSearch).toBeVisible();
     const mobileSearchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(mobileSearchWidth.document, `dashboard overflow at ${mobileSearchWidth.viewport}px`).toBeLessThanOrEqual(mobileSearchWidth.viewport + 1);
-    await mobileSearch.click();
+    await page.keyboard.press("Control+k");
     const mobilePalette = page.getByPlaceholder(/Jump to/);
     await expect(mobilePalette).toBeFocused();
-    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+    const paletteDialog = page.getByRole("dialog", { name: "Command palette" });
+    await expect(paletteDialog).toBeVisible();
+    const dialogBounds = await paletteDialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, clientWidth: element.clientWidth, scrollWidth: element.scrollWidth };
+    });
+    expect(dialogBounds.left).toBeGreaterThanOrEqual(0);
+    expect(dialogBounds.right).toBeLessThanOrEqual(320);
+    expect(dialogBounds.scrollWidth, "command palette should not scroll horizontally on mobile").toBeLessThanOrEqual(dialogBounds.clientWidth + 1);
     await expect(page.getByRole("listbox", { name: "Command results" })).toBeVisible();
     await expect(mobilePalette).toHaveAttribute("placeholder", /issues/);
     const commandResults = page.getByRole("listbox", { name: "Command results" });
@@ -513,16 +543,30 @@ test.describe("Forge browser product flows", () => {
     await expect(mobilePalette).not.toHaveAttribute("aria-activedescendant");
     await mobilePalette.fill("");
     const shortcutsButton = page.getByRole("button", { name: "Keyboard shortcuts" });
-    await shortcutsButton.click();
+    await page.keyboard.press("Tab");
+    await expect(shortcutsButton).toBeFocused();
+    await page.keyboard.press("Enter");
     const shortcutHelp = page.getByRole("region", { name: "Keyboard shortcuts" });
     await expect(shortcutHelp).toContainText("Open command palette");
     await expect(shortcutHelp).toContainText("Find a file in a repository");
     await expect(shortcutHelp).toContainText("Submit a review comment");
     await expect(shortcutsButton).toHaveAttribute("aria-expanded", "true");
-    await shortcutsButton.click();
+    const helpWidth = await shortcutHelp.evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
+    expect(helpWidth.scroll, "keyboard help should fit without horizontal scrolling on mobile").toBeLessThanOrEqual(helpWidth.client + 1);
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(shortcutsButton).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(shortcutsButton).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(mobilePalette).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(mobileSearch).toBeFocused();
+    await expect(accountMenu).toBeFocused();
 
     await page.evaluate(() => {
       const editable = document.createElement("div");
@@ -672,7 +716,7 @@ async function expectClientRouteTransition(
   await page.evaluate(() => {
     document.documentElement.dataset.forgeRepoProgressSeen = "false";
     const observer = new MutationObserver(() => {
-      if (!document.querySelector('.repo-navigation-progress[aria-label="Loading repository"]')) return;
+      if (!document.querySelector('.repo-navigation-progress[aria-label="Loading repository"]:not([hidden])')) return;
       document.documentElement.dataset.forgeRepoProgressSeen = "true";
       observer.disconnect();
     });
@@ -684,6 +728,7 @@ async function expectClientRouteTransition(
     await link.click();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen)).toBe("true");
     await verifyDestination();
+    await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
     expect(documentNavigations).toBe(0);
     expect(rscRequests).toBeGreaterThan(0);
   } finally {

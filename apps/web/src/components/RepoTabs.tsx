@@ -62,13 +62,30 @@ export function RepoTabs({ org, repo, openCounts }: {
     return () => window.removeEventListener("forge:repo-issue-count-changed", onIssueCountChanged);
   }, [org, repo]);
   useEffect(() => {
+    const key = `forge:pending-issue-count:${pathname}`;
+    let expectedCount: number;
+    try {
+      const stored = window.sessionStorage.getItem(key);
+      if (stored === null) return;
+      expectedCount = Number(stored);
+      window.sessionStorage.removeItem(key);
+    } catch {
+      return;
+    }
+    if (!Number.isInteger(expectedCount) || expectedCount < 0) return;
+    const nextCounts = { ...countsRef.current, issues: Math.max(countsRef.current.issues, expectedCount) };
+    countsRef.current = nextCounts;
+    setCounts(nextCounts);
+    setAnnouncement(`Open issue count is now ${nextCounts.issues}.`);
+  }, [pathname]);
+  useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
     router.refresh();
   }, [pathname, router]);
   const base = "/" + org + "/" + repo;
   return (
-    <nav aria-label="Repository navigation" className="repo-tabs">
+    <nav aria-label="Repository navigation" className="repo-tabs" data-issue-count={counts.issues}>
       <span className="sr-only repo-tab-count-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>
       {tabs.map(({ slug, label, Icon }) => {
         const href = slug ? base + "/" + slug : base;

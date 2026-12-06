@@ -69,6 +69,7 @@ body {
   overflow: hidden;
   pointer-events: none;
 }
+.repo-navigation-progress[hidden] { display: none !important; }
 .repo-navigation-progress-bar {
   display: block;
   width: 35%;

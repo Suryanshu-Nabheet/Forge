@@ -75,7 +75,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       kind: "human",
       authorId: user.id,
     })
-    .returning({ id: reviewComments.id });
+    .returning({ id: reviewComments.id, createdAt: reviewComments.createdAt });
 
   await db.insert(activities).values({
     repoId: r.repoId,
@@ -84,6 +84,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     data: { title: intent.title, number: num },
   });
 
-  return NextResponse.json({ ok: true, id: row!.id });
+  return NextResponse.json({
+    ok: true,
+    comment: {
+      id: row!.id,
+      body: text,
+      inReplyTo: body.inReplyTo ?? null,
+      authorHandle: user.handle,
+      authorName: user.name,
+      createdAt: row!.createdAt.toISOString(),
+    },
+  });
 }
 

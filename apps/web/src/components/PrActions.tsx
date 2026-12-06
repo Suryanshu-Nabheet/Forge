@@ -8,19 +8,39 @@ import { useRouter } from "next/navigation";
 export function PrActions({ org, repo, number, status, approvals }: {
   org: string; repo: string; number: number;
   status: "open" | "merged" | "closed";
-  approvals: Array<{ state: string; by: string }>;
+  approvals: Array<{ state: string; by: string; handle: string }>;
 }) {
   const router = useRouter();
   const [strategy, setStrategy] = useState<"merge" | "squash" | "rebase">("squash");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reviewAnnouncement, setReviewAnnouncement] = useState("");
   const [comment, setComment] = useState("");
   const [showComment, setShowComment] = useState(false);
   const [interactive, setInteractive] = useState(false);
   const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: "open" | "merged" | "closed" } | null>(null);
+  const [optimisticApproval, setOptimisticApproval] = useState<{
+    number: number;
+    handle: string;
+    approval: typeof approvals[number] | null;
+  } | null>(null);
   const currentStatus = optimisticStatus?.number === number ? optimisticStatus.status : status;
+  const currentApprovals = optimisticApproval?.number === number
+    ? [
+        ...approvals.filter((approval) => approval.handle !== optimisticApproval.handle),
+        ...(optimisticApproval.approval ? [optimisticApproval.approval] : []),
+      ]
+    : approvals;
 
   useEffect(() => setInteractive(true), []);
+  useEffect(() => {
+    if (!optimisticApproval || optimisticApproval.number !== number) return;
+    const serverApproval = approvals.find((approval) => approval.handle === optimisticApproval.handle);
+    const reconciled = optimisticApproval.approval
+      ? serverApproval?.state === optimisticApproval.approval.state
+      : serverApproval === undefined;
+    if (reconciled) setOptimisticApproval(null);
+  }, [approvals, number, optimisticApproval]);
 
   function publishStatus(next: "open" | "merged" | "closed") {
     setOptimisticStatus({ number, status: next });
@@ -75,7 +95,17 @@ export function PrActions({ org, repo, number, status, approvals }: {
   async function review(state: "approved" | "changes_requested" | "revoke") {
     setBusy(`review-${state}`); setError(null);
     try {
-      await post(`/api/${org}/${repo}/pulls/${number}/approvals`, { state });
+      const result = await post(`/api/${org}/${repo}/pulls/${number}/approvals`, { state }) as {
+        approval: { state: "approved" | "changes_requested" | "revoke"; by: string; handle: string };
+      };
+      setOptimisticApproval({
+        number,
+        handle: result.approval.handle,
+        approval: state === "revoke" ? null : result.approval,
+      });
+      setReviewAnnouncement(state === "revoke"
+        ? "Your review was removed."
+        : `Your review was recorded as ${state === "approved" ? "approved" : "changes requested"}.`);
       router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
@@ -85,13 +115,14 @@ export function PrActions({ org, repo, number, status, approvals }: {
 
   return (
     <div className="card p-4 space-y-3" data-pr-actions-ready={interactive ? "true" : "false"}>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{reviewAnnouncement}</div>
       {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
 
-      {approvals.length > 0 && (
+      {currentApprovals.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {approvals.map((a, i) => (
+          {currentApprovals.map((a) => (
             <span
-              key={i}
+              key={a.handle}
               className={`text-xs border rounded-full px-2 py-0.5 ${
                 a.state === "approved"
                   ? "border-[var(--green)] text-[var(--green)]"

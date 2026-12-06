@@ -209,17 +209,23 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
 
   const keepFocusInDialog = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Tab") return;
-    const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+    const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
       'input:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-    );
-    if (!focusable?.length) { e.preventDefault(); return; }
+    ) ?? []).filter((element) => !element.closest("[hidden]") && element.getClientRects().length > 0);
+    if (!focusable.length) { e.preventDefault(); return; }
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     const active = document.activeElement;
-    if (e.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
+    const activeIndex = focusable.indexOf(active as HTMLElement);
+    if (e.shiftKey && activeIndex <= 0) {
       e.preventDefault();
       last.focus();
-    } else if (!e.shiftKey && (active === last || !dialogRef.current?.contains(active))) {
+    } else if (!e.shiftKey && activeIndex === 0 && focusable[1]) {
+      // Search inputs can expose a browser-native clear control as the next
+      // tab stop. Keep the documented palette order consistent across browsers.
+      e.preventDefault();
+      focusable[1].focus();
+    } else if (!e.shiftKey && (activeIndex === focusable.length - 1 || activeIndex === -1)) {
       e.preventDefault();
       first.focus();
     }

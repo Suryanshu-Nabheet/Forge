@@ -26,6 +26,7 @@ export default function NewIntentPage() {
     if (!title.trim() || busy) return;
     setBusy(true);
     setError(null);
+    let navigating = false;
     try {
       const res = await fetch(`/api/${orgSlug}/${repoName}/issues`, {
         method: "POST",
@@ -35,14 +36,21 @@ export default function NewIntentPage() {
       const data = await res.json().catch(() => ({})) as { number?: number; error?: string };
       if (!res.ok) throw new Error(data.error ?? `Could not create this ${kind} (${res.status}).`);
       if (!Number.isInteger(data.number)) throw new Error("Forge created the item but did not return its number. Reload the issue list to find it.");
-      window.dispatchEvent(new CustomEvent("forge:repo-issue-count-changed", {
-        detail: { org: orgSlug, repo: repoName, delta: 1 },
-      }));
-      router.push(`/${orgSlug}/${repoName}/issues/${data.number}`);
+      // Keep the outgoing form from interrupting navigation; RepoTabs applies
+      // this count change after the destination route has committed.
+      navigating = true;
+      const destination = `/${orgSlug}/${repoName}/issues/${data.number}`;
+      const currentCount = Number(document.querySelector<HTMLElement>(".repo-tabs")?.dataset.issueCount ?? "0");
+      try {
+        sessionStorage.setItem(`forge:pending-issue-count:${destination}`, String(currentCount + 1));
+      } catch {
+        // Navigation still succeeds when browser storage is unavailable.
+      }
+      router.push(destination);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create this item. Check your connection and try again.");
     } finally {
-      setBusy(false);
+      if (!navigating) setBusy(false);
     }
   }
 

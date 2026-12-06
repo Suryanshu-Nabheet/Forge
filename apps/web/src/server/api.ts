@@ -379,9 +379,9 @@ export async function prComments(prId: number) {
     .orderBy(reviewComments.id);
 }
 
-export async function listApprovals(prId: number): Promise<Array<{ state: string; by: string }>> {
+export async function listApprovals(prId: number): Promise<Array<{ state: string; by: string; handle: string }>> {
   return db
-    .select({ state: prApprovals.state, by: users.name })
+    .select({ state: prApprovals.state, by: users.name, handle: users.handle })
     .from(prApprovals)
     .innerJoin(users, eq(users.id, prApprovals.userId))
     .where(eq(prApprovals.prId, prId))

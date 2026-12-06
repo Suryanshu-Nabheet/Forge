@@ -17,15 +17,27 @@ export interface IntentComment {
 export function IntentDiscussion({ org, repo, number, initial, canComment, signInHref }: {
   org: string; repo: string; number: number; initial: IntentComment[]; canComment: boolean; signInHref?: string;
 }) {
-  const topLevel = initial.filter((comment) => comment.inReplyTo === null);
-  const replies = (id: number) => initial.filter((comment) => comment.inReplyTo === id);
+  const issueKey = `${org}/${repo}#${number}`;
+  const [postedComments, setPostedComments] = useState<{ issueKey: string; comments: IntentComment[] } | null>(null);
+  const localComments = postedComments?.issueKey === issueKey ? postedComments.comments : [];
+  const initialIds = new Set(initial.map((comment) => comment.id));
+  const comments = initial.concat(localComments.filter((comment) => !initialIds.has(comment.id)));
+  const topLevel = comments.filter((comment) => comment.inReplyTo === null);
+  const replies = (id: number) => comments.filter((comment) => comment.inReplyTo === id);
+  const onPosted = (comment: IntentComment) => {
+    setPostedComments((current) => {
+      const existing = current?.issueKey === issueKey ? current.comments : [];
+      if (initialIds.has(comment.id) || existing.some((item) => item.id === comment.id)) return current;
+      return { issueKey, comments: [...existing, comment] };
+    });
+  };
 
   return (
     <section className="intent-discussion" aria-labelledby="intent-discussion-heading">
       <header className="intent-discussion-heading">
         <div className="intent-discussion-heading-icon"><MessageCircle size={16} aria-hidden="true" /></div>
         <h2 id="intent-discussion-heading">Discussion</h2>
-        <span>{initial.length} {initial.length === 1 ? "comment" : "comments"}</span>
+        <span aria-live="polite" aria-atomic="true">{comments.length} {comments.length === 1 ? "comment" : "comments"}</span>
       </header>
 
       {topLevel.length === 0 ? (
@@ -46,13 +58,13 @@ export function IntentDiscussion({ org, repo, number, initial, canComment, signI
                   ))}
                 </div>
               )}
-              {canComment && <IntentCommentComposer org={org} repo={repo} number={number} inReplyTo={comment.id} />}
+              {canComment && <IntentCommentComposer org={org} repo={repo} number={number} inReplyTo={comment.id} onPosted={onPosted} />}
             </article>
           ))}
         </div>
       )}
 
-      {canComment ? <IntentCommentComposer org={org} repo={repo} number={number} /> : (
+      {canComment ? <IntentCommentComposer org={org} repo={repo} number={number} onPosted={onPosted} /> : (
         <div className="intent-discussion-permission">
           <MessageCircle size={15} aria-hidden="true" />
           <p>You need repository write access to join this discussion.</p>
@@ -81,8 +93,8 @@ function CommentHeader({ comment, isReply = false }: { comment: IntentComment; i
   );
 }
 
-function IntentCommentComposer({ org, repo, number, inReplyTo }: {
-  org: string; repo: string; number: number; inReplyTo?: number;
+function IntentCommentComposer({ org, repo, number, inReplyTo, onPosted }: {
+  org: string; repo: string; number: number; inReplyTo?: number; onPosted: (comment: IntentComment) => void;
 }) {
   const router = useRouter();
   const [text, setText] = useState("");
@@ -104,8 +116,10 @@ function IntentCommentComposer({ org, repo, number, inReplyTo }: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ body: text.trim(), ...(reply ? { inReplyTo } : {}) }),
       });
-      const data = await res.json().catch(() => ({})) as { error?: string };
+      const data = await res.json().catch(() => ({})) as { error?: string; comment?: IntentComment };
       if (!res.ok) throw new Error(data.error ?? `Could not post comment (${res.status}).`);
+      if (!data.comment) throw new Error("The comment was saved, but the server did not return it. Refresh the page to see it.");
+      onPosted(data.comment);
       setText("");
       if (reply) setOpen(false);
       router.refresh();

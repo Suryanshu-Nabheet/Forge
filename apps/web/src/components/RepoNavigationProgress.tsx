@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
 export function RepoNavigationProgress({ org, repo }: { org: string; repo: string }) {
@@ -8,21 +8,33 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
   const searchParams = useSearchParams();
   const routeKey = `${pathname}?${searchParams.toString()}`;
   const previousRoute = useRef(routeKey);
-  const [pending, setPending] = useState(false);
+  const progressRef = useRef<HTMLDivElement>(null);
+  const pendingRef = useRef(false);
+  const timeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (previousRoute.current === routeKey) return;
     previousRoute.current = routeKey;
-    setPending(false);
+    pendingRef.current = false;
+    if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+    timeoutRef.current = null;
+    progressRef.current?.setAttribute("hidden", "");
+    progressRef.current?.setAttribute("aria-busy", "false");
   }, [routeKey]);
 
   useEffect(() => {
-    let timeout: number | undefined;
-    let scheduledStart: number | undefined;
+    const hide = () => {
+      pendingRef.current = false;
+      progressRef.current?.setAttribute("hidden", "");
+      progressRef.current?.setAttribute("aria-busy", "false");
+      timeoutRef.current = null;
+    };
     const start = () => {
-      setPending(true);
-      window.clearTimeout(timeout);
-      timeout = window.setTimeout(() => setPending(false), 15_000);
+      pendingRef.current = true;
+      progressRef.current?.removeAttribute("hidden");
+      progressRef.current?.setAttribute("aria-busy", "true");
+      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = window.setTimeout(hide, 15_000);
     };
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -37,10 +49,9 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
       if (destination.pathname === current.pathname && destination.search === current.search && destination.hash === current.hash) return;
       const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
       if (destination.pathname !== repoPath && !destination.pathname.startsWith(`${repoPath}/`)) return;
-      // Let delegated link handlers enqueue client navigation before updating
-      // this capture-phase listener's state. A synchronous render here can
-      // interrupt query-only navigations such as switching repository branches.
-      scheduledStart = window.setTimeout(start, 0);
+      // Update the indicator in place: a React state update in this shared
+      // layout can interrupt the Next.js route transition started by the link.
+      start();
     };
     const onProgrammaticNavigation = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string }>).detail;
@@ -52,14 +63,13 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
     return () => {
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("forge:repo-navigation-started", onProgrammaticNavigation);
-      window.clearTimeout(scheduledStart);
-      window.clearTimeout(timeout);
+      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
     };
   }, [org, repo]);
 
-  if (!pending) return null;
   return (
-    <div className="repo-navigation-progress" role="status" aria-label="Loading repository" aria-busy="true">
+    <div ref={progressRef} className="repo-navigation-progress" hidden role="status" aria-label="Loading repository" aria-busy="false">
       <span className="sr-only">Loading repository…</span>
       <span className="repo-navigation-progress-bar" aria-hidden="true" />
     </div>
