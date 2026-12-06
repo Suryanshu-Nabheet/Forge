@@ -30,12 +30,21 @@ export function RepoTabs({ org, repo, openCounts }: {
   const pullRequestCount = openCounts.pullRequests;
   const [counts, setCounts] = useState({ issues: issueCount, pullRequests: pullRequestCount });
   const countsRef = useRef(counts);
+  const pendingPullRequestDelta = useRef(0);
   const repoKey = `${org}/${repo}`;
   const previousRepoKey = useRef(repoKey);
   const [announcement, setAnnouncement] = useState("");
   const previousPath = useRef(pathname);
   useEffect(() => {
-    const nextCounts = { issues: issueCount, pullRequests: pullRequestCount };
+    let nextPullRequestCount = pullRequestCount;
+    if (pendingPullRequestDelta.current !== 0) {
+      if (pullRequestCount === countsRef.current.pullRequests) {
+        pendingPullRequestDelta.current = 0;
+      } else {
+        nextPullRequestCount = Math.max(0, pullRequestCount + pendingPullRequestDelta.current);
+      }
+    }
+    const nextCounts = { issues: issueCount, pullRequests: nextPullRequestCount };
     const changedRepository = previousRepoKey.current !== repoKey;
     if (!changedRepository) {
       const changes = [
@@ -60,6 +69,30 @@ export function RepoTabs({ org, repo, openCounts }: {
     };
     window.addEventListener("forge:repo-issue-count-changed", onIssueCountChanged);
     return () => window.removeEventListener("forge:repo-issue-count-changed", onIssueCountChanged);
+  }, [org, repo]);
+  useEffect(() => {
+    const onPullStatusChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        org?: string;
+        repo?: string;
+        previousStatus?: string;
+        status?: string;
+      }>).detail;
+      if (detail?.org !== org || detail.repo !== repo || !detail.previousStatus || !detail.status) return;
+      const wasOpen = detail.previousStatus === "open";
+      const isOpen = detail.status === "open";
+      if (wasOpen === isOpen) return;
+      const delta = isOpen ? 1 : -1;
+      pendingPullRequestDelta.current += delta;
+      const nextCount = Math.max(0, countsRef.current.pullRequests + delta);
+      if (nextCount === countsRef.current.pullRequests) return;
+      const nextCounts = { ...countsRef.current, pullRequests: nextCount };
+      countsRef.current = nextCounts;
+      setCounts(nextCounts);
+      setAnnouncement(`Open pull request count is now ${nextCount}.`);
+    };
+    window.addEventListener("forge:pull-status-changed", onPullStatusChanged);
+    return () => window.removeEventListener("forge:pull-status-changed", onPullStatusChanged);
   }, [org, repo]);
   useEffect(() => {
     const key = `forge:pending-issue-count:${pathname}`;

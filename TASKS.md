@@ -9,6 +9,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Announce stale branch-deletion failures accessibly and require reconfirmation with the latest branch tip.
 - [x] Make keyboard shortcuts discoverable from the command palette and help UI.
 - [x] Keep repository issue counts current after client-side issue creation.
+- [x] Keep pull-request tab counts current after close, reopen, and merge, including stale refresh responses.
 - [x] Cover successful branch deletion through the browser UI, in addition to API and stale-tip conflict coverage.
 - [x] Keep repository progress feedback from interrupting branch-switcher navigation; verify the query route in the browser suite.
 - [x] Ensure branch-switcher selections commit after a successful RSC response; cover repeated branch switches and history navigation.

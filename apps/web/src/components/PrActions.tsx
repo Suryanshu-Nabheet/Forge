@@ -54,13 +54,14 @@ export function PrActions({ org, repo, number, status, statusVersion, approvals 
   }, [approvals, number, optimisticApproval]);
 
   function publishStatus(next: "open" | "merged" | "closed") {
+    const previousStatus = currentStatus;
     setOptimisticStatus((current) => ({
       number,
       status: next,
       baseVersion: current?.number === number ? current.baseVersion : statusVersion,
     }));
     window.dispatchEvent(new CustomEvent("forge:pull-status-changed", {
-      detail: { org, repo, number, status: next },
+      detail: { org, repo, number, previousStatus, status: next },
     }));
   }
 
