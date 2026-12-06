@@ -30,6 +30,13 @@ export function DeleteBranchButton({ org, repo, branch, commitSha }: { org: stri
       }
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       router.refresh();
+      const pageUrl = window.location.href;
+      window.setTimeout(() => {
+        if (window.location.href !== pageUrl) return;
+        const branchStillVisible = Array.from(document.querySelectorAll<HTMLElement>(".branch-list-row"))
+          .some((row) => row.dataset.branchName === branch);
+        if (branchStillVisible) window.location.reload();
+      }, 2_000);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

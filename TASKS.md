@@ -61,7 +61,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Run and document the paired database and Git-storage backup/restore recovery path in CI.
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
-- [ ] Add an automated test for a push racing with the final compare-and-swap branch deletion.
+- [x] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 - [ ] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
 
 ## Completed foundation (historical)

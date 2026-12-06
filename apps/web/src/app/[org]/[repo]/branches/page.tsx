@@ -44,7 +44,7 @@ export default async function BranchesPage({ params }: { params: Promise<{ org: 
         <div className="branch-list card" role="list" aria-label="Repository branches">
           <div className="branch-list-heading" aria-hidden="true"><span>Branch</span><span>Last commit</span><span>Updated</span><span /></div>
           {rows.map((branch) => (
-            <div key={branch.name} className="branch-list-row" role="listitem">
+            <div key={branch.name} className="branch-list-row" data-branch-name={branch.name} role="listitem">
               <div className="branch-list-name">
                 <span className={`branch-list-icon ${branch.isDefault ? "is-default" : ""}`}><GitBranch size={16} aria-hidden="true" /></span>
                 <Link href={`/${org}/${repo}?ref=${encodeURIComponent(branch.name)}`} className="branch-name-link">{branch.name}</Link>
