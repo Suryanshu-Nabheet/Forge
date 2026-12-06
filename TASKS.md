@@ -11,6 +11,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep repository issue counts current after client-side issue creation.
 - [x] Cover successful branch deletion through the browser UI, in addition to API and stale-tip conflict coverage.
 - [x] Keep repository progress feedback from interrupting branch-switcher navigation; verify the query route in the browser suite.
+- [x] Ensure branch-switcher selections commit after a successful RSC response; cover repeated branch switches and history navigation.
+- [x] Keep file-finder keyboard route changes and browser history in sync with the repository tree.
 - [x] Keep repository issue counts correct after closing or reopening an issue from its detail page.
 - [x] Announce live repository issue and pull request count changes to assistive technology.
 - [x] Verify keyboard help on narrow viewports and with keyboard-only navigation.
@@ -21,6 +23,14 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [x] Reconcile optimistic issue and pull-request status after refresh errors or external updates.
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
+- [ ] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
+- [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
+- [ ] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
+- [ ] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
+- [ ] Let code Q&A select a branch and bind status, rebuild, and answers to that branch; cover a non-default branch.
+- [ ] Announce issue, pull-request, and release submission failures while preserving form values; cover correction and retry.
+- [ ] Add a browser flow for publishing a release and verifying its tag target, notes, prerelease state, and permission denial.
+- [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 
@@ -35,12 +45,14 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Recover branch metadata and queued jobs after process failure during locked post-receive work.
 - [x] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
 - [x] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
+- [ ] Exercise Git smart HTTP protocol-v2 negotiation, fetch behavior, and denied push behavior in integration tests.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
 - [ ] Show actionable retry guidance when semantic indexing fails or is stale.
 - [ ] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
 - [ ] Expose each branch index's indexed commit, provider, last error, and retry state to repository readers.
+- [ ] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
 
 ## Reliability, Performance & Test Coverage
 
@@ -49,6 +61,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
 - [ ] Add an automated test for a push racing with the final compare-and-swap branch deletion.
+- [ ] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
 
 ## Completed foundation (historical)
 
