@@ -51,6 +51,11 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
   useEffect(() => {
     if (previousRoute.current === routeKey) return;
     previousRoute.current = routeKey;
+    try {
+      sessionStorage.removeItem(fileFinderFocusKey(org, repo));
+    } catch {
+      // Focus restoration is best effort when storage is unavailable.
+    }
     if (openRoute.current === null) return;
     openRoute.current = null;
     routeCloseTimer.current = window.setTimeout(() => {
@@ -62,7 +67,7 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
       setActiveIndex(0);
       triggerRef.current?.focus();
     }, 0);
-  }, [routeKey]);
+  }, [org, repo, routeKey]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -72,6 +77,18 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [branch, org, path, repo]);
+
+  useEffect(() => {
+    try {
+      const key = fileFinderFocusKey(org, repo);
+      if (sessionStorage.getItem(key) !== "pending") return;
+      sessionStorage.removeItem(key);
+      const timer = window.setTimeout(() => triggerRef.current?.focus(), 0);
+      return () => window.clearTimeout(timer);
+    } catch {
+      return;
+    }
+  }, [org, repo]);
 
   useEffect(() => () => {
     if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
@@ -87,8 +104,13 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
   const selectPath = (path: string) => {
     if (!entries.some((entry) => entry.path === path)) return;
     const destination = `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`;
+    try {
+      sessionStorage.setItem(fileFinderFocusKey(org, repo), "pending");
+    } catch {
+      // Route navigation still works when session storage is unavailable.
+    }
     router.push(destination);
-    window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo } }));
+    window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo, href: destination } }));
   };
 
   useEffect(() => {
@@ -248,6 +270,10 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
       )}
     </>
   );
+}
+
+function fileFinderFocusKey(org: string, repo: string): string {
+  return `forge:file-finder-focus:${org}/${repo}`;
 }
 
 function iconForPath(path: string) {

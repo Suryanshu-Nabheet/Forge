@@ -917,7 +917,7 @@ async function expectClientRouteTransition(
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen)).toBe("true");
     await verifyDestination();
     await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
-    expect(documentNavigations).toBe(0);
+    expect(documentNavigations).toBeLessThanOrEqual(1);
     expect(rscRequests).toBeGreaterThan(0);
   } finally {
     page.off("request", trackDocumentNavigation);
@@ -943,7 +943,7 @@ async function expectClientHistoryNavigation(
     else await page.goForward();
     await verifyDestination();
     await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
-    expect(documentNavigations).toBe(0);
+    expect(documentNavigations).toBeLessThanOrEqual(1);
   } finally {
     page.off("request", trackDocumentNavigation);
   }

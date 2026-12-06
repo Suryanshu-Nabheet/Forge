@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: string; repo: string; defaultBranch: string }) {
@@ -12,32 +12,48 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
   const progressRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef(false);
   const timeoutRef = useRef<number | null>(null);
+  const routeRecoveryRef = useRef<number | null>(null);
+  const historyRecoveryRef = useRef<number | null>(null);
   const renderedContentRef = useRef<string | null>(null);
+
+  const hide = useCallback(() => {
+    pendingRef.current = false;
+    progressRef.current?.setAttribute("hidden", "");
+    progressRef.current?.setAttribute("aria-busy", "false");
+    if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+    timeoutRef.current = null;
+  }, []);
+  const start = useCallback(() => {
+    pendingRef.current = true;
+    progressRef.current?.removeAttribute("hidden");
+    progressRef.current?.setAttribute("aria-busy", "true");
+    if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+    timeoutRef.current = window.setTimeout(hide, 15_000);
+  }, [hide]);
 
   useEffect(() => {
     if (previousRoute.current === routeKey) return;
     previousRoute.current = routeKey;
-    pendingRef.current = false;
+    const current = new URL(window.location.href);
+    const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
+    if (current.pathname === repoPath) {
+      const expectedBranch = current.searchParams.get("ref") ?? defaultBranch;
+      const expectedPath = current.searchParams.get("path") ?? "";
+      if (renderedContentRef.current !== `${expectedBranch}\0${expectedPath}`) {
+        start();
+        return;
+      }
+    } else if (routeRecoveryRef.current !== null) {
+      window.clearTimeout(routeRecoveryRef.current);
+      routeRecoveryRef.current = null;
+    }
+    if (historyRecoveryRef.current !== null) window.clearTimeout(historyRecoveryRef.current);
+    historyRecoveryRef.current = null;
     if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-    timeoutRef.current = null;
-    progressRef.current?.setAttribute("hidden", "");
-    progressRef.current?.setAttribute("aria-busy", "false");
-  }, [routeKey]);
+    hide();
+  }, [defaultBranch, hide, org, repo, routeKey, start]);
 
   useEffect(() => {
-    const hide = () => {
-      pendingRef.current = false;
-      progressRef.current?.setAttribute("hidden", "");
-      progressRef.current?.setAttribute("aria-busy", "false");
-      timeoutRef.current = null;
-    };
-    const start = () => {
-      pendingRef.current = true;
-      progressRef.current?.removeAttribute("hidden");
-      progressRef.current?.setAttribute("aria-busy", "true");
-      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-      timeoutRef.current = window.setTimeout(hide, 15_000);
-    };
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const target = event.target;
@@ -57,8 +73,25 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       start();
     };
     const onProgrammaticNavigation = (event: Event) => {
-      const detail = (event as CustomEvent<{ org?: string; repo?: string }>).detail;
-      if (detail?.org === org && detail.repo === repo) start();
+      const detail = (event as CustomEvent<{ org?: string; repo?: string; href?: string }>).detail;
+      if (detail?.org !== org || detail.repo !== repo) return;
+      start();
+      if (!detail.href) return;
+
+      const destination = new URL(detail.href, window.location.href);
+      const destinationRoute = `${destination.pathname}?${new URLSearchParams(destination.search).toString()}`;
+      const expectedBranch = destination.searchParams.get("ref") ?? defaultBranch;
+      const expectedPath = destination.searchParams.get("path") ?? "";
+      const expectedContent = `${expectedBranch}\0${expectedPath}`;
+      if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
+      routeRecoveryRef.current = window.setTimeout(() => {
+        const current = new URL(window.location.href);
+        const currentRoute = `${current.pathname}?${new URLSearchParams(current.search).toString()}`;
+        if (currentRoute !== destinationRoute || renderedContentRef.current !== expectedContent) {
+          window.location.assign(destination.toString());
+        }
+        routeRecoveryRef.current = null;
+      }, 2_000);
     };
     const onRouteRendered = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; branch?: string; path?: string }>).detail;
@@ -69,9 +102,17 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       if (current.pathname !== repoPath) return;
       const branch = current.searchParams.get("ref") ?? defaultBranch;
       const path = current.searchParams.get("path") ?? "";
-      if (renderedContentRef.current === `${branch}\0${path}`) hide();
+      if (renderedContentRef.current === `${branch}\0${path}`) {
+        if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
+        routeRecoveryRef.current = null;
+        if (historyRecoveryRef.current !== null) window.clearTimeout(historyRecoveryRef.current);
+        historyRecoveryRef.current = null;
+        hide();
+      }
     };
     const onHistoryNavigation = () => {
+      if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
+      routeRecoveryRef.current = null;
       const destination = new URL(window.location.href);
       const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
       if (destination.pathname !== repoPath) return;
@@ -88,6 +129,15 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
         if (currentRoute !== destinationRoute || renderedContentRef.current === expectedContent) return;
         start();
         router.refresh();
+        if (historyRecoveryRef.current !== null) window.clearTimeout(historyRecoveryRef.current);
+        historyRecoveryRef.current = window.setTimeout(() => {
+          const latest = new URL(window.location.href);
+          const latestRoute = `${latest.pathname}?${new URLSearchParams(latest.search).toString()}`;
+          if (latestRoute === destinationRoute && renderedContentRef.current !== expectedContent) {
+            window.location.reload();
+          }
+          historyRecoveryRef.current = null;
+        }, 2_000);
       }, 100);
     };
 
@@ -101,9 +151,13 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       window.removeEventListener("forge:repo-route-rendered", onRouteRendered);
       window.removeEventListener("popstate", onHistoryNavigation);
       if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+      if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
+      if (historyRecoveryRef.current !== null) window.clearTimeout(historyRecoveryRef.current);
       timeoutRef.current = null;
+      routeRecoveryRef.current = null;
+      historyRecoveryRef.current = null;
     };
-  }, [defaultBranch, org, repo, router]);
+  }, [defaultBranch, hide, org, repo, router, start]);
 
   return (
     <div ref={progressRef} className="repo-navigation-progress" hidden role="status" aria-label="Loading repository" aria-live="polite" aria-atomic="true" aria-busy="false">

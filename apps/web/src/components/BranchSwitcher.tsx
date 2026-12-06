@@ -147,8 +147,9 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
                     close();
                     return;
                   }
-                  router.push(hrefForBranch(candidate), { scroll: false });
-                  window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo } }));
+                  const destination = hrefForBranch(candidate);
+                  router.push(destination, { scroll: false });
+                  window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo, href: destination } }));
                 }}
               >
                 <GitBranch size={14} aria-hidden="true" />
