@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { reconcileOpenPullRequestCount } from "./repo-tab-counts";
 import {
   Bot, CircleDot, Code2, GitBranch, GitCommitHorizontal, GitPullRequest,
   Settings2, Tag,
@@ -36,16 +37,15 @@ export function RepoTabs({ org, repo, openCounts }: {
   const [announcement, setAnnouncement] = useState("");
   const previousPath = useRef(pathname);
   useEffect(() => {
-    let nextPullRequestCount = pullRequestCount;
-    if (pendingPullRequestDelta.current !== 0) {
-      if (pullRequestCount === countsRef.current.pullRequests) {
-        pendingPullRequestDelta.current = 0;
-      } else {
-        nextPullRequestCount = Math.max(0, pullRequestCount + pendingPullRequestDelta.current);
-      }
-    }
-    const nextCounts = { issues: issueCount, pullRequests: nextPullRequestCount };
     const changedRepository = previousRepoKey.current !== repoKey;
+    const reconciledPullCount = reconcileOpenPullRequestCount(
+      pullRequestCount,
+      countsRef.current.pullRequests,
+      pendingPullRequestDelta.current,
+      !changedRepository,
+    );
+    pendingPullRequestDelta.current = reconciledPullCount.pendingDelta;
+    const nextCounts = { issues: issueCount, pullRequests: reconciledPullCount.count };
     if (!changedRepository) {
       const changes = [
         nextCounts.issues !== countsRef.current.issues && `Open issue count is now ${nextCounts.issues}.`,
