@@ -452,6 +452,15 @@ test.describe("Forge browser product flows", () => {
     await mobilePalette.press("End");
     await expect(mobilePalette).not.toHaveAttribute("aria-activedescendant");
     await mobilePalette.fill("");
+    const shortcutsButton = page.getByRole("button", { name: "Keyboard shortcuts" });
+    await shortcutsButton.click();
+    const shortcutHelp = page.getByRole("region", { name: "Keyboard shortcuts" });
+    await expect(shortcutHelp).toContainText("Open command palette");
+    await expect(shortcutHelp).toContainText("Find a file in a repository");
+    await expect(shortcutHelp).toContainText("Submit a review comment");
+    await expect(shortcutsButton).toHaveAttribute("aria-expanded", "true");
+    await shortcutsButton.click();
+    await expect(shortcutsButton).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("Escape");
     await expect(mobileSearch).toBeFocused();
 

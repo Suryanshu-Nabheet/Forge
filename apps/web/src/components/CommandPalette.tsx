@@ -52,6 +52,7 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
   const [remoteRepos, setRemoteRepos] = useState<RepositoryChoice[]>([]);
   const [searchingRepos, setSearchingRepos] = useState(false);
   const [cursor, setCursor] = useState(0);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -86,6 +87,7 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
       previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setCursor(0);
+      setShowShortcuts(false);
       const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0);
       return () => window.clearTimeout(focusTimer);
     }
@@ -252,7 +254,7 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
           onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
           onKeyDown={onKey}
         />
-        <div id="command-results" role="listbox" aria-label="Command results" className="max-h-[340px] overflow-y-auto" ref={listRef}>
+        <div id="command-results" role="listbox" aria-label="Command results" className="max-h-[340px] overflow-y-auto" ref={listRef} hidden={showShortcuts}>
           {scored.length === 0 && <div role="status" className="px-4 py-6 text-center text-[13px] text-[var(--text-dim)]">{searchingRepos ? "Searching repositories…" : "No matches"}</div>}
           {rows.map((row, i) =>
             row.type === "header" ? (
@@ -276,10 +278,31 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
             ),
           )}
         </div>
+        <section id="command-shortcuts" role="region" aria-labelledby="command-shortcuts-title" className="max-h-[340px] overflow-y-auto px-4 py-3" hidden={!showShortcuts}>
+          <h3 id="command-shortcuts-title" className="text-[13px] font-semibold">Keyboard shortcuts</h3>
+          <p className="mt-1 text-[11px] text-[var(--text-faint)]">Shortcuts that open tools work when you are not typing in a field.</p>
+          <dl className="mt-3 space-y-2 text-[12px]">
+            <div className="flex items-center justify-between gap-3"><dt>Open command palette</dt><dd><kbd className="kbd">⌘ K</kbd> / <kbd className="kbd">Ctrl K</kbd></dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>Open command palette from page text</dt><dd><kbd className="kbd">/</kbd></dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>Find a file in a repository</dt><dd><kbd className="kbd">T</kbd></dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>Move through results</dt><dd><kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd></dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>Jump to first or last result</dt><dd><kbd className="kbd">Home</kbd> <kbd className="kbd">End</kbd></dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>Open the selected result</dt><dd><kbd className="kbd">Enter</kbd></dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>Close an open palette, file finder, or branch menu</dt><dd><kbd className="kbd">Esc</kbd></dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>Submit a review comment</dt><dd><kbd className="kbd">⌘ Enter</kbd> / <kbd className="kbd">Ctrl Enter</kbd></dd></div>
+          </dl>
+        </section>
         <div className="command-palette-footer border-t px-4 py-1.5 text-[11px] text-[var(--text-faint)] flex gap-3 flex-wrap">
           <div className="flex gap-3 flex-wrap" aria-hidden="true">
             <span>↑↓ navigate</span><span>↵ select</span><span>esc close</span><span>/ opens</span>
           </div>
+          <button
+            type="button"
+            className="command-palette-close underline underline-offset-2"
+            aria-controls="command-shortcuts"
+            aria-expanded={showShortcuts}
+            onClick={() => setShowShortcuts((shown) => !shown)}
+          >Keyboard shortcuts</button>
           <button type="button" className="command-palette-close" onClick={close}>Close</button>
         </div>
       </div>

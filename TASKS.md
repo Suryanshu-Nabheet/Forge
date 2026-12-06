@@ -7,7 +7,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Make command-palette arrow navigation wrap and support Home/End, with browser coverage.
 - [ ] Add repository-route loading feedback that preserves client-side navigation; cover folder, issue, and pull-request transitions in the browser suite.
 - [x] Announce stale branch-deletion failures accessibly and require reconfirmation with the latest branch tip.
-- [ ] Make keyboard shortcuts discoverable from the command palette and help UI.
+- [x] Make keyboard shortcuts discoverable from the command palette and help UI.
 - [x] Keep repository issue counts current after client-side issue creation.
 - [ ] Cover successful branch deletion through the browser UI, in addition to API and stale-tip conflict coverage.
 - [ ] Keep repository issue counts correct after closing or reopening an issue from its detail page.
