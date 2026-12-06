@@ -297,6 +297,7 @@ test.describe("Forge browser product flows", () => {
     await page.getByPlaceholder(/rate limiting logic/).fill(sentinel);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.locator("pre").filter({ hasText: sentinel })).toBeVisible();
+    await verifyGlobalSearchRaceRecovery(page);
 
     await page.goto("/login");
     await expect(page.getByRole("heading", { name: "Sign in to Forge" })).toBeVisible();
@@ -1001,6 +1002,110 @@ test.afterAll(async () => {
   if (reviewerContext) await reviewerContext.close();
   if (workDir) await rm(workDir, { recursive: true, force: true });
 });
+
+async function verifyGlobalSearchRaceRecovery(page: Page): Promise<void> {
+  let releaseSlowQuery = () => {};
+  let releaseStaleMode = () => {};
+  let finishSlowQuery = () => {};
+  let finishStaleMode = () => {};
+  let slowQueryStarted = false;
+  let staleModeStarted = false;
+  const slowQueryGate = new Promise<void>((resolve) => { releaseSlowQuery = resolve; });
+  const staleModeGate = new Promise<void>((resolve) => { releaseStaleMode = resolve; });
+  const slowQueryFinished = new Promise<void>((resolve) => { finishSlowQuery = resolve; });
+  const staleModeFinished = new Promise<void>((resolve) => { finishStaleMode = resolve; });
+  const searchEndpoint = "**/api/search";
+
+  await page.route(searchEndpoint, async (route) => {
+    const body = route.request().postDataJSON() as { q?: string; mode?: string };
+    if (body.q === "slow query") {
+      slowQueryStarted = true;
+      try {
+        await slowQueryGate;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            results: [{ repo: `${org}/${repo}`, path: "src/slow.ts", branch: "main", lineStart: 1, lineEnd: 1, symbol: null, score: 0.9, snippet: "stale slow query result" }],
+            mode: "semantic", embeddingModel: "browser-test", scanned: 1,
+          }),
+        });
+      } catch {
+        // The browser aborts this request as soon as the query changes.
+      } finally {
+        finishSlowQuery();
+      }
+      return;
+    }
+    if (body.q === "stale semantic query" && body.mode !== "literal") {
+      staleModeStarted = true;
+      try {
+        await staleModeGate;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            results: [{ repo: `${org}/${repo}`, path: "src/stale.ts", branch: "main", lineStart: 1, lineEnd: 1, symbol: null, score: 0.9, snippet: "stale semantic result" }],
+            mode: "semantic", embeddingModel: "browser-test", scanned: 1,
+          }),
+        });
+      } catch {
+        // Changing search mode aborts this semantic request.
+      } finally {
+        finishStaleMode();
+      }
+      return;
+    }
+    if (body.mode === "literal") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ matches: [{ path: "src/literal.ts", line: 42, content: "current literal result" }], repo: `${org}/${repo}`, truncated: false }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        results: [{ repo: `${org}/${repo}`, path: "src/fast.ts", branch: "main", lineStart: 1, lineEnd: 1, symbol: null, score: 0.9, snippet: "current fast query result" }],
+        mode: "semantic", embeddingModel: "browser-test", scanned: 1,
+      }),
+    });
+  });
+
+  try {
+    const query = page.getByLabel("Search code");
+    const search = page.getByRole("button", { name: "Search", exact: true });
+    await query.fill("slow query");
+    await search.click();
+    await expect.poll(() => slowQueryStarted).toBe(true);
+
+    await query.fill("fast query");
+    await expect(search).toBeEnabled();
+    await search.click();
+    await expect(page.locator("pre").filter({ hasText: "current fast query result" })).toBeVisible();
+    releaseSlowQuery();
+    await slowQueryFinished;
+    await expect(page.locator("pre").filter({ hasText: "stale slow query result" })).toHaveCount(0);
+
+    await query.fill("stale semantic query");
+    await search.click();
+    await expect.poll(() => staleModeStarted).toBe(true);
+    await page.getByRole("button", { name: "Literal / regex" }).click();
+    await expect(page.getByRole("button", { name: "Literal / regex" })).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toBeEnabled();
+    await search.click();
+    await expect(page.locator("pre").filter({ hasText: "current literal result" })).toBeVisible();
+    releaseStaleMode();
+    await staleModeFinished;
+    await expect(page.locator("pre").filter({ hasText: "stale semantic result" })).toHaveCount(0);
+  } finally {
+    releaseSlowQuery();
+    releaseStaleMode();
+    await page.unroute(searchEndpoint);
+  }
+}
 
 async function register(page: Page, account: typeof owner): Promise<void> {
   await page.goto("/login");

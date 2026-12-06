@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Code2, Search, Sparkles } from "lucide-react";
 import { groupSearchHits, type GroupedSearchHit, type SearchHit } from "@/server/search-results";
 
@@ -26,17 +26,53 @@ export default function SearchPage() {
   const [truncated, setTruncated] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const searchSequence = useRef(0);
+  const activeSearch = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    searchSequence.current++;
+    activeSearch.current?.abort();
+  }, []);
+
+  function invalidateSearch() {
+    searchSequence.current++;
+    activeSearch.current?.abort();
+    activeSearch.current = null;
+    setBusy(false);
+    setError(null);
+    setResults(null);
+    setIndexWarnings([]);
+    setStaleIndexCount(0);
+    setRetrievalInfo(null);
+    setMatches(null);
+    setMatchRepo(null);
+    setTruncated(false);
+  }
+
+  function updateQuery(nextQuery: string) {
+    if (nextQuery === q) return;
+    invalidateSearch();
+    setQ(nextQuery);
+  }
 
   async function run() {
     if (!q.trim()) return;
+    const query = q;
+    const searchMode = mode;
+    const regex = isRegex;
+    const requestId = ++searchSequence.current;
+    activeSearch.current?.abort();
+    const controller = new AbortController();
+    activeSearch.current = controller;
     setBusy(true);
     setError(null);
     try {
-      if (mode === "semantic") {
+      if (searchMode === "semantic") {
         const res = await fetch("/api/search", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ q }),
+          body: JSON.stringify({ q: query }),
+          signal: controller.signal,
         });
         const data = (await res.json().catch(() => ({}))) as {
           results?: SearchHit[];
@@ -48,6 +84,7 @@ export default function SearchPage() {
           error?: string;
         };
         if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+        if (searchSequence.current !== requestId) return;
         setResults(groupSearchHits(data.results ?? []));
         setIndexWarnings(data.indexesNeedingRebuild ?? []);
         setStaleIndexCount(data.staleIndexCount ?? 0);
@@ -61,7 +98,8 @@ export default function SearchPage() {
         const res = await fetch("/api/search", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ q, mode: "literal", regex: isRegex }),
+          body: JSON.stringify({ q: query, mode: "literal", regex }),
+          signal: controller.signal,
         });
         const data = (await res.json().catch(() => ({}))) as {
           matches?: GrepMatch[];
@@ -70,6 +108,7 @@ export default function SearchPage() {
           error?: string;
         };
         if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+        if (searchSequence.current !== requestId) return;
         setMatches(data.matches ?? []);
         setIndexWarnings([]);
         setStaleIndexCount(0);
@@ -79,9 +118,14 @@ export default function SearchPage() {
         setResults(null);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (searchSequence.current === requestId && !controller.signal.aborted) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setBusy(false);
+      if (searchSequence.current === requestId) {
+        if (activeSearch.current === controller) activeSearch.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -105,13 +149,13 @@ export default function SearchPage() {
             type="button"
             className={`btn search-mode-button ${mode === "semantic" ? "is-selected" : ""}`}
             aria-pressed={mode === "semantic"}
-            onClick={() => { setMode("semantic"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
+            onClick={() => { if (mode !== "semantic") { invalidateSearch(); setMode("semantic"); } }}
           ><Sparkles size={14} aria-hidden="true" />Semantic</button>
           <button
             type="button"
             className={`btn search-mode-button ${mode === "literal" ? "is-selected" : ""}`}
             aria-pressed={mode === "literal"}
-            onClick={() => { setMode("literal"); setResults(null); setMatches(null); setRetrievalInfo(null); }}
+            onClick={() => { if (mode !== "literal") { invalidateSearch(); setMode("literal"); } }}
           ><Code2 size={14} aria-hidden="true" />Literal / regex</button>
           </div>
         </div>
@@ -124,12 +168,12 @@ export default function SearchPage() {
               id="code-search-query"
               className="search-query-input"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => updateQuery(e.target.value)}
               placeholder={mode === "semantic"
                 ? "Describe behavior, for example: rate limiting logic"
                 : isRegex ? "verifyTotp\\(|FORGE_SECRET" : "Exact text, error code, or function name"}
             />
-            {q && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQ("")}>Clear</button>}
+            {q && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => updateQuery("")}>Clear</button>}
           </div>
           <button className="btn btn-primary search-submit" type="submit" disabled={busy || !q.trim()}>
             <Search size={15} aria-hidden="true" />{busy ? "Searching…" : "Search"}
@@ -138,7 +182,9 @@ export default function SearchPage() {
       {mode === "literal" && (
         <div className="search-options">
           <label className="search-regex-toggle">
-            <input type="checkbox" checked={isRegex} onChange={(e) => setIsRegex(e.target.checked)} />
+            <input type="checkbox" checked={isRegex} onChange={(e) => {
+              if (e.target.checked !== isRegex) { invalidateSearch(); setIsRegex(e.target.checked); }
+            }} />
             <span>Use regular expression</span>
           </label>
           <span>Searches the current branch of the most recently updated repository.</span>
@@ -161,7 +207,7 @@ export default function SearchPage() {
               ? ["rate limiting logic", "authentication failure handling", "webhook retries"]
               : ["verifyTotp", "FORGE_SECRET", "createSession"]
             ).map((example) => (
-              <button type="button" key={example} className="search-example" onClick={() => setQ(example)}>
+              <button type="button" key={example} className="search-example" onClick={() => updateQuery(example)}>
                 {mode === "semantic" ? <Sparkles size={13} aria-hidden="true" /> : <Code2 size={13} aria-hidden="true" />}
                 {example}<ArrowRight size={13} aria-hidden="true" />
               </button>
