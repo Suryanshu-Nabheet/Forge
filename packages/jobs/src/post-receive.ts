@@ -13,10 +13,12 @@ interface PostReceiveBody {
   updates: Array<{ old: string; new: string; ref: string }>;
 }
 
+type OpenedPullRequest = { number: number; title: string; baseBranch: string; headBranch: string };
+
 export async function handlePostReceive(body: PostReceiveBody): Promise<{ ok: true; handled: number }> {
   const { org: orgSlug, repo: repoName, updates } = body;
   const rows = await db
-    .select({ repoId: repositories.id, defaultBranch: repositories.defaultBranch, orgId: organizations.id })
+    .select({ repoId: repositories.id, defaultBranch: repositories.defaultBranch, orgId: organizations.id, visibility: repositories.visibility })
     .from(repositories)
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
     .where(and(eq(organizations.slug, orgSlug), eq(repositories.name, repoName)))
@@ -33,22 +35,40 @@ export async function handlePostReceive(body: PostReceiveBody): Promise<{ ok: tr
 
     if (branchMatch) {
       const branchName = branchMatch[1]!;
-      const currentSha = await withAdvisoryLock(repo.repoId, `branch:${branchName}`, async (session) => {
+      const result = await withAdvisoryLock(repo.repoId, `branch:${branchName}`, async (session) => {
         // A callback can be delayed or replayed after Git has advanced again.
         // The ref observed under the per-branch lock is the authoritative tip.
         const liveSha = await revParse(gitDir, u.ref);
         if (!liveSha) {
           await session.delete(branches).where(and(eq(branches.repoId, repo.repoId), eq(branches.name, branchName)));
-          return null;
+          return { liveSha: null, openedPullRequest: null };
         }
-        await syncBranch(session, gitDir, repo.repoId, repo.defaultBranch, branchName, liveSha, orgSlug, repoName);
-        return liveSha;
+        // Keep ref metadata, PR state, activity, and queued work atomic. If
+        // this process fails mid-sync, a callback replay starts from the old
+        // database state and can safely repeat the whole operation.
+        const openedPullRequest = await session.transaction((tx) =>
+          syncBranch(tx, gitDir, repo.repoId, repo.defaultBranch, branchName, liveSha, orgSlug, repoName),
+        );
+        return { liveSha, openedPullRequest };
       });
       handled++;
+      if (result.openedPullRequest) {
+        void dispatchWebhookEvent(repo.repoId, {
+          event: "pull_request",
+          repository: { org: orgSlug, name: repoName, visibility: repo.visibility },
+          pullRequest: {
+            number: result.openedPullRequest.number,
+            title: result.openedPullRequest.title,
+            base: result.openedPullRequest.baseBranch,
+            head: result.openedPullRequest.headBranch,
+            status: "open",
+          },
+        }).catch(() => {});
+      }
       // Only the callback for the live ref update emits a push event. A stale
       // callback still repairs metadata but cannot announce an old tip again.
-      if (currentSha && currentSha === u.new && u.new !== u.old) {
-        void firePushWebhook(repo.repoId, orgSlug, repoName, branchName, u.old, currentSha, gitDir).catch(() => {});
+      if (result.liveSha && result.liveSha === u.new && u.new !== u.old) {
+        void firePushWebhook(repo.repoId, orgSlug, repoName, branchName, u.old, result.liveSha, gitDir).catch(() => {});
       }
     }
     if (tagMatch) handled++;
@@ -66,7 +86,7 @@ async function syncBranch(
   newSha: string,
   orgSlug: string,
   repoName: string,
-): Promise<void> {
+): Promise<OpenedPullRequest | null> {
   // 1. Read the OLD sha BEFORE upserting — the incremental import range
   // (old..new) depends on the pre-push value, and the upsert overwrites it.
   const prior = (await database
@@ -120,6 +140,7 @@ async function syncBranch(
 
   // 4. auto-open or update PR for i{n}-* branches
   const intentMatch = /^i(\d+)-/.exec(branchName);
+  let openedPullRequest: OpenedPullRequest | null = null;
   if (intentMatch) {
     const intentNumber = Number(intentMatch[1]!);
     const intent = await database
@@ -195,6 +216,12 @@ async function syncBranch(
         prId = pr.id;
         prNumber = pr.number;
         createdPr = true;
+        openedPullRequest = {
+          number: prNumber,
+          title: it.title,
+          baseBranch: repoDefaultBranch,
+          headBranch: branchName,
+        };
 
         // CODEOWNERS auto-assignment (best-effort; never fails the push).
         try {
@@ -222,17 +249,6 @@ async function syncBranch(
           type: "pr_opened",
           data: { title: it.title, number: prNumber, branch: branchName },
         });
-        // pull_request(opened) webhook — fire-and-forget.
-        void db.select({ visibility: repositories.visibility })
-          .from(repositories)
-          .where(eq(repositories.id, repoId))
-          .limit(1)
-          .then(([row]) => row && dispatchWebhookEvent(repoId, {
-            event: "pull_request",
-            repository: { org: orgSlug, name: repoName, visibility: row.visibility },
-            pullRequest: { number: prNumber, title: it.title, base: repoDefaultBranch, head: branchName, status: "open" },
-          }))
-          .catch(() => {});
       }
 
       // Repair intent links even if an earlier callback created the PR but
@@ -257,6 +273,7 @@ async function syncBranch(
 
   // 6. Index changed refs for search freshness; duplicate callbacks are no-ops.
   if (branchChanged) await enqueue("semantic_index", { repoId, branch: branchName, commitSha: newSha }, database);
+  return openedPullRequest;
 }
 
 export async function enqueue(queue: string, payload: Record<string, unknown>, database: DbSession = db): Promise<number> {

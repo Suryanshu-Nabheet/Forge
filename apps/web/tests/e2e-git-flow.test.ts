@@ -87,6 +87,20 @@ async function waitJobCount(queue: string, minDone: number, timeoutMs = 60_000):
   throw new Error(`job ${queue} did not reach ${minDone} completions; ${details || "no matching jobs"}`);
 }
 
+async function waitForPrJob(queue: string, prId: number, timeoutMs = 60_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const result = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM job_queue
+       WHERE queue = $1 AND payload->>'prId' = $2 AND status IN ('done', 'failed')`,
+      [queue, String(prId)],
+    );
+    if ((result.rows[0]?.count ?? 0) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  throw new Error(`job ${queue} for PR ${prId} did not finish`);
+}
+
 async function waitForIndexReady(repoName: string, branch: string, timeoutMs = 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -415,6 +429,94 @@ describe("git over HTTP", () => {
     expect(branchAfter.rows).toEqual([{ commit_sha: branch.rows[0]!.commit_sha }]);
   });
 
+  it("rolls back a partial post-receive sync and restores missing jobs on replay", async () => {
+    const branch = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    const pr = await db.query<{ id: number; head_sha: string }>(
+      `SELECT id, head_sha FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
+    );
+    expect(branch.rows).toHaveLength(1);
+    expect(pr.rows).toHaveLength(1);
+    const oldSha = branch.rows[0]!.commit_sha;
+    const gitDir = path.join(DATA, "repos", "acme2", "fresh.git");
+    const tree = (await git(["--git-dir", gitDir, "rev-parse", `${oldSha}^{tree}`])).stdout.trim();
+    const newSha = (await git([
+      "--git-dir", gitDir,
+      "-c", "user.name=Recovery Test",
+      "-c", "user.email=recovery@corp.dev",
+      "commit-tree", tree, "-p", oldSha, "-m", "Post-receive recovery commit",
+    ])).stdout.trim();
+    await git(["--git-dir", gitDir, "update-ref", "refs/heads/i1-health", newSha, oldSha]);
+
+    const reviewJobsBefore = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM job_queue WHERE queue = 'pr_review' AND payload->>'prId' = $1`,
+      [String(pr.rows[0]!.id)],
+    );
+    await db.query(`
+      CREATE FUNCTION fail_preview_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.queue = 'preview_build' AND NEW.payload->>'commitSha' = '${newSha}' THEN
+          RAISE EXCEPTION 'injected post-receive queue failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+    `);
+    await db.query("CREATE TRIGGER fail_preview_enqueue BEFORE INSERT ON job_queue FOR EACH ROW EXECUTE FUNCTION fail_preview_enqueue()");
+    try {
+      const failedCallback = await fetch(`${BASE}/internal/hooks/post-receive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
+        body: JSON.stringify({ org: "acme2", repo: "fresh", updates: [{ old: oldSha, new: newSha, ref: "refs/heads/i1-health" }] }),
+      });
+      expect(failedCallback.status).toBe(500);
+    } finally {
+      await db.query("DROP TRIGGER IF EXISTS fail_preview_enqueue ON job_queue").catch(() => {});
+      await db.query("DROP FUNCTION IF EXISTS fail_preview_enqueue()").catch(() => {});
+    }
+
+    const branchAfterFailure = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    const prAfterFailure = await db.query<{ head_sha: string }>(
+      `SELECT head_sha FROM pull_requests WHERE id = $1`, [pr.rows[0]!.id],
+    );
+    const jobsAfterFailure = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM job_queue WHERE payload->>'commitSha' = $1`, [newSha],
+    );
+    expect(branchAfterFailure.rows).toEqual([{ commit_sha: oldSha }]);
+    expect(prAfterFailure.rows).toEqual([{ head_sha: oldSha }]);
+    expect(jobsAfterFailure.rows[0]?.count).toBe(0);
+
+    const replay = await fetch(`${BASE}/internal/hooks/post-receive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
+      body: JSON.stringify({ org: "acme2", repo: "fresh", updates: [{ old: oldSha, new: newSha, ref: "refs/heads/i1-health" }] }),
+    });
+    expect(replay.status).toBe(200);
+    const branchAfterReplay = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    const prAfterReplay = await db.query<{ head_sha: string }>(
+      `SELECT head_sha FROM pull_requests WHERE id = $1`, [pr.rows[0]!.id],
+    );
+    const reviewJobsAfter = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM job_queue WHERE queue = 'pr_review' AND payload->>'prId' = $1`,
+      [String(pr.rows[0]!.id)],
+    );
+    const previewJobs = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM job_queue WHERE queue = 'preview_build' AND payload->>'commitSha' = $1`, [newSha],
+    );
+    const indexJobs = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM job_queue WHERE queue = 'semantic_index' AND payload->>'commitSha' = $1`, [newSha],
+    );
+    expect(branchAfterReplay.rows).toEqual([{ commit_sha: newSha }]);
+    expect(prAfterReplay.rows).toEqual([{ head_sha: newSha }]);
+    expect(reviewJobsAfter.rows[0]?.count).toBe((reviewJobsBefore.rows[0]?.count ?? 0) + 1);
+    expect(previewJobs.rows[0]?.count).toBe(1);
+    expect(indexJobs.rows[0]?.count).toBe(1);
+  });
+
   it("keeps branch and pull request tips current when an older push callback arrives late", async () => {
     const branch = await db.query<{ commit_sha: string }>(
       `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
@@ -526,12 +628,19 @@ describe("git over HTTP", () => {
     });
     expect(dupe.status).toBe(409);
 
-    // The manual PR got AI review + preview jobs too.
-    await waitJobCount("pr_review", 2);
-    await waitJobCount("preview_build", 2, 190_000);
+    // Wait for this PR's jobs specifically; earlier replay-recovery cases
+    // may have added unrelated jobs to the same queues.
+    const manualPr = await db.query<{ id: number }>(
+      `SELECT id FROM pull_requests WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+      [data.number],
+    );
+    expect(manualPr.rows).toHaveLength(1);
+    await waitForPrJob("pr_review", manualPr.rows[0]!.id);
+    await waitForPrJob("preview_build", manualPr.rows[0]!.id, 190_000);
 
     const previews = await db.query<{ id: number; status: string; url: string | null; expires_at: Date | null }>(
-      `SELECT id, status, url, expires_at FROM previews ORDER BY id DESC LIMIT 1`,
+      `SELECT id, status, url, expires_at FROM previews WHERE pr_id = $1 ORDER BY id DESC LIMIT 1`,
+      [manualPr.rows[0]!.id],
     );
     expect(previews.rows).toHaveLength(1);
     const preview = previews.rows[0]!;

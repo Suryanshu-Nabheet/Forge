@@ -30,7 +30,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Add replay tests proving duplicate post-receive callbacks converge without duplicate PRs or stale branch rows.
 - [x] Cover malformed JSON, invalid expected tips, and unusual branch names in branch-deletion API tests.
 - [x] Deduplicate outbound push webhook deliveries across post-receive retries.
-- [ ] Recover branch metadata and queued jobs after process failure during locked post-receive work.
+- [x] Recover branch metadata and queued jobs after process failure during locked post-receive work.
 - [ ] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
 - [ ] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
 
