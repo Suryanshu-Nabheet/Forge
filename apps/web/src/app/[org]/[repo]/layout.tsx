@@ -27,7 +27,7 @@ export default async function RepoLayout({
   ]);
   return (
     <div>
-      <Suspense fallback={null}><RepoNavigationProgress org={org} repo={repo} /></Suspense>
+      <Suspense fallback={null}><RepoNavigationProgress org={org} repo={repo} defaultBranch={info.defaultBranch} /></Suspense>
       <div className="repo-heading">
         <div className="repo-heading-top flex items-center gap-3 flex-wrap">
           <h1 className="repo-title">

@@ -461,6 +461,29 @@ test.describe("Forge browser product flows", () => {
         await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
       },
     );
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
+      await expect(page.getByRole("button", { name: "Select branch, current main" })).toBeVisible();
+    });
+    await page.getByRole("button", { name: "Select branch, current main" }).click();
+    await page.getByRole("searchbox", { name: "Search branches" }).fill("feature-browser");
+    await expectClientRouteTransition(
+      page,
+      page.getByRole("option", { name: "feature-browser" }),
+      (url) => url.pathname === `/${org}/${repo}` && url.searchParams.get("ref") === "feature-browser" && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
+        await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
+      },
+    );
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
+      await expect(page.getByRole("button", { name: "Select branch, current main" })).toBeVisible();
+    });
+    await expectClientHistoryNavigation(page, "forward", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
+      await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
+    });
 
     reviewerContext = await browser.newContext({ baseURL });
     const reviewerPage = await reviewerContext.newPage();

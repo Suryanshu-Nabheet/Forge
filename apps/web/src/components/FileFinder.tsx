@@ -64,6 +64,15 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
     }, 0);
   }, [routeKey]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("forge:repo-route-rendered", {
+        detail: { org, repo, branch, path },
+      }));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [branch, org, path, repo]);
+
   useEffect(() => () => {
     if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
   }, []);
@@ -77,8 +86,9 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
 
   const selectPath = (path: string) => {
     if (!entries.some((entry) => entry.path === path)) return;
+    const destination = `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`;
+    router.push(destination);
     window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo } }));
-    router.push(`/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`);
   };
 
   useEffect(() => {

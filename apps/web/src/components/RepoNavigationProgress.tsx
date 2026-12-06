@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-export function RepoNavigationProgress({ org, repo }: { org: string; repo: string }) {
+export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: string; repo: string; defaultBranch: string }) {
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const routeKey = `${pathname}?${searchParams.toString()}`;
@@ -11,6 +12,7 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
   const progressRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef(false);
   const timeoutRef = useRef<number | null>(null);
+  const renderedContentRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (previousRoute.current === routeKey) return;
@@ -58,30 +60,50 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
       const detail = (event as CustomEvent<{ org?: string; repo?: string }>).detail;
       if (detail?.org === org && detail.repo === repo) start();
     };
+    const onRouteRendered = (event: Event) => {
+      const detail = (event as CustomEvent<{ org?: string; repo?: string; branch?: string; path?: string }>).detail;
+      if (detail?.org !== org || detail.repo !== repo || !detail.branch) return;
+      renderedContentRef.current = `${detail.branch}\0${detail.path ?? ""}`;
+      const current = new URL(window.location.href);
+      const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
+      if (current.pathname !== repoPath) return;
+      const branch = current.searchParams.get("ref") ?? defaultBranch;
+      const path = current.searchParams.get("path") ?? "";
+      if (renderedContentRef.current === `${branch}\0${path}`) hide();
+    };
     const onHistoryNavigation = () => {
       const destination = new URL(window.location.href);
       const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
-      if (destination.pathname !== repoPath && !destination.pathname.startsWith(`${repoPath}/`)) return;
+      if (destination.pathname !== repoPath) return;
       const destinationRoute = `${destination.pathname}?${new URLSearchParams(destination.search).toString()}`;
-      if (previousRoute.current === destinationRoute) return;
-      // Next may commit a cached history entry before this event reaches us.
-      // Start only if the destination is still pending on the next task.
+      const expectedBranch = destination.searchParams.get("ref") ?? defaultBranch;
+      const expectedPath = destination.searchParams.get("path") ?? "";
+      const expectedContent = `${expectedBranch}\0${expectedPath}`;
+      // Next usually restores cached history entries immediately. If the URL
+      // changes before the file tree receives its new server props, refresh the
+      // current destination after the cached history transition has settled.
       window.setTimeout(() => {
-        if (previousRoute.current !== destinationRoute) start();
-      }, 0);
+        const current = new URL(window.location.href);
+        const currentRoute = `${current.pathname}?${new URLSearchParams(current.search).toString()}`;
+        if (currentRoute !== destinationRoute || renderedContentRef.current === expectedContent) return;
+        start();
+        router.refresh();
+      }, 100);
     };
 
     document.addEventListener("click", onClick, true);
     window.addEventListener("forge:repo-navigation-started", onProgrammaticNavigation);
+    window.addEventListener("forge:repo-route-rendered", onRouteRendered);
     window.addEventListener("popstate", onHistoryNavigation);
     return () => {
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("forge:repo-navigation-started", onProgrammaticNavigation);
+      window.removeEventListener("forge:repo-route-rendered", onRouteRendered);
       window.removeEventListener("popstate", onHistoryNavigation);
       if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     };
-  }, [org, repo]);
+  }, [defaultBranch, org, repo, router]);
 
   return (
     <div ref={progressRef} className="repo-navigation-progress" hidden role="status" aria-label="Loading repository" aria-live="polite" aria-atomic="true" aria-busy="false">

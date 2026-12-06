@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Check, ChevronDown, GitBranch, Search } from "lucide-react";
 
 interface BranchSwitcherProps {
@@ -14,6 +15,7 @@ interface BranchSwitcherProps {
 }
 
 export function BranchSwitcher({ org, repo, branch, branches, path, destination }: BranchSwitcherProps) {
+  const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -138,8 +140,15 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
                 aria-selected={candidate === branch}
                 className={`branch-switcher-option${index === activeIndex ? " is-active" : ""}`}
                 onMouseEnter={() => setActiveIndex(index)}
-                onClick={() => {
-                  if (candidate === branch) close();
+                onClick={(event) => {
+                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  if (candidate === branch) {
+                    close();
+                    return;
+                  }
+                  router.push(hrefForBranch(candidate), { scroll: false });
+                  window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo } }));
                 }}
               >
                 <GitBranch size={14} aria-hidden="true" />
