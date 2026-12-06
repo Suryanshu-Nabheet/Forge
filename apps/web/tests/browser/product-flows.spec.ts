@@ -229,6 +229,9 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Create issue" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
     await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveAttribute("aria-live", "polite");
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveAttribute("aria-atomic", "true");
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
     await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Issues 1 open" })).toBeVisible();
     await expect(page.locator(".intent-detail-author")).toContainText("Opened by");
@@ -247,10 +250,12 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
     await expect(page.locator(".intent-status-pill")).toHaveText("Closed");
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 0.");
     await expect(repoNavigation.getByRole("link", { name: "Issues", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
     await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/issues`);
@@ -350,6 +355,7 @@ test.describe("Forge browser product flows", () => {
     await page.unroute(newPrEndpoint);
     await page.getByRole("button", { name: "Create pull request" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 1.");
     await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Pull requests 1 open" })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/pulls`);
@@ -391,6 +397,7 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(".pr-status-badge")).toContainText("merged");
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 0.");
 
     await page.goto(`/${org}/${repo}/branches`);
     const featureBranch = page.locator(".branch-list-row").filter({ hasText: "feature-browser" });

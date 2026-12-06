@@ -12,7 +12,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover successful branch deletion through the browser UI, in addition to API and stale-tip conflict coverage.
 - [x] Keep repository progress feedback from interrupting branch-switcher navigation; verify the query route in the browser suite.
 - [x] Keep repository issue counts correct after closing or reopening an issue from its detail page.
-- [ ] Announce live repository issue and pull request count changes to assistive technology.
+- [x] Announce live repository issue and pull request count changes to assistive technology.
 - [ ] Verify keyboard help on narrow viewports and with keyboard-only navigation.
 - [ ] Test repository progress behavior for browser back/forward and interrupted navigation.
 - [ ] Keep file-finder links and listbox keyboard semantics accessible to screen readers.

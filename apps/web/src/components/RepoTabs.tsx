@@ -29,15 +29,34 @@ export function RepoTabs({ org, repo, openCounts }: {
   const issueCount = openCounts.issues;
   const pullRequestCount = openCounts.pullRequests;
   const [counts, setCounts] = useState({ issues: issueCount, pullRequests: pullRequestCount });
+  const countsRef = useRef(counts);
+  const repoKey = `${org}/${repo}`;
+  const previousRepoKey = useRef(repoKey);
+  const [announcement, setAnnouncement] = useState("");
   const previousPath = useRef(pathname);
   useEffect(() => {
-    setCounts({ issues: issueCount, pullRequests: pullRequestCount });
-  }, [issueCount, pullRequestCount]);
+    const nextCounts = { issues: issueCount, pullRequests: pullRequestCount };
+    const changedRepository = previousRepoKey.current !== repoKey;
+    if (!changedRepository) {
+      const changes = [
+        nextCounts.issues !== countsRef.current.issues && `Open issue count is now ${nextCounts.issues}.`,
+        nextCounts.pullRequests !== countsRef.current.pullRequests && `Open pull request count is now ${nextCounts.pullRequests}.`,
+      ].filter(Boolean);
+      if (changes.length > 0) setAnnouncement(changes.join(" "));
+    }
+    previousRepoKey.current = repoKey;
+    countsRef.current = nextCounts;
+    setCounts(nextCounts);
+  }, [issueCount, pullRequestCount, repoKey]);
   useEffect(() => {
     const onIssueCountChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; delta?: number }>).detail;
       if (detail?.org !== org || detail.repo !== repo || (detail.delta !== 1 && detail.delta !== -1)) return;
-      setCounts((current) => ({ ...current, issues: Math.max(0, current.issues + detail.delta!) }));
+      const nextCounts = { ...countsRef.current, issues: Math.max(0, countsRef.current.issues + detail.delta) };
+      if (nextCounts.issues === countsRef.current.issues) return;
+      countsRef.current = nextCounts;
+      setCounts(nextCounts);
+      setAnnouncement(`Open issue count is now ${nextCounts.issues}.`);
     };
     window.addEventListener("forge:repo-issue-count-changed", onIssueCountChanged);
     return () => window.removeEventListener("forge:repo-issue-count-changed", onIssueCountChanged);
@@ -50,6 +69,7 @@ export function RepoTabs({ org, repo, openCounts }: {
   const base = "/" + org + "/" + repo;
   return (
     <nav aria-label="Repository navigation" className="repo-tabs">
+      <span className="sr-only repo-tab-count-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>
       {tabs.map(({ slug, label, Icon }) => {
         const href = slug ? base + "/" + slug : base;
         const active = slug ? pathname === href || pathname.startsWith(href + "/") : pathname === base;
