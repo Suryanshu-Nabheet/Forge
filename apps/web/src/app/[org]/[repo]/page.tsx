@@ -78,7 +78,7 @@ export default async function CodePage({ params, searchParams }: PageProps) {
       <section className="min-w-0">
         <div className="code-toolbar">
           <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} path={treePath} />
-          <FileFinder org={org} repo={repo} branch={branch} />
+          <FileFinder org={org} repo={repo} branch={branch} path={treePath} />
           {branches.length > 1 && (
             <a href={`/${org}/${repo}/branches`} className="code-toolbar-link">{branches.length} branches</a>
           )}

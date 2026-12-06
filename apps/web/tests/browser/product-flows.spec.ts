@@ -122,6 +122,31 @@ test.describe("Forge browser product flows", () => {
       },
       async () => { await fileSearch.press("Enter"); },
     );
+    const fileFinderDialog = page.getByRole("dialog", { name: "Find a file" });
+    await expect(fileFinderDialog).toHaveCount(0);
+    const fileFinderTrigger = page.getByRole("button", { name: "Find file" });
+    await expect(fileFinderTrigger).toBeFocused();
+
+    const failFileSearch = async (route: Route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === `/api/${org}/${repo}/files` && url.searchParams.get("q") === "network-failure") {
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "temporary search failure" }) });
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route("**/*", failFileSearch);
+    await fileFinderTrigger.click();
+    const retryableFileSearch = page.getByRole("combobox", { name: "Search repository files" });
+    await retryableFileSearch.fill("network-failure");
+    await expect(page.getByRole("dialog", { name: "Find a file" }).getByRole("alert"))
+      .toHaveText("Could not search files. Try again.");
+    await expect(retryableFileSearch).toBeFocused();
+    await retryableFileSearch.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Find a file" })).toHaveCount(0);
+    await expect(fileFinderTrigger).toBeFocused();
+    await page.unroute("**/*", failFileSearch);
+
     await expectClientHistoryNavigation(page, "back", async () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
       await expect(page.locator(".file-tree-row").filter({ hasText: "search-target.txt" })).toBeVisible();

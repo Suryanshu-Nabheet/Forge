@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { File, FileArchive, FileAudio, FileCode2, FileImage, FileJson2, FileText, FileVideo, Folder, Search } from "lucide-react";
 import { fileTreeIconKind, sortTreeEntries } from "@/components/repo-tree";
 
@@ -9,12 +10,18 @@ interface FileFinderProps {
   org: string;
   repo: string;
   branch: string;
+  path: string;
 }
 
 type SearchState = "idle" | "loading" | "ready" | "error";
 type SearchEntry = { path: string; type: "blob" | "tree" };
 
-export function FileFinder({ org, repo, branch }: FileFinderProps) {
+export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
+  const router = useRouter();
+  const routeKey = `${branch}\0${path}`;
+  const previousRoute = useRef(routeKey);
+  const openRoute = useRef<string | null>(null);
+  const routeCloseTimer = useRef<number | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
@@ -24,26 +31,58 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
   const [truncated, setTruncated] = useState(false);
   const [state, setState] = useState<SearchState>("idle");
   const [activeIndex, setActiveIndex] = useState(0);
+  const isOpen = open && openRoute.current === routeKey;
 
   useEffect(() => {
     document.getElementById(`file-finder-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
 
-  const close = () => {
+  const close = useCallback(() => {
+    openRoute.current = null;
+    if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
+    routeCloseTimer.current = null;
     setOpen(false);
     setQuery("");
     setEntries([]);
     setState("idle");
     window.setTimeout(() => triggerRef.current?.focus(), 0);
+  }, []);
+
+  useEffect(() => {
+    if (previousRoute.current === routeKey) return;
+    previousRoute.current = routeKey;
+    if (openRoute.current === null) return;
+    openRoute.current = null;
+    routeCloseTimer.current = window.setTimeout(() => {
+      routeCloseTimer.current = null;
+      setOpen(false);
+      setQuery("");
+      setEntries([]);
+      setState("idle");
+      setActiveIndex(0);
+      triggerRef.current?.focus();
+    }, 0);
+  }, [routeKey]);
+
+  useEffect(() => () => {
+    if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
+  }, []);
+
+  const openFinder = () => {
+    if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
+    routeCloseTimer.current = null;
+    openRoute.current = routeKey;
+    setOpen(true);
   };
 
   const selectPath = (path: string) => {
-    const index = entries.findIndex((entry) => entry.path === path);
-    document.getElementById(`file-finder-option-${index}`)?.click();
+    if (!entries.some((entry) => entry.path === path)) return;
+    window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo } }));
+    router.push(`/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`);
   };
 
   useEffect(() => {
-    if (open) {
+    if (isOpen) {
       window.setTimeout(() => inputRef.current?.focus(), 0);
       return;
     }
@@ -52,20 +91,15 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
       if (event.key.toLowerCase() !== "t" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (target?.closest("input, textarea, select, button, [contenteditable='true'], [role='textbox']")) return;
       event.preventDefault();
+      openRoute.current = routeKey;
       setOpen(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+  }, [isOpen, routeKey]);
 
   useEffect(() => {
-    if (!open || !query.trim()) {
-      setEntries([]);
-      setTruncated(false);
-      setState("idle");
-      setActiveIndex(0);
-      return;
-    }
+    if (!isOpen || !query.trim()) return;
 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
@@ -95,7 +129,7 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [branch, open, org, query, repo]);
+  }, [branch, isOpen, org, query, repo]);
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && entries.length > 0) {
@@ -138,15 +172,15 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
         type="button"
         className="btn code-file-search-trigger"
         aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
+        aria-expanded={isOpen}
+        onClick={openFinder}
       >
         <Search size={14} aria-hidden="true" />
         <span>Find file</span>
         <kbd aria-hidden="true">T</kbd>
       </button>
 
-      {open && (
+      {isOpen && (
         <div className="file-finder-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
           <section ref={dialogRef} className="file-finder-dialog" role="dialog" aria-modal="true" aria-labelledby="file-finder-title" onKeyDown={onDialogKeyDown}>
             <h2 id="file-finder-title" className="sr-only">Find a file</h2>
