@@ -18,7 +18,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Show confirmed issue comments and replies immediately after posting.
 - [x] Test repository progress behavior for browser back/forward and interrupted navigation.
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
-- [ ] Verify repository loading announcements and progress state with reduced-motion settings.
+- [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [ ] Reconcile optimistic issue and pull-request status after refresh errors or external updates.
 - [ ] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 

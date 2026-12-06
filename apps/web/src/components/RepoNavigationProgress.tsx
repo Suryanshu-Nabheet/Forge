@@ -84,7 +84,7 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
   }, [org, repo]);
 
   return (
-    <div ref={progressRef} className="repo-navigation-progress" hidden role="status" aria-label="Loading repository" aria-busy="false">
+    <div ref={progressRef} className="repo-navigation-progress" hidden role="status" aria-label="Loading repository" aria-live="polite" aria-atomic="true" aria-busy="false">
       <span className="sr-only">Loading repository…</span>
       <span className="repo-navigation-progress-bar" aria-hidden="true" />
     </div>

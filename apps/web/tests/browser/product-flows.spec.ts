@@ -110,6 +110,8 @@ test.describe("Forge browser product flows", () => {
     const selectedOptionId = await selectedOption.getAttribute("id");
     if (!selectedOptionId) throw new Error("The selected file result must have an id for aria-activedescendant.");
     await expect(fileSearch).toHaveAttribute("aria-activedescendant", selectedOptionId);
+    await fileSearch.press("ArrowUp");
+    await expect(folderResult).toHaveAttribute("aria-selected", "true");
     await expectClientRouteTransition(
       page,
       folderResult,
@@ -118,6 +120,7 @@ test.describe("Forge browser product flows", () => {
         await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
         await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
       },
+      async () => { await fileSearch.press("Enter"); },
     );
     await expectClientHistoryNavigation(page, "back", async () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
@@ -128,15 +131,22 @@ test.describe("Forge browser product flows", () => {
       await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
     });
 
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.evaluate(({ orgSlug, repoName }) => {
       window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org: orgSlug, repo: repoName } }));
     }, { orgSlug: org, repoName: repo });
     const navigationProgress = page.locator('.repo-navigation-progress[aria-label="Loading repository"]');
+    const loadingStatus = page.getByRole("status", { name: "Loading repository" });
     await expect(navigationProgress).toBeVisible();
     await expect(navigationProgress).toHaveAttribute("aria-busy", "true");
+    await expect(loadingStatus).toHaveAttribute("aria-live", "polite");
+    await expect(loadingStatus).toHaveAttribute("aria-atomic", "true");
+    await expect(loadingStatus).toHaveText("Loading repository…");
+    await expect(navigationProgress.locator(".repo-navigation-progress-bar")).toHaveCSS("animation-name", "none");
     await page.waitForTimeout(15_100);
     await expect(navigationProgress).toBeHidden();
     await expect(navigationProgress).toHaveAttribute("aria-busy", "false");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.evaluate(() => {
       const hashLink = document.createElement("a");
       hashLink.href = `${window.location.pathname}${window.location.search}#repository-heading`;
@@ -757,6 +767,7 @@ async function expectClientRouteTransition(
   link: Locator,
   matchesRscRequest: (url: URL) => boolean,
   verifyDestination: () => Promise<void>,
+  activate?: () => Promise<void>,
 ): Promise<void> {
   let documentNavigations = 0;
   let rscRequests = 0;
@@ -777,7 +788,8 @@ async function expectClientRouteTransition(
   });
   page.on("request", trackDocumentNavigation);
   try {
-    await link.click();
+    if (activate) await activate();
+    else await link.click();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen)).toBe("true");
     await verifyDestination();
     await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
