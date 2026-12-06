@@ -83,6 +83,20 @@ export function RepoTabs({ org, repo, openCounts }: {
     previousPath.current = pathname;
     router.refresh();
   }, [pathname, router]);
+  useEffect(() => {
+    let lastRefresh = 0;
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastRefresh < 1000) return;
+      lastRefresh = now;
+      router.refresh();
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [router]);
   const base = "/" + org + "/" + repo;
   return (
     <nav aria-label="Repository navigation" className="repo-tabs" data-issue-count={counts.issues}>

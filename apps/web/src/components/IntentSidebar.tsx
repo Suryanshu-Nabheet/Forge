@@ -3,24 +3,32 @@
 // Intent sidebar: status toggle, label editor, title/description editing.
 // Talks to PATCH /api/:org/:repo/issues/:number.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function IntentSidebar({ org, repo, number, status, labels, title, description, assignees }: {
+export function IntentSidebar({ org, repo, number, status, statusVersion, labels, title, description, assignees }: {
   org: string; repo: string; number: number;
-  status: string; labels: string[]; title: string; description: string;
+  status: string; statusVersion: string; labels: string[]; title: string; description: string;
   assignees: string[];
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: string } | null>(null);
-  const currentStatus = optimisticStatus?.number === number ? optimisticStatus.status : status;
+  const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: string; baseVersion: string } | null>(null);
+  const currentStatus = optimisticStatus?.number === number && optimisticStatus.baseVersion === statusVersion
+    ? optimisticStatus.status
+    : status;
   const [labelDraft, setLabelDraft] = useState("");
   const [assigneeDraft, setAssigneeDraft] = useState("");
   const [editing, setEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
   const [descDraft, setDescDraft] = useState(description);
+
+  useEffect(() => {
+    if (optimisticStatus && (optimisticStatus.number !== number || optimisticStatus.baseVersion !== statusVersion)) {
+      setOptimisticStatus(null);
+    }
+  }, [number, optimisticStatus, statusVersion]);
 
   async function patch(body: Record<string, unknown>, tag: string) {
     setBusy(tag);
@@ -33,13 +41,18 @@ export function IntentSidebar({ org, repo, number, status, labels, title, descri
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
-      if (tag === "status" && (body.status === "open" || body.status === "closed")) {
-        setOptimisticStatus({ number, status: body.status });
+      const nextStatus = body.status === "open" || body.status === "closed" ? body.status : null;
+      if (tag === "status" && nextStatus) {
+        setOptimisticStatus((current) => ({
+          number,
+          status: nextStatus,
+          baseVersion: current?.number === number ? current.baseVersion : statusVersion,
+        }));
         window.dispatchEvent(new CustomEvent("forge:repo-issue-status-changed", {
-          detail: { org, repo, number, status: body.status },
+          detail: { org, repo, number, status: nextStatus },
         }));
         window.dispatchEvent(new CustomEvent("forge:repo-issue-count-changed", {
-          detail: { org, repo, delta: body.status === "closed" ? -1 : 1 },
+          detail: { org, repo, delta: nextStatus === "closed" ? -1 : 1 },
         }));
       }
       router.refresh();

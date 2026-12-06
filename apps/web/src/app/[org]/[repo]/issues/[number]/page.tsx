@@ -168,6 +168,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
             repo={repo}
             number={intent.number}
             status={intent.status}
+            statusVersion={intent.updatedAt.toISOString()}
             labels={intent.labels}
             title={intent.title}
             description={intent.description ?? ""}

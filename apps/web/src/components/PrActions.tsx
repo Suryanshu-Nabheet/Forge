@@ -5,9 +5,9 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function PrActions({ org, repo, number, status, approvals }: {
+export function PrActions({ org, repo, number, status, statusVersion, approvals }: {
   org: string; repo: string; number: number;
-  status: "open" | "merged" | "closed";
+  status: "open" | "merged" | "closed"; statusVersion: string;
   approvals: Array<{ state: string; by: string; handle: string }>;
 }) {
   const router = useRouter();
@@ -18,13 +18,19 @@ export function PrActions({ org, repo, number, status, approvals }: {
   const [comment, setComment] = useState("");
   const [showComment, setShowComment] = useState(false);
   const [interactive, setInteractive] = useState(false);
-  const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: "open" | "merged" | "closed" } | null>(null);
+  const [optimisticStatus, setOptimisticStatus] = useState<{
+    number: number;
+    status: "open" | "merged" | "closed";
+    baseVersion: string;
+  } | null>(null);
   const [optimisticApproval, setOptimisticApproval] = useState<{
     number: number;
     handle: string;
     approval: typeof approvals[number] | null;
   } | null>(null);
-  const currentStatus = optimisticStatus?.number === number ? optimisticStatus.status : status;
+  const currentStatus = optimisticStatus?.number === number && optimisticStatus.baseVersion === statusVersion
+    ? optimisticStatus.status
+    : status;
   const currentApprovals = optimisticApproval?.number === number
     ? [
         ...approvals.filter((approval) => approval.handle !== optimisticApproval.handle),
@@ -33,6 +39,11 @@ export function PrActions({ org, repo, number, status, approvals }: {
     : approvals;
 
   useEffect(() => setInteractive(true), []);
+  useEffect(() => {
+    if (optimisticStatus && (optimisticStatus.number !== number || optimisticStatus.baseVersion !== statusVersion)) {
+      setOptimisticStatus(null);
+    }
+  }, [number, optimisticStatus, statusVersion]);
   useEffect(() => {
     if (!optimisticApproval || optimisticApproval.number !== number) return;
     const serverApproval = approvals.find((approval) => approval.handle === optimisticApproval.handle);
@@ -43,7 +54,11 @@ export function PrActions({ org, repo, number, status, approvals }: {
   }, [approvals, number, optimisticApproval]);
 
   function publishStatus(next: "open" | "merged" | "closed") {
-    setOptimisticStatus({ number, status: next });
+    setOptimisticStatus((current) => ({
+      number,
+      status: next,
+      baseVersion: current?.number === number ? current.baseVersion : statusVersion,
+    }));
     window.dispatchEvent(new CustomEvent("forge:pull-status-changed", {
       detail: { org, repo, number, status: next },
     }));

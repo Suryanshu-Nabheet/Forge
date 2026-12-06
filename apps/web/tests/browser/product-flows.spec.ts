@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { expect, test, type Page, type BrowserContext, type Locator } from "@playwright/test";
+import { expect, test, type Page, type BrowserContext, type Locator, type Route } from "@playwright/test";
 
 const exec = promisify(execFile);
 const baseURL = process.env.FORGE_BROWSER_TEST_BASE_URL ?? "http://127.0.0.1:3100";
@@ -335,6 +335,37 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
     await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
 
+    let failedIssueRefreshes = 0;
+    const failIssueRefresh = async (route: Route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === `/${org}/${repo}/issues/1` && url.searchParams.has("_rsc")) {
+        failedIssueRefreshes++;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route("**/*", failIssueRefresh);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.locator(".intent-status-pill")).toHaveText("Closed");
+    await expect.poll(() => failedIssueRefreshes).toBeGreaterThan(0);
+    await page.unroute("**/*", failIssueRefresh);
+    const externalIssueUpdate = await page.evaluate(async ({ orgSlug, repoName }) => {
+      const response = await fetch(`/api/${orgSlug}/${repoName}/issues/1`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "open" }),
+      });
+      return { ok: response.ok, body: await response.json() };
+    }, { orgSlug: org, repoName: repo });
+    expect(externalIssueUpdate).toMatchObject({ ok: true, body: { ok: true } });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
+    await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
+
     await page.goto(`/${org}/${repo}/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "New issue" })).toBeVisible();
@@ -363,10 +394,10 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await captureResponsiveUi(page, "inbox");
     const issueNotifications = page.locator(".inbox-notification-row").filter({ hasText: "Browser-created issue" });
-    await expect(issueNotifications).toHaveCount(5);
+    await expect(issueNotifications).toHaveCount(7);
     await expect(issueNotifications.first()).toContainText("Browser-created issue");
     await page.getByRole("button", { name: "Unread" }).click();
-    await expect(issueNotifications).toHaveCount(5);
+    await expect(issueNotifications).toHaveCount(7);
     await page.getByRole("button", { name: "Mark all read" }).click();
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
 
@@ -478,6 +509,20 @@ test.describe("Forge browser product flows", () => {
     await expect(buildLogs).not.toHaveAttribute("open");
     await buildLogs.locator("summary").click();
     await expect(buildLogs).toHaveAttribute("open", "");
+
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.locator(".pr-status-badge")).toContainText("closed");
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+    const externalPullUpdate = await page.context().request.post(`${baseURL}/api/${org}/${repo}/pulls/1/status`, {
+      data: { status: "open" },
+    });
+    expect(externalPullUpdate.ok()).toBe(true);
+    expect(await externalPullUpdate.json()).toMatchObject({ ok: true, status: "open" });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.locator(".pr-status-badge")).toContainText("open");
+    await expect(page.getByRole("button", { name: "Merge pull request" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Pull requests 1 open", exact: true })).toBeVisible();
+
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(".pr-status-badge")).toContainText("merged");
