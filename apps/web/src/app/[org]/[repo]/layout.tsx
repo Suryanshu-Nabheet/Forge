@@ -1,8 +1,10 @@
+import { Suspense } from "react";
 import { findVisibleRepo } from "@/server/authz";
 import { repoSocial, forkParent, repoOpenCounts } from "@/server/api";
 import { currentUser } from "@/server/session";
 import { RepoSocialButtons } from "@/components/RepoSocialButtons";
 import { RepoTabs } from "@/components/RepoTabs";
+import { RepoNavigationProgress } from "@/components/RepoNavigationProgress";
 import { Globe2, LockKeyhole } from "lucide-react";
 
 export default async function RepoLayout({
@@ -25,6 +27,7 @@ export default async function RepoLayout({
   ]);
   return (
     <div>
+      <Suspense fallback={null}><RepoNavigationProgress org={org} repo={repo} /></Suspense>
       <div className="repo-heading">
         <div className="repo-heading-top flex items-center gap-3 flex-wrap">
           <h1 className="repo-title">

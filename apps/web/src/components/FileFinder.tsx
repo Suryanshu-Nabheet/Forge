@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { File, FileArchive, FileAudio, FileCode2, FileImage, FileJson2, FileText, FileVideo, Folder, Search } from "lucide-react";
 import { fileTreeIconKind, sortTreeEntries } from "@/components/repo-tree";
 
@@ -15,7 +15,6 @@ type SearchState = "idle" | "loading" | "ready" | "error";
 type SearchEntry = { path: string; type: "blob" | "tree" };
 
 export function FileFinder({ org, repo, branch }: FileFinderProps) {
-  const router = useRouter();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
@@ -35,8 +34,8 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
   };
 
   const selectPath = (path: string) => {
-    close();
-    router.push(`/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`);
+    const index = entries.findIndex((entry) => entry.path === path);
+    document.getElementById(`file-finder-option-${index}`)?.click();
   };
 
   useEffect(() => {
@@ -169,20 +168,20 @@ export function FileFinder({ org, repo, branch }: FileFinderProps) {
               {state === "error" && <p className="file-finder-hint is-error" role="alert">Could not search files. Try again.</p>}
               {state === "ready" && entries.length === 0 && <p className="file-finder-hint" role="status">No files or folders match “{query.trim()}”.</p>}
               {entries.map((entry, index) => (
-                <button
+                <Link
                   id={`file-finder-option-${index}`}
                   key={`${entry.type}:${entry.path}`}
-                  type="button"
+                  href={`/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(entry.path)}`}
+                  prefetch={false}
                   className={`file-finder-result${index === activeIndex ? " is-active" : ""}`}
                   role="option"
                   aria-selected={index === activeIndex}
                   aria-label={`${entry.type === "tree" ? "Folder" : "File"} ${entry.path}`}
                   onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => selectPath(entry.path)}
                 >
                   {entry.type === "tree" ? <Folder size={16} aria-hidden="true" className="tree-icon is-folder" /> : iconForPath(entry.path)}
                   <span>{entry.path}{entry.type === "tree" ? "/" : ""}</span>
-                </button>
+                </Link>
               ))}
               {truncated && <p className="file-finder-hint">Showing the first {entries.length} matches. Add more letters to narrow the search.</p>}
             </div>

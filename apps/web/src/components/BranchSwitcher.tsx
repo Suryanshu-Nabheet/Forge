@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type KeyboardEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import Link from "next/link";
 import { Check, ChevronDown, GitBranch, Search } from "lucide-react";
 
 interface BranchSwitcherProps {
@@ -14,14 +14,12 @@ interface BranchSwitcherProps {
 }
 
 export function BranchSwitcher({ org, repo, branch, branches, path, destination }: BranchSwitcherProps) {
-  const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [isPending, startTransition] = useTransition();
   const availableBranches = branches.length > 0 ? branches : [branch];
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const matches = availableBranches.filter((candidate) => candidate.toLocaleLowerCase().includes(normalizedQuery));
@@ -53,18 +51,30 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
 
   useEffect(() => setActiveIndex(0), [query]);
 
+  useEffect(() => {
+    setOpen(false);
+    setQuery("");
+  }, [branch]);
+
   const close = () => {
     setOpen(false);
     setQuery("");
   };
 
   const selectBranch = (selected: string) => {
-    close();
-    if (selected === branch) return;
+    if (selected === branch) {
+      close();
+      return;
+    }
+    const index = matches.indexOf(selected);
+    document.getElementById(`branch-switcher-option-${index}`)?.click();
+  };
+
+  const target = destination ?? `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
+  const hrefForBranch = (selected: string) => {
     const params = new URLSearchParams({ ref: selected });
     if (path) params.set("path", path);
-    const target = destination ?? `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
-    startTransition(() => router.push(`${target}?${params.toString()}`, { scroll: false }));
+    return `${target}?${params.toString()}`;
   };
 
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -89,7 +99,6 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
         aria-label={`Select branch, current ${branch}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-busy={isPending}
         onClick={() => setOpen((value) => !value)}
       >
         <GitBranch size={14} aria-hidden="true" />
@@ -119,20 +128,24 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
             {matches.length === 0 ? (
               <p className="branch-switcher-empty" role="status">No branches match “{query.trim()}”.</p>
             ) : matches.map((candidate, index) => (
-              <button
+              <Link
                 id={`branch-switcher-option-${index}`}
                 key={candidate}
-                type="button"
+                href={hrefForBranch(candidate)}
+                scroll={false}
+                prefetch={false}
                 role="option"
                 aria-selected={candidate === branch}
                 className={`branch-switcher-option${index === activeIndex ? " is-active" : ""}`}
                 onMouseEnter={() => setActiveIndex(index)}
-                onClick={() => selectBranch(candidate)}
+                onClick={() => {
+                  if (candidate === branch) close();
+                }}
               >
                 <GitBranch size={14} aria-hidden="true" />
                 <span>{candidate}</span>
                 {candidate === branch && <Check size={14} aria-label="Current branch" />}
-              </button>
+              </Link>
             ))}
           </div>
           <div className="branch-switcher-footer">

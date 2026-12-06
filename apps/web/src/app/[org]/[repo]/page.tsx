@@ -1,4 +1,5 @@
 import { findVisibleRepo } from "@/server/authz";
+import Link from "next/link";
 import { listBranchesDb, resolveBranchSha, repoTree, repoBlob, repoCommits } from "@/server/api";
 import { repoGitDir, treePathCommits, type TreePathCommit } from "@forge/git";
 import { Markdown } from "@/components/Markdown";
@@ -260,7 +261,7 @@ function RepoBreadcrumb({ org, repo, branch, path }: {
   let currentPath = "";
   return (
     <nav className="file-breadcrumb" aria-label="File path">
-      <a href={`/${org}/${repo}?ref=${encodeURIComponent(branch)}`}>Code</a>
+      <Link href={`/${org}/${repo}?ref=${encodeURIComponent(branch)}`}>Code</Link>
       {segments.map((segment, index) => {
         currentPath = currentPath ? `${currentPath}/${segment}` : segment;
         const isCurrent = index === segments.length - 1;
@@ -270,7 +271,7 @@ function RepoBreadcrumb({ org, repo, branch, path }: {
             <ChevronRight size={13} aria-hidden="true" />
             {isCurrent
               ? <span aria-current="page">{segment}</span>
-              : <a href={href}>{segment}</a>}
+              : <Link href={href}>{segment}</Link>}
           </span>
         );
       })}
@@ -285,7 +286,7 @@ function UpDir({ org, repo, branch, treePath }: { org: string; repo: string; bra
     <div className="file-tree-row" role="listitem">
       <div className="file-tree-name">
         <ChevronUp size={15} aria-hidden="true" className="tree-icon" />
-        <a href={href} className="mono">..</a>
+        <Link href={href} className="mono">..</Link>
       </div>
       <span className="file-tree-commit">Parent directory</span>
       <span className="file-tree-date">—</span>
@@ -304,12 +305,12 @@ function TreeRow({ org, repo, branch, entry, treePath, lastCommit }: {
     <div className="file-tree-row" role="listitem">
       <div className="file-tree-name">
         <TreeEntryIcon path={name} isDirectory={isTree} />
-        <a href={href}>{name}</a>
+        <Link href={href} prefetch={false}>{name}</Link>
       </div>
       {lastCommit ? (
-        <a className="file-tree-commit" href={`/${org}/${repo}/commits/${lastCommit.sha}`} title={`${lastCommit.message} by ${lastCommit.authorName}`}>
+        <Link className="file-tree-commit" href={`/${org}/${repo}/commits/${lastCommit.sha}`} title={`${lastCommit.message} by ${lastCommit.authorName}`}>
           {lastCommit.message || "(no commit message)"}
-        </a>
+        </Link>
       ) : <span className="file-tree-commit">—</span>}
       {lastCommit ? (
         <time className="file-tree-date" dateTime={lastCommit.committedAt} title={lastCommit.committedAt}>

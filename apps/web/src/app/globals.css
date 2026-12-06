@@ -61,6 +61,30 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+.repo-navigation-progress {
+  position: fixed;
+  z-index: 1000;
+  inset: 0 0 auto;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.repo-navigation-progress-bar {
+  display: block;
+  width: 35%;
+  height: 100%;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: repo-navigation-progress 1s ease-in-out infinite;
+}
+@keyframes repo-navigation-progress {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(310%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .repo-navigation-progress-bar { width: 100%; animation: none !important; box-shadow: none; opacity: 0.75; }
+}
+
 * {
   border-color: var(--border);
 }

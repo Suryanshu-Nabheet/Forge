@@ -5,7 +5,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 ## UI/UX & Keyboard-First Polish (`apps/web`)
 
 - [x] Make command-palette arrow navigation wrap and support Home/End, with browser coverage.
-- [ ] Add repository-route loading feedback that preserves client-side navigation; cover folder, issue, and pull-request transitions in the browser suite.
+- [x] Add repository-route loading feedback that preserves client-side navigation; cover folder, issue, and pull-request transitions in the browser suite.
 - [x] Announce stale branch-deletion failures accessibly and require reconfirmation with the latest branch tip.
 - [x] Make keyboard shortcuts discoverable from the command palette and help UI.
 - [x] Keep repository issue counts current after client-side issue creation.
@@ -13,6 +13,11 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep repository issue counts correct after closing or reopening an issue from its detail page.
 - [ ] Announce live repository issue and pull request count changes to assistive technology.
 - [ ] Verify keyboard help on narrow viewports and with keyboard-only navigation.
+- [ ] Test repository progress behavior for browser back/forward and interrupted navigation.
+- [ ] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
+- [ ] Verify repository loading announcements and progress state with reduced-motion settings.
+- [ ] Reconcile optimistic issue and pull-request status after refresh errors or external updates.
+- [ ] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 

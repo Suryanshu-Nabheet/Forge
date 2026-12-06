@@ -1,4 +1,5 @@
 import { findVisibleRepo } from "@/server/authz";
+import Link from "next/link";
 import { listIntentsPage } from "@/server/api";
 import { ArrowRight, CheckCircle2, CircleDot, Clock3, GitBranch, Plus, Search, Sparkles, Tag } from "lucide-react";
 
@@ -88,7 +89,7 @@ export default async function IssuesPage({ params, searchParams }: {
           {intents.map((intent) => {
             const completed = intent.status === "done" || intent.status === "closed";
             return (
-              <a key={intent.id} href={`/${org}/${repo}/issues/${intent.number}`} className="intent-list-row">
+              <Link key={intent.id} href={`/${org}/${repo}/issues/${intent.number}`} prefetch={false} className="intent-list-row">
                 <span className={`intent-status-icon ${completed ? "is-complete" : "is-active"}`}>
                   {completed ? <CheckCircle2 size={17} aria-hidden="true" /> : <CircleDot size={17} aria-hidden="true" />}
                 </span>
@@ -106,7 +107,7 @@ export default async function IssuesPage({ params, searchParams }: {
                   <span className="intent-created"><Clock3 size={12} aria-hidden="true" /><time dateTime={intent.createdAt}>{timeAgo(intent.createdAt)}</time></span>
                 </span>
                 <ArrowRight className="intent-list-arrow" size={15} aria-hidden="true" />
-              </a>
+              </Link>
             );
           })}
         </section>

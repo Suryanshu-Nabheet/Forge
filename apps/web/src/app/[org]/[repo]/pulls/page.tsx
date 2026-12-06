@@ -1,4 +1,5 @@
 import { findVisibleRepo } from "@/server/authz";
+import Link from "next/link";
 import { listPrsPage } from "@/server/api";
 import { prRiskColor } from "@/components/risk";
 import { ArrowRight, CheckCircle2, ChevronRight, Clock3, GitMerge, GitPullRequest, Search, XCircle } from "lucide-react";
@@ -87,7 +88,7 @@ export default async function PullsPage({ params, searchParams }: {
           </div>
         )}
         {prs.map((p) => (
-          <a key={p.id} href={`/${org}/${repo}/pulls/${p.number}`} className="pull-list-row">
+          <Link key={p.id} href={`/${org}/${repo}/pulls/${p.number}`} prefetch={false} className="pull-list-row">
             <span className={`pull-status-icon ${p.status === "open" ? "is-open" : p.status === "merged" ? "is-merged" : "is-closed"}`}>
               {p.status === "open" ? <GitPullRequest size={18} aria-hidden="true" /> : p.status === "merged" ? <GitMerge size={18} aria-hidden="true" /> : <XCircle size={18} aria-hidden="true" />}
             </span>
@@ -103,7 +104,7 @@ export default async function PullsPage({ params, searchParams }: {
               {p.riskScore !== null && <span className={`pull-risk ${prRiskColor(p.riskScore)}`}>Risk {Math.round(p.riskScore)} <span>· {p.reviewMode ?? "unrated"}</span></span>}
             </span>
             <ChevronRight className="pull-list-chevron" size={17} aria-hidden="true" />
-          </a>
+          </Link>
         ))}
       </div>
       {(page.hasNewer || page.hasOlder) && (

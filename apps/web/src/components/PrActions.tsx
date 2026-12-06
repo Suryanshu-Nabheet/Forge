@@ -2,7 +2,7 @@
 
 // PR action bar: merge (3 strategies), close, reopen + summary comment form.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export function PrActions({ org, repo, number, status, approvals }: {
@@ -16,6 +16,18 @@ export function PrActions({ org, repo, number, status, approvals }: {
   const [error, setError] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [showComment, setShowComment] = useState(false);
+  const [interactive, setInteractive] = useState(false);
+  const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: "open" | "merged" | "closed" } | null>(null);
+  const currentStatus = optimisticStatus?.number === number ? optimisticStatus.status : status;
+
+  useEffect(() => setInteractive(true), []);
+
+  function publishStatus(next: "open" | "merged" | "closed") {
+    setOptimisticStatus({ number, status: next });
+    window.dispatchEvent(new CustomEvent("forge:pull-status-changed", {
+      detail: { org, repo, number, status: next },
+    }));
+  }
 
   async function post(path: string, body?: unknown) {
     const res = await fetch(path, {
@@ -32,6 +44,7 @@ export function PrActions({ org, repo, number, status, approvals }: {
     setBusy("merge"); setError(null);
     try {
       await post(`/${org}/${repo}/pulls/${number}/merge`, { strategy });
+      publishStatus("merged");
       router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
@@ -41,6 +54,7 @@ export function PrActions({ org, repo, number, status, approvals }: {
     setBusy(next); setError(null);
     try {
       await post(`/api/${org}/${repo}/pulls/${number}/status`, { status: next });
+      publishStatus(next);
       router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
@@ -67,10 +81,10 @@ export function PrActions({ org, repo, number, status, approvals }: {
     finally { setBusy(null); }
   }
 
-  const canReview = status === "open";
+  const canReview = currentStatus === "open";
 
   return (
-    <div className="card p-4 space-y-3">
+    <div className="card p-4 space-y-3" data-pr-actions-ready={interactive ? "true" : "false"}>
       {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
 
       {approvals.length > 0 && (
@@ -90,7 +104,7 @@ export function PrActions({ org, repo, number, status, approvals }: {
         </div>
       )}
 
-      {status === "open" ? (
+      {currentStatus === "open" ? (
         <div className="flex items-center gap-2 flex-wrap">
           <select
             className="input"
@@ -133,8 +147,8 @@ export function PrActions({ org, repo, number, status, approvals }: {
         </div>
       ) : (
         <div className="flex items-center gap-2">
-          <span className="text-[13px] text-[var(--text-dim)]">This PR is {status}.</span>
-          {status === "closed" && (
+          <span className="text-[13px] text-[var(--text-dim)]">This PR is {currentStatus}.</span>
+          {currentStatus === "closed" && (
             <button className="btn" disabled={busy !== null} onClick={() => setStatus("open")}>
               {busy === "open" ? "Reopening…" : "Reopen"}
             </button>

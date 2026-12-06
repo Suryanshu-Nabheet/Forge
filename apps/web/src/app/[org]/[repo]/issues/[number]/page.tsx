@@ -6,8 +6,9 @@ import { eq } from "drizzle-orm";
 import { PlanActionsClient } from "@/components/PlanActionsClient";
 import { IntentSidebar } from "@/components/IntentSidebar";
 import { IntentDiscussion, type IntentComment } from "@/components/IntentDiscussion";
+import { IntentStatusPill } from "@/components/IntentStatusPill";
 import { Markdown } from "@/components/Markdown";
-import { CircleDot, GitBranch, GitPullRequest, Sparkles } from "lucide-react";
+import { GitBranch, GitPullRequest, Sparkles } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +65,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
           <span>#{intent.number}</span>
         </div>
         <div className="intent-detail-opened">
-          <span className={`intent-status-pill status-${intent.status}`}><CircleDot size={12} aria-hidden="true" />{statusLabel(intent.status)}</span>
+          <IntentStatusPill org={org} repo={repo} number={intent.number} status={intent.status} />
           <span className="intent-detail-kind">{kindLabel(intent.kind)}</span>
           <span className="intent-detail-author">Opened by {author?.handle
             ? <a href={`/u/${author.handle}`}>{author.name || `@${author.handle}`}</a>
@@ -182,18 +183,6 @@ function PlanActions({ org, repo, number, hasPlan, planState }: {
   org: string; repo: string; number: number; hasPlan: boolean; planState: string | null;
 }) {
   return <PlanActionsClient org={org} repo={repo} number={number} hasPlan={hasPlan} planState={planState} />;
-}
-
-function statusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    open: "Open",
-    in_progress: "In progress",
-    in_review: "In review",
-    merge_ready: "Ready to merge",
-    done: "Done",
-    closed: "Closed",
-  };
-  return labels[status] ?? status.replaceAll("_", " ");
 }
 
 function kindLabel(kind: string): string {

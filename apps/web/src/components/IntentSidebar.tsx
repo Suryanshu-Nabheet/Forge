@@ -14,6 +14,8 @@ export function IntentSidebar({ org, repo, number, status, labels, title, descri
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: string } | null>(null);
+  const currentStatus = optimisticStatus?.number === number ? optimisticStatus.status : status;
   const [labelDraft, setLabelDraft] = useState("");
   const [assigneeDraft, setAssigneeDraft] = useState("");
   const [editing, setEditing] = useState(false);
@@ -32,6 +34,10 @@ export function IntentSidebar({ org, repo, number, status, labels, title, descri
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       if (tag === "status" && (body.status === "open" || body.status === "closed")) {
+        setOptimisticStatus({ number, status: body.status });
+        window.dispatchEvent(new CustomEvent("forge:repo-issue-status-changed", {
+          detail: { org, repo, number, status: body.status },
+        }));
         window.dispatchEvent(new CustomEvent("forge:repo-issue-count-changed", {
           detail: { org, repo, delta: body.status === "closed" ? -1 : 1 },
         }));
@@ -44,7 +50,7 @@ export function IntentSidebar({ org, repo, number, status, labels, title, descri
     }
   }
 
-  const closable = status === "open" || status === "in_progress" || status === "in_review";
+  const closable = currentStatus === "open" || currentStatus === "in_progress" || currentStatus === "in_review";
 
   return (
     <div className="space-y-4">
@@ -52,9 +58,9 @@ export function IntentSidebar({ org, repo, number, status, labels, title, descri
 
       <div className="card p-4 space-y-3">
         <div className="text-xs uppercase tracking-wide text-[var(--text-faint)]">Status</div>
-        <div className="text-[13px]">{status.replace("_", " ")}</div>
+        <div className="text-[13px]">{currentStatus.replace("_", " ")}</div>
         <div className="flex gap-2">
-          {status === "closed" ? (
+          {currentStatus === "closed" ? (
             <button className="btn text-xs" disabled={busy !== null} onClick={() => void patch({ status: "open" }, "status")}>
               Reopen
             </button>

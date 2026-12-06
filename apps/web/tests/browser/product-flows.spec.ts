@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { expect, test, type Page, type BrowserContext } from "@playwright/test";
+import { expect, test, type Page, type BrowserContext, type Locator } from "@playwright/test";
 
 const exec = promisify(execFile);
 const baseURL = process.env.FORGE_BROWSER_TEST_BASE_URL ?? "http://127.0.0.1:3100";
@@ -84,9 +84,15 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("searchbox", { name: "Search repository files" }).fill("src");
     const folderResult = page.getByRole("option", { name: "Folder src" });
     await expect(folderResult).toBeVisible();
-    await folderResult.click();
-    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
-    await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
+    await expectClientRouteTransition(
+      page,
+      folderResult,
+      (url) => url.pathname === `/${org}/${repo}` && url.searchParams.get("path") === "src" && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
+        await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
+      },
+    );
 
     await page.goto(`/${org}/${repo}/commits`);
     await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();
@@ -240,9 +246,11 @@ test.describe("Forge browser product flows", () => {
     const repoNavigation = page.getByRole("navigation", { name: "Repository navigation" });
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+    await expect(page.locator(".intent-status-pill")).toHaveText("Closed");
     await expect(repoNavigation.getByRole("link", { name: "Issues", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(page.locator(".intent-status-pill")).toHaveText("Open");
     await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}/issues`);
@@ -261,6 +269,12 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText("No issues match these filters")).toBeVisible();
     await page.getByRole("link", { name: "Clear issue filters" }).click();
     await expect(page.locator(".intent-list-row")).toContainText("Browser-created issue");
+    await expectClientRouteTransition(
+      page,
+      page.locator(".intent-list-row"),
+      (url) => url.pathname === `/${org}/${repo}/issues/1` && url.searchParams.has("_rsc"),
+      async () => expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible(),
+    );
     await captureResponsiveUi(page, "issue-list");
 
     await page.goto("/notifications");
@@ -343,12 +357,22 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".pull-list-empty")).toContainText("No pull requests match these filters");
     await page.getByRole("link", { name: "Clear pull request filters" }).click();
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
+    await expectClientRouteTransition(
+      page,
+      page.locator(".pull-list-row"),
+      (url) => url.pathname === `/${org}/${repo}/pulls/1` && url.searchParams.has("_rsc"),
+      async () => expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible(),
+    );
 
     await reviewerPage.goto(`/${org}/${repo}/pulls/1`);
+    await expect(reviewerPage.locator('[data-pr-actions-ready="true"]')).toBeAttached();
+    const approvalResponse = reviewerPage.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/pulls/1/approvals`),
+    );
     await reviewerPage.getByRole("button", { name: "Approve" }).click();
+    expect((await approvalResponse).ok()).toBe(true);
     await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
 
-    await page.goto(`/${org}/${repo}/pulls/1`);
     await expect(page.getByRole("region", { name: "Pull request checks" })).toBeVisible();
     const buildLogs = page.locator("details.live-logs");
     await expect(buildLogs.locator("summary")).toContainText("Build and job logs");
@@ -360,6 +384,7 @@ test.describe("Forge browser product flows", () => {
     await expect(buildLogs).toHaveAttribute("open", "");
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(".pr-status-badge")).toContainText("merged");
 
     await page.goto(`/${org}/${repo}/branches`);
     const featureBranch = page.locator(".branch-list-row").filter({ hasText: "feature-browser" });
@@ -603,6 +628,45 @@ test.describe("Forge browser product flows", () => {
     }
   });
 });
+
+async function expectClientRouteTransition(
+  page: Page,
+  link: Locator,
+  matchesRscRequest: (url: URL) => boolean,
+  verifyDestination: () => Promise<void>,
+): Promise<void> {
+  let documentNavigations = 0;
+  let rscRequests = 0;
+  const trackDocumentNavigation = (request: import("@playwright/test").Request) => {
+    if (request.isNavigationRequest() && request.resourceType() === "document") documentNavigations++;
+    if (matchesRscRequest(new URL(request.url()))) rscRequests++;
+  };
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.forgeRepoProgressSeen = "false";
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.repo-navigation-progress[aria-label="Loading repository"]')) return;
+      document.documentElement.dataset.forgeRepoProgressSeen = "true";
+      observer.disconnect();
+    });
+    observer.observe(document.documentElement, { attributes: true, childList: true, subtree: true });
+    (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver = observer;
+  });
+  page.on("request", trackDocumentNavigation);
+  try {
+    await link.click();
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen)).toBe("true");
+    await verifyDestination();
+    expect(documentNavigations).toBe(0);
+    expect(rscRequests).toBeGreaterThan(0);
+  } finally {
+    page.off("request", trackDocumentNavigation);
+    await page.evaluate(() => {
+      (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver?.disconnect();
+      delete document.documentElement.dataset.forgeRepoProgressSeen;
+    });
+  }
+}
 
 async function captureResponsiveUi(page: Page, screen: string): Promise<void> {
   const screenshotDir = path.join(tmpdir(), "forge-ui-review");

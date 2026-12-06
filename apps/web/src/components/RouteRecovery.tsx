@@ -2,8 +2,8 @@ import React from "react";
 
 export function RouteLoadingFallback() {
   return (
-    <section className="space-y-4" role="status" aria-label="Loading repository" aria-busy="true">
-      <span className="sr-only">Loading repository…</span>
+    <section className="space-y-4" role="status" aria-label="Loading repository content" aria-busy="true">
+      <span className="sr-only">Loading repository content…</span>
       <div className="card p-5" aria-hidden="true">
         <div className="flex items-center gap-3">
           <div className="h-8 w-8 motion-safe:animate-pulse rounded-md bg-[var(--bg-hover)]" />

@@ -5,6 +5,7 @@ import { getPr, prDiff, prComments, prPreviews, prJobEvents, listApprovals } fro
 import { repoGitDir, isMergeable } from "@forge/git";
 import { prRiskColor, riskLabel } from "@/components/risk";
 import { PrActions } from "@/components/PrActions";
+import { PrStatusBadge } from "@/components/PrStatusBadge";
 import { Markdown } from "@/components/Markdown";
 import { LiveLogs } from "@/components/LiveLogs";
 import { DiffCommentBox, ThreadResolveButton } from "@/components/DiffCommentBox";
@@ -49,7 +50,7 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
       <div className="flex items-baseline gap-3 flex-wrap mb-1">
         <h1 className="text-lg font-semibold">{pr.title}</h1>
         <span className="text-[var(--text-faint)]">#{pr.number}</span>
-        <StatusBadge status={pr.status} />
+        <PrStatusBadge org={org} repo={repo} number={pr.number} status={pr.status} />
         {mergeable === false && (
           <span className="text-xs text-[var(--red)] border border-[var(--red)] rounded-full px-2 py-px">
             ✕ conflicts with base
@@ -169,11 +170,6 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
       </div>
     </div>
   );
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const color = status === "open" ? "text-[var(--purple)]" : status === "merged" ? "text-[var(--green)]" : "text-[var(--text-faint)]";
-  return <span className={`text-xs ${color}`}>{status === "open" ? "●" : status === "merged" ? "✓" : "✕"} {status}</span>;
 }
 
 function PreviewStatus({ status, adapter }: { status: string; adapter: string }) {

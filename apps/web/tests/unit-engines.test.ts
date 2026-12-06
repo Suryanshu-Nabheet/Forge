@@ -175,9 +175,9 @@ describe("route recovery UI", () => {
     const html = renderToStaticMarkup(React.createElement(mod.RouteLoadingFallback));
 
     expect(html).toContain('role="status"');
-    expect(html).toContain('aria-label="Loading repository"');
+    expect(html).toContain('aria-label="Loading repository content"');
     expect(html).toContain('aria-busy="true"');
-    expect(html).toContain("Loading repository…");
+    expect(html).toContain("Loading repository content…");
     expect(html).toContain('aria-hidden="true"');
   });
 
