@@ -848,7 +848,7 @@ describe("semantic index + Q&A", () => {
     expect(retry.status).toBe(202);
     await waitForIndexReady("fresh", "i1-health");
 
-    await db.query(`UPDATE embedding_indexes SET status='ready', provider_key='legacy' WHERE repo_id=(SELECT id FROM repositories WHERE name='fresh') AND branch='i1-health'`);
+    await db.query(`UPDATE embedding_indexes SET status='ready', provider_key='legacy-model-dimension', model='different-model', dimension=128 WHERE repo_id=(SELECT id FROM repositories WHERE name='fresh') AND branch='i1-health'`);
     const providerStaleStatus = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
     const providerStale = (await providerStaleStatus.json()) as { status: string; providerMatches: boolean; failureReason?: string | null };
     expect(providerStale.status).toBe("stale");
@@ -863,6 +863,15 @@ describe("semantic index + Q&A", () => {
     expect(staleAsk.status).toBe(409);
     expect(staleBody.needsReindex).toBe(true);
     expect(staleBody.status).toBe("stale");
+
+    const incompatibleSearch = await sfetch(`/api/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ q: "health" }),
+    });
+    expect(incompatibleSearch.ok).toBe(true);
+    const incompatibleSearchBody = (await incompatibleSearch.json()) as { results: Array<{ repo: string; branch: string }> };
+    expect(incompatibleSearchBody.results.some((hit) => hit.repo === "acme2/fresh" && hit.branch === "i1-health")).toBe(false);
 
     const rebuild = await sfetch(`/api/acme2/fresh/index`, {
       method: "POST",

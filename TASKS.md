@@ -51,7 +51,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
 - [x] Show actionable retry guidance when semantic indexing fails or is stale.
-- [ ] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
+- [x] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
 - [ ] Expose each branch index's indexed commit, provider, last error, and retry state to repository readers.
 - [ ] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
 

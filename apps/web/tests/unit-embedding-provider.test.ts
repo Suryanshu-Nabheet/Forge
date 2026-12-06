@@ -113,4 +113,23 @@ describe("configured embedding provider", () => {
 
     await expect(embedQuery("question")).rejects.toThrow("embedding dimension mismatch");
   });
+
+  it("rejects a provider that changes vector dimensions between batches", async () => {
+    vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
+    vi.stubEnv("FORGE_EMBEDDINGS_MODEL", "stable-model");
+    let batchNumber = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      batchNumber++;
+      const request = JSON.parse(String(init?.body)) as { input: string[] };
+      const dimension = batchNumber === 1 ? 2 : 3;
+      return new Response(JSON.stringify({
+        data: request.input.map((_, index) => ({ index, embedding: Array.from({ length: dimension }, () => 1) })),
+      }), { headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks = Array.from({ length: 65 }, (_, index) => ({ ...chunk, content: `chunk-${index}` }));
+    await expect(embedChunks(chunks)).rejects.toThrow("embedding dimension mismatch (expected 2, received 3)");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
