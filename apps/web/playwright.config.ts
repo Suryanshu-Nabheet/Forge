@@ -47,6 +47,7 @@ export default defineConfig({
       ...process.env,
       DATABASE_URL: browserDatabaseUrl(),
       FORGE_EXTERNAL_URL: baseURL,
+      FORGE_TRUSTED_PROXY_CIDRS: "127.0.0.1/32",
       FORGE_NEXT_DIST_DIR: ".next-browser-e2e",
       FORGE_STORAGE_ROOT: storageRoot,
       FORGE_PORT: String(port),
