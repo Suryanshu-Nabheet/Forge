@@ -312,9 +312,15 @@ test.describe("Forge browser product flows", () => {
     await page.goto(`/${org}/${repo}?ref=main&path=src`);
     await page.getByRole("button", { name: "Select branch, current main" }).click();
     await page.getByRole("searchbox", { name: "Search branches" }).fill("feature-browser");
-    await page.getByRole("option", { name: "feature-browser" }).click();
-    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
-    await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
+    await expectClientRouteTransition(
+      page,
+      page.getByRole("option", { name: "feature-browser" }),
+      (url) => url.pathname === `/${org}/${repo}` && url.searchParams.get("ref") === "feature-browser" && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
+        await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
+      },
+    );
 
     reviewerContext = await browser.newContext({ baseURL });
     const reviewerPage = await reviewerContext.newPage();
@@ -391,28 +397,42 @@ test.describe("Forge browser product flows", () => {
     await expect(featureBranch).toBeVisible();
     const renderedTip = (await featureBranch.locator(".branch-list-sha").getAttribute("href"))?.split("/").at(-1);
     expect(renderedTip).toMatch(/^(?:[a-f\d]{40}|[a-f\d]{64})$/i);
-    const movedTip = "f".repeat(renderedTip!.length);
+
+    // Move the real Git ref after the page rendered so the first confirmation
+    // exercises the API's compare-and-swap conflict, then retry with its tip.
+    await writeFile(path.join(workDir, "after-review.txt"), "Advance the feature branch after the page loaded.\n");
+    await exec("git", ["-C", workDir, "add", "after-review.txt"]);
+    await exec("git", ["-C", workDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Advance branch after review"]);
+    await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:feature-browser"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    const movedTip = (await exec("git", ["-C", workDir, "rev-parse", "HEAD"])).stdout.trim();
+    expect(movedTip).not.toBe(renderedTip);
+
     const deleteRequests: Array<Record<string, unknown>> = [];
-    const branchDeleteEndpoint = `**/api/${org}/${repo}/branches`;
-    await page.route(branchDeleteEndpoint, async (route) => {
-      if (route.request().method() !== "POST") return route.continue();
-      deleteRequests.push(route.request().postDataJSON() as Record<string, unknown>);
-      await route.fulfill({
-        status: 409,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "branch tip changed; review the latest commit and confirm deletion again", currentSha: movedTip }),
-      });
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith(`/api/${org}/${repo}/branches`)) {
+        deleteRequests.push(request.postDataJSON() as Record<string, unknown>);
+      }
     });
     await featureBranch.getByRole("button", { name: "Delete" }).click();
+    const staleResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/branches`),
+    );
     await featureBranch.getByRole("button", { name: "Confirm delete" }).click();
+    const conflict = await staleResponse;
+    expect(conflict.status()).toBe(409);
+    expect(await conflict.json()).toMatchObject({ currentSha: movedTip });
     await expect(featureBranch.getByRole("alert")).toContainText(`Latest tip: ${movedTip.slice(0, 7)}`);
     expect(deleteRequests[0]).toEqual({ action: "delete", branch: "feature-browser", expectedSha: renderedTip });
 
     await featureBranch.getByRole("button", { name: "Delete" }).click();
+    const deleteResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/branches`),
+    );
     await featureBranch.getByRole("button", { name: "Confirm delete" }).click();
-    await expect(featureBranch.getByRole("alert")).toContainText(`Latest tip: ${movedTip.slice(0, 7)}`);
+    const deleted = await deleteResponse;
+    expect(deleted.ok()).toBe(true);
     expect(deleteRequests[1]).toEqual({ action: "delete", branch: "feature-browser", expectedSha: movedTip });
-    await page.unroute(branchDeleteEndpoint);
+    await expect(page.locator(".branch-list-row").filter({ hasText: "feature-browser" })).toHaveCount(0);
   });
 
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {

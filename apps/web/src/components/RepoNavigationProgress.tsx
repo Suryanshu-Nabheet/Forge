@@ -18,6 +18,7 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
 
   useEffect(() => {
     let timeout: number | undefined;
+    let scheduledStart: number | undefined;
     const start = () => {
       setPending(true);
       window.clearTimeout(timeout);
@@ -36,7 +37,10 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
       if (destination.pathname === current.pathname && destination.search === current.search && destination.hash === current.hash) return;
       const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
       if (destination.pathname !== repoPath && !destination.pathname.startsWith(`${repoPath}/`)) return;
-      start();
+      // Let delegated link handlers enqueue client navigation before updating
+      // this capture-phase listener's state. A synchronous render here can
+      // interrupt query-only navigations such as switching repository branches.
+      scheduledStart = window.setTimeout(start, 0);
     };
     const onProgrammaticNavigation = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string }>).detail;
@@ -48,6 +52,7 @@ export function RepoNavigationProgress({ org, repo }: { org: string; repo: strin
     return () => {
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("forge:repo-navigation-started", onProgrammaticNavigation);
+      window.clearTimeout(scheduledStart);
       window.clearTimeout(timeout);
     };
   }, [org, repo]);
