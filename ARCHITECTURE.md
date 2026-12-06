@@ -115,6 +115,8 @@ The post-receive handler then:
 2. auto-opens/updates PRs matching intent branch patterns (`i{number}-…`),
 3. enqueues the semantic-index job, the AI PR review job, and the ephemeral preview job.
 
+Branch update and deletion callbacks are serialized with a PostgreSQL advisory lock scoped to the repository and branch. While holding that lock, the handler reads the live bare-repository ref and reconciles to its current tip, so a delayed callback cannot roll branch or PR metadata back to an older commit.
+
 ## 4. Database schema (PostgreSQL + Drizzle ORM)
 
 | table | purpose | key columns |

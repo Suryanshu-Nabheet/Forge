@@ -347,6 +347,73 @@ describe("git over HTTP", () => {
     expect(openPrs.rows[0]!.n).toBe(1);
   });
 
+  it("keeps branch and pull request tips current when an older push callback arrives late", async () => {
+    const branch = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    const pullRequest = await db.query<{ head_sha: string }>(
+      `SELECT head_sha FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
+    );
+    expect(branch.rows).toHaveLength(1);
+    expect(pullRequest.rows).toHaveLength(1);
+
+    const liveSha = branch.rows[0]!.commit_sha;
+    const olderSha = (await git(["rev-parse", "main"], { cwd: freshDir })).stdout.trim();
+    expect(olderSha).not.toBe(liveSha);
+    expect(pullRequest.rows[0]!.head_sha).toBe(liveSha);
+
+    const jobsBefore = await db.query<{ queue: string; count: number }>(
+      `SELECT queue, count(*)::int AS count FROM job_queue
+       WHERE queue IN ('pr_review', 'preview_build', 'semantic_index') GROUP BY queue ORDER BY queue`,
+    );
+    const staleCallback = await fetch(`${BASE}/internal/hooks/post-receive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
+      body: JSON.stringify({
+        org: "acme2",
+        repo: "fresh",
+        updates: [{ old: "0".repeat(40), new: olderSha, ref: "refs/heads/i1-health" }],
+      }),
+    });
+    expect(staleCallback.status).toBe(200);
+
+    const branchAfter = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    const pullRequestAfter = await db.query<{ head_sha: string }>(
+      `SELECT head_sha FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
+    );
+    const jobsAfter = await db.query<{ queue: string; count: number }>(
+      `SELECT queue, count(*)::int AS count FROM job_queue
+       WHERE queue IN ('pr_review', 'preview_build', 'semantic_index') GROUP BY queue ORDER BY queue`,
+    );
+    expect(branchAfter.rows[0]?.commit_sha).toBe(liveSha);
+    expect(pullRequestAfter.rows[0]?.head_sha).toBe(liveSha);
+    expect(jobsAfter.rows).toEqual(jobsBefore.rows);
+  });
+
+  it("serializes same-branch reconciliation across database connections", async () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = testDbDsn(TEST_DB);
+    const { db: lockDb, withAdvisoryLock } = await import("@forge/db");
+    try {
+      let active = 0;
+      let maxActive = 0;
+      const lockKey = `post-receive-test:${process.pid}:${Date.now()}`;
+      await Promise.all(Array.from({ length: 3 }, () => withAdvisoryLock(0x464f5247, lockKey, async () => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 35));
+        active--;
+      })));
+      expect(maxActive).toBe(1);
+    } finally {
+      await lockDb.$client.end();
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+    }
+  });
+
   it("rejects pushes without credentials (no keychain replay)", async () => {
     await git(["checkout", "-q", "-b", "evil"], { cwd: freshDir });
     await git(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--allow-empty", "-q", "-m", "evil"], { cwd: freshDir });

@@ -1,7 +1,7 @@
 // post-receive hook handler: sync refs to DB, auto-open PRs, enqueue jobs.
 
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db } from "@forge/db";
+import { db, withAdvisoryLock, type DbSession } from "@forge/db";
 import { organizations, repositories, branches, commits, pullRequests, intents, intentLinks, jobQueue, activities, users, prReviewRequests } from "@forge/db";
 import { repoGitDir, revParse, revListCommits, commitParents, commitStats } from "@forge/git";
 import { dispatchWebhookEvent } from "./webhooks";
@@ -30,15 +30,25 @@ export async function handlePostReceive(body: PostReceiveBody): Promise<{ ok: tr
     const branchMatch = /^refs\/heads\/(.+)$/.exec(u.ref);
     const tagMatch = /^refs\/tags\/(.+)$/.exec(u.ref);
 
-    if (branchMatch && u.new !== "0".repeat(40)) {
+    if (branchMatch) {
       const branchName = branchMatch[1]!;
-      await syncBranch(gitDir, repo.repoId, repo.defaultBranch, branchName, u.new, orgSlug, repoName);
+      const currentSha = await withAdvisoryLock(repo.repoId, `branch:${branchName}`, async (session) => {
+        // A callback can be delayed or replayed after Git has advanced again.
+        // The ref observed under the per-branch lock is the authoritative tip.
+        const liveSha = await revParse(gitDir, u.ref);
+        if (!liveSha) {
+          await session.delete(branches).where(and(eq(branches.repoId, repo.repoId), eq(branches.name, branchName)));
+          return null;
+        }
+        await syncBranch(session, gitDir, repo.repoId, repo.defaultBranch, branchName, liveSha, orgSlug, repoName);
+        return liveSha;
+      });
       handled++;
-      // Push webhook: fire-and-forget, never breaks the hook path.
-      void firePushWebhook(repo.repoId, orgSlug, repoName, branchName, u.new, gitDir).catch(() => {});
-    } else if (branchMatch && u.new === "0".repeat(40)) {
-      await db.delete(branches).where(and(eq(branches.repoId, repo.repoId), eq(branches.name, branchMatch[1]!)));
-      handled++;
+      // Only the callback for the live ref update emits a push event. A stale
+      // callback still repairs metadata but cannot announce an old tip again.
+      if (currentSha && currentSha === u.new && u.new !== u.old) {
+        void firePushWebhook(repo.repoId, orgSlug, repoName, branchName, currentSha, gitDir).catch(() => {});
+      }
     }
     if (tagMatch) handled++;
   }
@@ -47,6 +57,7 @@ export async function handlePostReceive(body: PostReceiveBody): Promise<{ ok: tr
 }
 
 async function syncBranch(
+  database: DbSession,
   gitDir: string,
   repoId: number,
   repoDefaultBranch: string,
@@ -57,7 +68,7 @@ async function syncBranch(
 ): Promise<void> {
   // 1. Read the OLD sha BEFORE upserting — the incremental import range
   // (old..new) depends on the pre-push value, and the upsert overwrites it.
-  const prior = (await db
+  const prior = (await database
     .select({ commitSha: branches.commitSha })
     .from(branches)
     .where(and(eq(branches.repoId, repoId), eq(branches.name, branchName)))
@@ -65,10 +76,10 @@ async function syncBranch(
   const oldSha = prior?.commitSha ?? null;
   const branchChanged = oldSha !== newSha;
 
-  // 2. Upsert branch row (onConflict handles the concurrent-create race:
-  // two pushes creating the same branch both land on the update path).
+  // 2. Upsert branch row. handlePostReceive holds a database advisory lock
+  // for this repo/branch and resolves the live Git tip before this function.
   const isDefault = branchName === repoDefaultBranch;
-  await db
+  await database
     .insert(branches)
     .values({ repoId, name: branchName, commitSha: newSha, isDefault })
     .onConflictDoUpdate({
@@ -86,7 +97,7 @@ async function syncBranch(
   for (const c of newCommits) {
     const parents = await commitParents(gitDir, c.sha);
     const stats = await commitStats(gitDir, c.sha);
-    await db
+    await database
       .insert(commits)
       .values({
         repoId,
@@ -104,13 +115,13 @@ async function syncBranch(
   }
 
   // 3. update repo updatedAt
-  await db.update(repositories).set({ updatedAt: new Date() }).where(eq(repositories.id, repoId));
+  await database.update(repositories).set({ updatedAt: new Date() }).where(eq(repositories.id, repoId));
 
   // 4. auto-open or update PR for i{n}-* branches
   const intentMatch = /^i(\d+)-/.exec(branchName);
   if (intentMatch) {
     const intentNumber = Number(intentMatch[1]!);
-    const intent = await db
+    const intent = await database
       .select()
       .from(intents)
       .where(and(eq(intents.repoId, repoId), eq(intents.number, intentNumber)))
@@ -118,7 +129,7 @@ async function syncBranch(
     if (intent[0]) {
       const it = intent[0];
       // find-or-open PR for this branch targeting repo default branch
-      const openPr = await db
+      const openPr = await database
         .select()
         .from(pullRequests)
         .where(and(eq(pullRequests.repoId, repoId), eq(pullRequests.headBranch, branchName), eq(pullRequests.status, "open")))
@@ -129,7 +140,7 @@ async function syncBranch(
       if (openPr[0]) {
         prId = openPr[0]!.id;
         prNumber = openPr[0]!.number;
-        await db.update(pullRequests).set({ headSha: newSha, updatedAt: new Date() }).where(eq(pullRequests.id, prId));
+        await database.update(pullRequests).set({ headSha: newSha, updatedAt: new Date() }).where(eq(pullRequests.id, prId));
       } else {
         const baseSha = await revParse(gitDir, repoDefaultBranch);
         // Retry on unique-number conflicts from concurrent pushes. A conflict
@@ -137,12 +148,12 @@ async function syncBranch(
         // opened the PR for this branch — adopt that PR instead of failing.
         let pr: { id: number; number: number } | undefined;
         for (let attempt = 0; attempt < 3 && !pr; attempt++) {
-          const [{ max }] = await db
+          const [{ max }] = await database
             .select({ max: sql<number>`coalesce(max(${pullRequests.number}), 0)` })
             .from(pullRequests)
             .where(eq(pullRequests.repoId, repoId));
           try {
-            [pr] = await db
+            [pr] = await database
               .insert(pullRequests)
               .values({
                 repoId,
@@ -160,7 +171,7 @@ async function syncBranch(
               })
               .returning({ id: pullRequests.id, number: pullRequests.number });
           } catch (err) {
-            const existingPr = (await db
+            const existingPr = (await database
               .select({ id: pullRequests.id, number: pullRequests.number })
               .from(pullRequests)
               .where(and(
@@ -171,7 +182,7 @@ async function syncBranch(
               .limit(1))[0];
             if (existingPr) {
               // Concurrent creator won the race; sync it and reuse it.
-              await db.update(pullRequests).set({ headSha: newSha, updatedAt: new Date() }).where(eq(pullRequests.id, existingPr.id));
+              await database.update(pullRequests).set({ headSha: newSha, updatedAt: new Date() }).where(eq(pullRequests.id, existingPr.id));
               pr = existingPr;
               break;
             }
@@ -190,12 +201,12 @@ async function syncBranch(
           const changedPaths = await changedPathsBetween(gitDir, repoDefaultBranch, newSha);
           const handles = await codeownersReviewers(gitDir, newSha, changedPaths);
           if (handles.length > 0) {
-            const ownerRows = await db.select({ id: users.id, handle: users.handle }).from(users)
+            const ownerRows = await database.select({ id: users.id, handle: users.handle }).from(users)
               .where(inArray(users.handle, handles));
             const authorId = it.authorId;
             for (const o of ownerRows) {
               if (o.id === authorId) continue; // never request review from the author
-              await db.insert(prReviewRequests)
+              await database.insert(prReviewRequests)
                 .values({ prId, userId: o.id, source: "codeowners" })
                 .onConflictDoNothing();
             }
@@ -204,7 +215,7 @@ async function syncBranch(
           console.error("[post-receive] codeowners assignment failed:", err);
         }
 
-        await db.insert(activities).values({
+        await database.insert(activities).values({
           repoId,
           userId: it.authorId,
           type: "pr_opened",
@@ -225,11 +236,11 @@ async function syncBranch(
 
       // Repair intent links even if an earlier callback created the PR but
       // failed before updating the intent. Keep these writes idempotent.
-      await db.update(intents).set({ linkedPrId: prId, status: "in_review" }).where(eq(intents.id, it.id));
-      await db.insert(intentLinks).values({ intentId: it.id, kind: "pr", value: String(prNumber) }).onConflictDoNothing();
+      await database.update(intents).set({ linkedPrId: prId, status: "in_review" }).where(eq(intents.id, it.id));
+      await database.insert(intentLinks).values({ intentId: it.id, kind: "pr", value: String(prNumber) }).onConflictDoNothing();
 
       // link intent to the pushed commit (idempotent across re-pushes)
-      await db
+      await database
         .insert(intentLinks)
         .values({ intentId: it.id, kind: "commit", value: newSha })
         .onConflictDoNothing();
@@ -237,18 +248,18 @@ async function syncBranch(
       // Replayed callbacks still repair links, but don't repeat work when the
       // branch SHA is unchanged. A newly created PR always needs its checks.
       if (branchChanged || createdPr) {
-        await enqueue("pr_review", { repoId, prId });
-        await enqueue("preview_build", { repoId, prId, commitSha: newSha, branch: branchName });
+        await enqueue("pr_review", { repoId, prId }, database);
+        await enqueue("preview_build", { repoId, prId, commitSha: newSha, branch: branchName }, database);
       }
     }
   }
 
   // 6. Index changed refs for search freshness; duplicate callbacks are no-ops.
-  if (branchChanged) await enqueue("semantic_index", { repoId, branch: branchName, commitSha: newSha });
+  if (branchChanged) await enqueue("semantic_index", { repoId, branch: branchName, commitSha: newSha }, database);
 }
 
-export async function enqueue(queue: string, payload: Record<string, unknown>): Promise<number> {
-  const [job] = await db.insert(jobQueue).values({ queue, payload }).returning({ id: jobQueue.id });
+export async function enqueue(queue: string, payload: Record<string, unknown>, database: DbSession = db): Promise<number> {
+  const [job] = await database.insert(jobQueue).values({ queue, payload }).returning({ id: jobQueue.id });
   if (!job) throw new Error("enqueue failed");
   return job.id;
 }
