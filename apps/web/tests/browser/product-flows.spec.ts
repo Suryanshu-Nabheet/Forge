@@ -237,6 +237,14 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText("Browser issue discussion reply.", { exact: true })).toBeVisible();
     await captureResponsiveUi(page, "issue-detail");
 
+    const repoNavigation = page.getByRole("navigation", { name: "Repository navigation" });
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+    await expect(repoNavigation.getByRole("link", { name: "Issues", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Reopen", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
+
     await page.goto(`/${org}/${repo}/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "New issue" })).toBeVisible();
@@ -259,10 +267,10 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await captureResponsiveUi(page, "inbox");
     const issueNotifications = page.locator(".inbox-notification-row").filter({ hasText: "Browser-created issue" });
-    await expect(issueNotifications).toHaveCount(3);
+    await expect(issueNotifications).toHaveCount(5);
     await expect(issueNotifications.first()).toContainText("Browser-created issue");
     await page.getByRole("button", { name: "Unread" }).click();
-    await expect(issueNotifications).toHaveCount(3);
+    await expect(issueNotifications).toHaveCount(5);
     await page.getByRole("button", { name: "Mark all read" }).click();
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
 

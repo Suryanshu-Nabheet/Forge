@@ -31,6 +31,11 @@ export function IntentSidebar({ org, repo, number, status, labels, title, descri
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      if (tag === "status" && (body.status === "open" || body.status === "closed")) {
+        window.dispatchEvent(new CustomEvent("forge:repo-issue-count-changed", {
+          detail: { org, repo, delta: body.status === "closed" ? -1 : 1 },
+        }));
+      }
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

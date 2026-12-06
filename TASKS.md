@@ -10,7 +10,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Make keyboard shortcuts discoverable from the command palette and help UI.
 - [x] Keep repository issue counts current after client-side issue creation.
 - [ ] Cover successful branch deletion through the browser UI, in addition to API and stale-tip conflict coverage.
-- [ ] Keep repository issue counts correct after closing or reopening an issue from its detail page.
+- [x] Keep repository issue counts correct after closing or reopening an issue from its detail page.
+- [ ] Announce live repository issue and pull request count changes to assistive technology.
+- [ ] Verify keyboard help on narrow viewports and with keyboard-only navigation.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 

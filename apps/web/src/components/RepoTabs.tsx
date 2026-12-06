@@ -34,10 +34,14 @@ export function RepoTabs({ org, repo, openCounts }: {
     setCounts({ issues: issueCount, pullRequests: pullRequestCount });
   }, [issueCount, pullRequestCount]);
   useEffect(() => {
-    const onIssueCreated = () => setCounts((current) => ({ ...current, issues: current.issues + 1 }));
-    window.addEventListener("forge:repo-issue-created", onIssueCreated);
-    return () => window.removeEventListener("forge:repo-issue-created", onIssueCreated);
-  }, []);
+    const onIssueCountChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ org?: string; repo?: string; delta?: number }>).detail;
+      if (detail?.org !== org || detail.repo !== repo || (detail.delta !== 1 && detail.delta !== -1)) return;
+      setCounts((current) => ({ ...current, issues: Math.max(0, current.issues + detail.delta!) }));
+    };
+    window.addEventListener("forge:repo-issue-count-changed", onIssueCountChanged);
+    return () => window.removeEventListener("forge:repo-issue-count-changed", onIssueCountChanged);
+  }, [org, repo]);
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
