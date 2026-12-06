@@ -273,13 +273,22 @@ describe("rebase merge strategy", () => {
     });
     expect(approve.ok).toBe(true);
 
-    const merge = await sfetch(`/corp/widget/pulls/${prBody.number}/merge`, {
+    const mergeUrl = `/corp/widget/pulls/${prBody.number}/merge`;
+    const mergeRequests = await Promise.all([0, 1].map(() => sfetch(mergeUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ strategy: "rebase" }),
-    });
-    const merged = (await merge.json()) as { ok?: boolean; strategy?: string; merged?: string };
-    expect(merge.ok).toBe(true);
+    })));
+    const mergeResults = await Promise.all(mergeRequests.map(async (response) => ({
+      response,
+      body: await response.json() as { ok?: boolean; strategy?: string; merged?: string; error?: string },
+    })));
+    const succeeded = mergeResults.filter(({ response }) => response.status === 200);
+    const rejected = mergeResults.filter(({ response }) => response.status === 409);
+    expect(succeeded).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.body.error).toBe("pull request is already merged");
+    const merged = succeeded[0]!.body;
     expect(merged.strategy).toBe("rebase");
 
     const row = await db.query(
@@ -296,6 +305,12 @@ describe("rebase merge strategy", () => {
     // main advanced to the rebased head
     const mainSha = (await git(["--git-dir", path.join(DATA, "repos", "corp", "widget.git"), "rev-parse", "main"])).stdout.trim();
     expect(mainSha).toBe(merged.merged);
+    const mergeActivities = await db.query<{ count: number }>(`
+      SELECT count(*)::int AS count FROM activities
+      WHERE repo_id = (SELECT id FROM repositories WHERE name = 'widget')
+        AND type = 'pr_merged' AND data->>'number' = $1
+    `, [String(prBody.number)]);
+    expect(mergeActivities.rows[0]?.count).toBe(1);
   });
 });
 

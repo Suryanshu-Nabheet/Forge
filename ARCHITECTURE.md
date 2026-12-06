@@ -117,6 +117,8 @@ The post-receive handler then:
 
 Branch update and deletion callbacks are serialized with a PostgreSQL advisory lock scoped to the repository and branch. While holding that lock, the handler reads the live bare-repository ref and reconciles to its current tip, so a delayed callback cannot roll branch or PR metadata back to an older commit.
 
+Advisory lock acquisition uses nonblocking attempts and returns pooled connections between waits. Awaited database work inside a held lock uses that same connection, preventing queued lock requests from starving the work that must release the lock; external webhook delivery remains fire-and-forget.
+
 ## 4. Database schema (PostgreSQL + Drizzle ORM)
 
 | table | purpose | key columns |
@@ -227,6 +229,8 @@ Routes:
 Repo header: star / watch / fork buttons (optimistic counts), fork lineage shown on
 both fork and source. Repo settings: branch protection + webhooks panel (create with
 secret shown once, delivery log, delete).
+
+PR merges are serialized by repository and target branch. The handler rereads the PR after taking the lock, so duplicate merge requests return a stable `409` after the first succeeds. A non-fast-forward push race returns a `409` with refresh and conflict-resolution guidance.
 
 ## 10. Migrations & running
 

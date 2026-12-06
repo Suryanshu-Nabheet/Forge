@@ -400,7 +400,7 @@ describe("git over HTTP", () => {
       let active = 0;
       let maxActive = 0;
       const lockKey = `post-receive-test:${process.pid}:${Date.now()}`;
-      await Promise.all(Array.from({ length: 3 }, () => withAdvisoryLock(0x464f5247, lockKey, async () => {
+      await Promise.all(Array.from({ length: 25 }, () => withAdvisoryLock(0x464f5247, lockKey, async () => {
         active++;
         maxActive = Math.max(maxActive, active);
         await new Promise((resolve) => setTimeout(resolve, 35));

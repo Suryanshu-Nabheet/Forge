@@ -18,7 +18,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [x] Make branch deletion compare-and-swap against the branch tip shown to the user.
 - [x] Reconcile branch and pull request metadata safely when push callbacks arrive late or out of order.
-- [ ] Make concurrent PR merge attempts return a stable, actionable result.
+- [x] Make concurrent PR merge attempts return a stable, actionable result.
+- [ ] Cover an external base-branch advance during merge and verify the retryable conflict response.
 - [ ] Recover branch metadata and its audit trail if database or audit writes fail after a successful Git ref deletion.
 - [ ] Add replay tests proving duplicate post-receive callbacks converge without duplicate PRs or stale branch rows.
 - [ ] Cover malformed JSON, invalid expected tips, and unusual branch names in branch-deletion API tests.

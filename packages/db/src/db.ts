@@ -1,6 +1,7 @@
 // Drizzle client over node-postgres.
 
 import pg from "pg";
+import type { PoolClient } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 
@@ -24,36 +25,59 @@ export type Db = typeof db;
 export type DbSession = Omit<Db, "$client">;
 
 /**
- * Serialize work by a database-scoped key while keeping all callback queries on
- * the same pooled connection. Use a stable numeric namespace plus a text key.
+ * Serialize work by a database-scoped key while keeping callback queries on
+ * the lock connection. Waiting callers release their connection between
+ * nonblocking lock attempts so they cannot starve the lock holder's work.
+ * Use a stable numeric namespace plus a text key.
  */
 export async function withAdvisoryLock<T>(
   namespace: number,
   key: string,
   callback: (session: DbSession) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
-  const session = drizzle(client, { schema });
+  let client: PoolClient | undefined;
   let locked = false;
   let callbackFailed = false;
 
   try {
-    await client.query("SELECT pg_advisory_lock($1, hashtext($2))", [namespace, key]);
-    locked = true;
-    return await callback(session);
+    let delayMs = 20;
+    while (!client) {
+      const attempt = await pool.connect();
+      let acquired: boolean;
+      try {
+        const result = await attempt.query<{ acquired: boolean }>(
+          "SELECT pg_try_advisory_lock($1, hashtext($2)) AS acquired",
+          [namespace, key],
+        );
+        acquired = result.rows[0]?.acquired === true;
+      } catch (error) {
+        attempt.release(error instanceof Error ? error : new Error(String(error)));
+        throw error;
+      }
+      if (acquired) {
+        client = attempt;
+        locked = true;
+        break;
+      }
+      attempt.release();
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      delayMs = Math.min(delayMs * 2, 250);
+    }
+
+    return await callback(drizzle(client, { schema }));
   } catch (error) {
     callbackFailed = true;
     throw error;
   } finally {
     let releaseError: Error | undefined;
-    if (locked) {
+    if (client && locked) {
       try {
         await client.query("SELECT pg_advisory_unlock($1, hashtext($2))", [namespace, key]);
       } catch (error) {
         releaseError = error instanceof Error ? error : new Error(String(error));
       }
     }
-    client.release(releaseError);
+    client?.release(releaseError);
     if (releaseError && !callbackFailed) throw releaseError;
   }
 }

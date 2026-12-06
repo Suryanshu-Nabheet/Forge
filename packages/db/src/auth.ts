@@ -4,7 +4,7 @@
 
 import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { and, eq, gt, lt, sql, desc } from "drizzle-orm";
-import { db } from "./db";
+import { db, type DbSession } from "./db";
 import { users, sessions, personalAccessTokens, sshKeys, auditLog, type AuditAction } from "./schema";
 
 const SESSION_DAYS = 30;
@@ -609,9 +609,9 @@ export interface AuditEntry {
 
 /** Append an audit event. Never throws into the caller — audit failures are
  * logged but must not fail the user-facing operation that triggered them. */
-export async function recordAudit(entry: AuditEntry): Promise<void> {
+export async function recordAudit(entry: AuditEntry, database: DbSession = db): Promise<void> {
   try {
-    await db.insert(auditLog).values({
+    await database.insert(auditLog).values({
       actorId: entry.actorId,
       actorHandle: entry.actorHandle,
       action: entry.action,

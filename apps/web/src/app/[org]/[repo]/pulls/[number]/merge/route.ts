@@ -1,19 +1,22 @@
 // POST /org/repo/pulls/:number/merge — merge strategies: merge-commit | squash | rebase.
 
 import { NextResponse } from "next/server";
-import { requireWritableRepo } from "@/server/authz";
+import { requireWritableRepo, type Gate } from "@/server/authz";
 import { and, eq, sql } from "drizzle-orm";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { db, repositories, pullRequests, branches, activities, intents, prApprovals, recordAudit } from "@forge/db";
+import { db, withAdvisoryLock, repositories, pullRequests, branches, activities, intents, prApprovals, recordAudit, type DbSession } from "@forge/db";
 import { repoGitDir, revParse } from "@forge/git";
 import { dispatchWebhookEvent } from "@forge/jobs";
 import { stopPullRequestPreviews } from "@/server/previews";
 
 const exec = promisify(execFile);
+type WritableGate = Extract<Gate, { ok: true }>;
+type PullRequest = typeof pullRequests.$inferSelect;
+type MergeStrategy = "merge" | "squash" | "rebase";
 
 export async function POST(req: Request, { params }: { params: Promise<{ org: string; repo: string; number: string }> }) {
   const { org, repo, number } = await params;
@@ -23,24 +26,54 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
 
   const gate = await requireWritableRepo(org, repo);
   if (!gate.ok) return gate.response;
+
+  const candidateRows = await db.select({ baseBranch: pullRequests.baseBranch }).from(pullRequests)
+    .where(and(eq(pullRequests.repoId, gate.repo.repoId), eq(pullRequests.number, num)))
+    .limit(1);
+  const candidate = candidateRows[0];
+  if (!candidate) return NextResponse.json({ error: "pr not found" }, { status: 404 });
+
+  // Merge requests targeting the same base must use the same lock so one
+  // merge cannot build from a stale base while another is advancing it.
+  return withAdvisoryLock(gate.repo.repoId, `merge-base:${candidate.baseBranch}`, async (database) => {
+    const prRows = await database.select().from(pullRequests)
+      .where(and(eq(pullRequests.repoId, gate.repo.repoId), eq(pullRequests.number, num)))
+      .limit(1);
+    const pr = prRows[0];
+    if (!pr) return NextResponse.json({ error: "pr not found" }, { status: 404 });
+    if (pr.status !== "open") {
+      return NextResponse.json({ error: `pull request is already ${pr.status}` }, { status: 409 });
+    }
+    return mergePullRequest({ org, repo, gate, pr, strategy, database });
+  });
+}
+
+async function mergePullRequest({
+  org,
+  repo,
+  gate,
+  pr,
+  strategy,
+  database,
+}: {
+  org: string;
+  repo: string;
+  gate: WritableGate;
+  pr: PullRequest;
+  strategy: MergeStrategy;
+  database: DbSession;
+}): Promise<NextResponse> {
   const r = gate.repo;
   const user = gate.user;
-
-  const prRows = await db.select().from(pullRequests)
-    .where(and(eq(pullRequests.repoId, r.repoId), eq(pullRequests.number, num)))
-    .limit(1);
-  const pr = prRows[0];
-  if (!pr) return NextResponse.json({ error: "pr not found" }, { status: 404 });
-  if (pr.status !== "open") return NextResponse.json({ error: `pr already ${pr.status}` }, { status: 409 });
 
   // Approval gate: merging INTO a protected branch requires ≥1 approval
   // (from someone other than the PR author) and no outstanding
   // changes_requested reviews.
-  const protectedRows = (await db.select({ protectedBranches: repositories.protectedBranches })
+  const protectedRows = (await database.select({ protectedBranches: repositories.protectedBranches })
     .from(repositories).where(eq(repositories.id, r.repoId)).limit(1))[0];
   const isProtected = (protectedRows?.protectedBranches ?? ["main"]).includes(pr.baseBranch);
   if (isProtected) {
-    const reviews = await db.select({ state: prApprovals.state, userId: prApprovals.userId })
+    const reviews = await database.select({ state: prApprovals.state, userId: prApprovals.userId })
       .from(prApprovals).where(eq(prApprovals.prId, pr.id));
     const blocking = reviews.some((v) => v.state === "changes_requested");
     const approvals = reviews.filter((v) => v.state === "approved" && v.userId !== pr.authorId);
@@ -53,7 +86,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   }
 
   const gitDir = repoGitDir(org, repo);
-  const work = await mkdtemp(path.join(tmpdir(), "forge-merge-"));
 
   // Refuse refs that could be parsed as git options (defends argv injection).
   for (const ref of [pr.headBranch, pr.baseBranch]) {
@@ -62,6 +94,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     }
   }
 
+  const work = await mkdtemp(path.join(tmpdir(), "forge-merge-"));
   try {
     await exec("git", ["clone", "--quiet", gitDir, work]);
     await exec("git", ["-C", work, "fetch", "--quiet", gitDir, `refs/heads/${pr.headBranch}:refs/heads/${pr.headBranch}`]);
@@ -96,22 +129,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       env: { ...process.env, FORGE_ALLOW_PROTECTED_BRANCH_PUSH: "1" },
     });
 
-    await db.update(pullRequests).set({
+    await database.update(pullRequests).set({
       status: "merged",
       mergedCommitSha: mergeSha,
       mergedAt: new Date(),
       updatedAt: new Date(),
     }).where(eq(pullRequests.id, pr.id));
-    await stopPullRequestPreviews(pr.id);
+    await stopPullRequestPreviews(pr.id, database);
 
     const baseSha = await revParse(gitDir, pr.baseBranch);
     if (baseSha) {
-      await db.update(branches)
+      await database.update(branches)
         .set({ commitSha: baseSha, updatedAt: new Date() })
         .where(and(eq(branches.repoId, r.repoId), eq(branches.name, pr.baseBranch)));
     }
 
-    await db.insert(activities).values({
+    await database.insert(activities).values({
       repoId: r.repoId,
       userId: user.id,
       type: "pr_merged",
@@ -120,7 +153,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
 
     // Close the loop: merged PR → its intent is done.
     if (pr.intentId) {
-      await db.update(intents).set({ status: "done", updatedAt: new Date() }).where(eq(intents.id, pr.intentId));
+      await database.update(intents).set({ status: "done", updatedAt: new Date() }).where(eq(intents.id, pr.intentId));
     }
 
     // "Fixes #n" auto-close: GitHub-style closing keywords in the PR
@@ -133,7 +166,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     for (const m of closingText.matchAll(closingKeywords)) {
       const num = Number(m[1]);
       if (num === pr.number || closedNumbers.has(num)) continue;
-      const target = (await db
+      const target = (await database
         .select({ id: intents.id })
         .from(intents)
         .where(and(
@@ -143,8 +176,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
         ))
         .limit(1))[0];
       if (target) {
-        await db.update(intents).set({ status: "done", updatedAt: new Date(), closedAt: new Date() }).where(eq(intents.id, target.id));
-        await db.insert(activities).values({
+        await database.update(intents).set({ status: "done", updatedAt: new Date(), closedAt: new Date() }).where(eq(intents.id, target.id));
+        await database.insert(activities).values({
           repoId: r.repoId,
           userId: user.id,
           type: "intent_closed",
@@ -162,11 +195,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       pullRequest: { number: pr.number, title: pr.title, base: pr.baseBranch, head: pr.headBranch, status: "merged" },
     }).catch(() => {});
 
-    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "pr.merge", targetType: "pr", targetId: `${org}/${repo}#${pr.number}`, data: { strategy } });
+    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "pr.merge", targetType: "pr", targetId: `${org}/${repo}#${pr.number}`, data: { strategy } }, database);
     return NextResponse.json({ ok: true, merged: mergeSha, strategy });
   } catch (err) {
+    if (isBaseBranchPushConflict(err)) {
+      return NextResponse.json({
+        error: "The base branch advanced during this merge. Refresh the pull request, check for conflicts, and try again.",
+      }, { status: 409 });
+    }
     return NextResponse.json({ error: err instanceof Error ? err.message : "merge failed" }, { status: 500 });
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+function isBaseBranchPushConflict(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const details = error as { message?: unknown; stderr?: unknown };
+  const output = [details.message, details.stderr]
+    .filter((value): value is string => typeof value === "string")
+    .join("\n");
+  return /non-fast-forward|fetch first|stale info|failed to update ref/i.test(output);
 }
