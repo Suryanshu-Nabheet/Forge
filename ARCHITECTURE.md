@@ -117,6 +117,8 @@ The post-receive handler then:
 
 Branch update and deletion callbacks are serialized with a PostgreSQL advisory lock scoped to the repository and branch. While holding that lock, the handler reads the live bare-repository ref and reconciles to its current tip, so a delayed callback cannot roll branch or PR metadata back to an older commit.
 
+At startup, Forge compares each repository's live branch refs with its database rows and sends only mismatches through the same locked reconciliation path. This repairs refs whose post-receive callback was missed and removes rows for deleted refs; aligned branches are left untouched.
+
 Advisory lock acquisition uses nonblocking attempts and returns pooled connections between waits. Awaited database work inside a held lock uses that same connection, preventing queued lock requests from starving the work that must release the lock; external webhook delivery remains fire-and-forget.
 
 ## 4. Database schema (PostgreSQL + Drizzle ORM)

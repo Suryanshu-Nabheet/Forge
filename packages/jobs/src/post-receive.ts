@@ -4,7 +4,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db, withAdvisoryLock, type DbSession } from "@forge/db";
 import { organizations, repositories, branches, commits, pullRequests, intents, intentLinks, jobQueue, activities, users, prReviewRequests } from "@forge/db";
-import { repoGitDir, revParse, revListCommits, commitParents, commitStats } from "@forge/git";
+import { repoGitDir, revParse, revListCommits, commitParents, commitStats, listBranchRefs } from "@forge/git";
 import { dispatchWebhookEvent } from "./webhooks";
 
 interface PostReceiveBody {
@@ -14,6 +14,45 @@ interface PostReceiveBody {
 }
 
 type OpenedPullRequest = { number: number; title: string; baseBranch: string; headBranch: string };
+const ZERO_SHA = "0".repeat(40);
+
+/** Repair branch and downstream metadata from authoritative bare Git refs. */
+export async function reconcileRepositoryBranches(orgSlug: string, repoName: string): Promise<{ ok: true; handled: number }> {
+  const repoRows = await db
+    .select({ repoId: repositories.id })
+    .from(repositories)
+    .innerJoin(organizations, eq(organizations.id, repositories.orgId))
+    .where(and(eq(organizations.slug, orgSlug), eq(repositories.name, repoName)))
+    .limit(1);
+  const repo = repoRows[0];
+  if (!repo) throw new Error(`unknown repo ${orgSlug}/${repoName}`);
+
+  const gitDir = repoGitDir(orgSlug, repoName);
+  const [refs, tracked] = await Promise.all([
+    listBranchRefs(gitDir),
+    db.select({ name: branches.name, commitSha: branches.commitSha }).from(branches)
+      .where(eq(branches.repoId, repo.repoId)),
+  ]);
+  const trackedByName = new Map(tracked.map((branch) => [branch.name, branch.commitSha]));
+  const liveNames = new Set(refs.map((ref) => ref.name));
+  const updates: PostReceiveBody["updates"] = [];
+
+  for (const ref of refs) {
+    const oldSha = trackedByName.get(ref.name);
+    if (oldSha !== ref.sha) {
+      updates.push({ old: oldSha ?? ZERO_SHA, new: ref.sha, ref: `refs/heads/${ref.name}` });
+    }
+  }
+  for (const branch of tracked) {
+    if (!liveNames.has(branch.name)) {
+      updates.push({ old: branch.commitSha, new: ZERO_SHA, ref: `refs/heads/${branch.name}` });
+    }
+  }
+
+  return updates.length === 0
+    ? { ok: true, handled: 0 }
+    : handlePostReceive({ org: orgSlug, repo: repoName, updates });
+}
 
 export async function handlePostReceive(body: PostReceiveBody): Promise<{ ok: true; handled: number }> {
   const { org: orgSlug, repo: repoName, updates } = body;

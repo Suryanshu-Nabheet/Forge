@@ -517,6 +517,57 @@ describe("git over HTTP", () => {
     expect(indexJobs.rows[0]?.count).toBe(1);
   });
 
+  it("rebuilds missing branch rows from Git refs and removes stale rows", async () => {
+    const branch = await db.query<{ commit_sha: string; repo_id: number }>(
+      `SELECT b.commit_sha, b.repo_id FROM branches b JOIN repositories r ON r.id = b.repo_id
+       JOIN organizations o ON o.id = r.org_id WHERE o.slug = 'acme2' AND r.name = 'fresh' AND b.name = 'i1-health'`,
+    );
+    expect(branch.rows).toHaveLength(1);
+    const sha = branch.rows[0]!.commit_sha;
+    const repoId = branch.rows[0]!.repo_id;
+    const gitDir = path.join(DATA, "repos", "acme2", "fresh.git");
+    await git(["--git-dir", gitDir, "update-ref", "refs/heads/recovered-missed", sha]);
+    await db.query(
+      `INSERT INTO branches (repo_id, name, commit_sha) VALUES ($1, 'deleted-missed', $2)`,
+      [repoId, sha],
+    );
+
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const previousStorageRoot = process.env.FORGE_STORAGE_ROOT;
+    process.env.DATABASE_URL = testDbDsn(TEST_DB);
+    process.env.FORGE_STORAGE_ROOT = DATA;
+    try {
+      const { reconcileRepositoryBranches } = await import("@forge/jobs");
+      const repaired = await reconcileRepositoryBranches("acme2", "fresh");
+      expect(repaired.handled).toBe(2);
+      const rows = await db.query<{ name: string; commit_sha: string }>(
+        `SELECT name, commit_sha FROM branches WHERE repo_id = $1 AND name IN ('recovered-missed', 'deleted-missed') ORDER BY name`,
+        [repoId],
+      );
+      expect(rows.rows).toEqual([{ name: "recovered-missed", commit_sha: sha }]);
+      const indexed = await db.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM job_queue WHERE queue = 'semantic_index'
+         AND payload->>'branch' = 'recovered-missed' AND payload->>'commitSha' = $1`,
+        [sha],
+      );
+      expect(indexed.rows[0]?.count).toBe(1);
+
+      const unchanged = await reconcileRepositoryBranches("acme2", "fresh");
+      expect(unchanged.handled).toBe(0);
+      const indexedAfter = await db.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM job_queue WHERE queue = 'semantic_index'
+         AND payload->>'branch' = 'recovered-missed' AND payload->>'commitSha' = $1`,
+        [sha],
+      );
+      expect(indexedAfter.rows[0]?.count).toBe(1);
+    } finally {
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+      if (previousStorageRoot === undefined) delete process.env.FORGE_STORAGE_ROOT;
+      else process.env.FORGE_STORAGE_ROOT = previousStorageRoot;
+    }
+  });
+
   it("keeps branch and pull request tips current when an older push callback arrives late", async () => {
     const branch = await db.query<{ commit_sha: string }>(
       `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,

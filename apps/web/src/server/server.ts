@@ -37,7 +37,7 @@ async function main() {
   const nextHandler = nextApp.getRequestHandler();
 
   const { handleGitRequest } = await import("./git-transport");
-  const { handlePostReceive } = await import("@forge/jobs");
+      const { handlePostReceive, reconcileRepositoryBranches } = await import("@forge/jobs");
   const { startWorker } = await import("@forge/jobs");
   const { hookToken } = await import("@forge/git");
   // Shared secret for hook callbacks: set before repos/handlers read it.
@@ -61,6 +61,10 @@ async function main() {
           const gitDir = repoGitDir(r.orgSlug, r.name);
           await installHooks(gitDir);
           await setProtectedBranches(gitDir, r.protectedBranches ?? ["main"]);
+          const reconciled = await reconcileRepositoryBranches(r.orgSlug, r.name);
+          if (reconciled.handled > 0) {
+            console.log(`[forge] reconciled ${reconciled.handled} branch ref(s) for ${r.orgSlug}/${r.name}`);
+          }
         } catch (err) {
           console.error(`[forge] hook repair failed for ${r.orgSlug}/${r.name}:`, err);
         }

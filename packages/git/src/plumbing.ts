@@ -32,6 +32,18 @@ export async function listBranches(gitDir: string): Promise<string[]> {
   }
 }
 
+/** List live branch names and tips; unlike listBranches, Git errors propagate. */
+export async function listBranchRefs(gitDir: string): Promise<Array<{ name: string; sha: string }>> {
+  const out = await gitIn(gitDir, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads"]);
+  return out.split("\n").filter(Boolean).map((line) => {
+    const separator = line.indexOf("\t");
+    const name = line.slice(0, separator);
+    const sha = line.slice(separator + 1);
+    if (separator <= 0 || !sha) throw new Error("git returned a malformed branch ref");
+    return { name, sha };
+  });
+}
+
 export async function defaultBranch(gitDir: string): Promise<string> {
   try {
     const out = await gitIn(gitDir, ["symbolic-ref", "--short", "HEAD"]);
