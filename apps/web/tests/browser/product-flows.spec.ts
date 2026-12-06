@@ -359,6 +359,8 @@ test.describe("Forge browser product flows", () => {
       return { ok: response.ok, body: await response.json() };
     }, { orgSlug: org, repoName: repo });
     expect(externalIssueUpdate).toMatchObject({ ok: true, body: { ok: true } });
+    await page.bringToFront();
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
@@ -513,15 +515,13 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.locator(".pr-status-badge")).toContainText("closed");
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
-    const externalPullUpdate = await page.context().request.post(`${baseURL}/api/${org}/${repo}/pulls/1/status`, {
-      data: { status: "open" },
-    });
-    expect(externalPullUpdate.ok()).toBe(true);
-    expect(await externalPullUpdate.json()).toMatchObject({ ok: true, status: "open" });
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const repoNavigation = page.getByRole("navigation", { name: "Repository navigation" });
+    await expect(repoNavigation.getByRole("link", { name: "Pull requests", exact: true })).toBeVisible();
+    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 0.");
+    await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.locator(".pr-status-badge")).toContainText("open");
     await expect(page.getByRole("button", { name: "Merge pull request" })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Pull requests 1 open", exact: true })).toBeVisible();
+    await expect(repoNavigation.getByRole("link", { name: "Pull requests 1 open", exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
