@@ -288,6 +288,8 @@ test.describe("Forge browser product flows", () => {
       return ((await response.json()) as { status: string }).status;
     }, { timeout: 60_000, intervals: [500, 1000, 2000] }).toBe("ready");
 
+    await verifySemanticIndexRecovery(page);
+
     await page.goto("/search");
     await captureResponsiveUi(page, "search");
     await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible();
@@ -419,7 +421,7 @@ test.describe("Forge browser product flows", () => {
     await page.bringToFront();
     await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+    await expect(page.locator(".intent-detail-opened .intent-status-pill.status-open").first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
     await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
@@ -1104,6 +1106,53 @@ async function verifyGlobalSearchRaceRecovery(page: Page): Promise<void> {
     releaseSlowQuery();
     releaseStaleMode();
     await page.unroute(searchEndpoint);
+  }
+}
+
+async function verifySemanticIndexRecovery(page: Page): Promise<void> {
+  const indexEndpoint = `**/api/${org}/${repo}/index*`;
+  const state = {
+    branch: "main",
+    status: "failed" as "failed" | "queued" | "stale",
+    currentCommitSha: "a".repeat(40),
+    indexedCommitSha: "a".repeat(40),
+    providerMatches: true,
+    failureReason: "Check worker logs and embedding provider settings, then retry the index.",
+    needsReindex: true,
+    canRebuild: true,
+  };
+  let rebuilds = 0;
+  const handleIndexRequest = async (route: Route) => {
+    if (route.request().method() === "POST") {
+      rebuilds++;
+      state.status = "queued";
+      state.needsReindex = false;
+      await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ status: "queued", branch: state.branch }) });
+    } else {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(state) });
+    }
+  };
+
+  await page.route(indexEndpoint, handleIndexRequest);
+  try {
+    await page.goto(`/${org}/${repo}/ask`);
+    await expect(page.getByRole("heading", { name: "Ask the codebase" })).toBeVisible();
+    await expect(page.getByText("Index rebuild failed")).toBeVisible();
+    await expect(page.getByText(state.failureReason)).toBeVisible();
+    await page.getByRole("button", { name: "Rebuild index" }).click();
+    await expect(page.getByText("Indexing this branch…")).toBeVisible();
+    expect(rebuilds).toBe(1);
+
+    state.status = "stale";
+    state.providerMatches = false;
+    state.needsReindex = true;
+    await page.reload();
+    await expect(page.getByText("The embedding provider changed. Rebuild this branch's index before asking questions.")).toBeVisible();
+    await page.getByRole("button", { name: "Rebuild index" }).click();
+    await expect(page.getByText("Indexing this branch…")).toBeVisible();
+    expect(rebuilds).toBe(2);
+  } finally {
+    await page.unroute(indexEndpoint, handleIndexRequest);
   }
 }
 

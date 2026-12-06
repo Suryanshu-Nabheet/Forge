@@ -10,6 +10,8 @@ type IndexState = {
   status: "missing" | "queued" | "indexing" | "ready" | "failed" | "stale";
   currentCommitSha: string | null;
   indexedCommitSha: string | null;
+  providerMatches?: boolean;
+  failureReason?: string | null;
   needsReindex: boolean;
   canRebuild: boolean;
 };
@@ -114,8 +116,16 @@ export default function AskPage() {
           <div className="text-[11px] text-[var(--text-dim)] mt-0.5">
             {index?.status === "missing" && !index.currentCommitSha
               ? "Push a commit to this branch before building its index."
-              : index?.status === "stale" && index.indexedCommitSha
-                ? `Indexed ${index.indexedCommitSha.slice(0, 7)}; branch head is ${index.currentCommitSha?.slice(0, 7) ?? "unavailable"}.`
+              : index?.status === "failed"
+                ? index.failureReason ?? "The last build failed. Retry the index, and check worker logs and provider settings if it fails again."
+                : index?.status === "stale" && index.providerMatches === false
+                  ? "The embedding provider changed. Rebuild this branch's index before asking questions."
+                  : index?.status === "stale" && index.indexedCommitSha
+                    ? `Indexed ${index.indexedCommitSha.slice(0, 7)}; branch head is ${index.currentCommitSha?.slice(0, 7) ?? "unavailable"}. Rebuild to include the latest commit.`
+                    : index?.status === "stale"
+                      ? "This branch's index is out of date. Rebuild it before asking questions."
+                      : index?.status === "queued" || index?.status === "indexing"
+                        ? "Indexing can take a few minutes. This page will update automatically."
                 : "Questions use only vectors built for the current branch and provider."}
           </div>
         </div>
@@ -128,7 +138,7 @@ export default function AskPage() {
           <span className="text-xs text-[var(--text-dim)]">A repository member can rebuild it.</span>
         )}
       </div>
-      {indexError && <div className="text-[13px] text-[var(--red)] mb-3">{indexError}</div>}
+      {indexError && <div role="alert" className="text-[13px] text-[var(--red)] mb-3">{indexError}</div>}
 
       <div className="flex gap-2 mb-4">
         <input

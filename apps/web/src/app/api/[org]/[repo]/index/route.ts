@@ -48,6 +48,9 @@ export async function GET(req: Request, { params }: RouteParams) {
     providerMatches,
     model: profile?.model ?? null,
     dimension: profile?.dimension ?? null,
+    failureReason: status === "failed"
+      ? "Check worker logs and embedding provider settings, then retry the index."
+      : null,
     needsReindex: status === "missing" || status === "failed" || status === "stale",
     canRebuild,
   });

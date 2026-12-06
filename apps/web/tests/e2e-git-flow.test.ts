@@ -833,9 +833,27 @@ describe("semantic index + Q&A", () => {
     expect(indexStatus.currentCommitSha).toBe(indexStatus.indexedCommitSha);
     expect(indexStatus.canRebuild).toBe(true);
 
+    await db.query(`UPDATE embedding_indexes SET status='failed', error='provider response with internal details' WHERE repo_id=(SELECT id FROM repositories WHERE name='fresh') AND branch='i1-health'`);
+    const failedStatusRes = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
+    const failedStatus = (await failedStatusRes.json()) as { status: string; failureReason?: string | null };
+    expect(failedStatus.status).toBe("failed");
+    expect(failedStatus.failureReason).toBe("Check worker logs and embedding provider settings, then retry the index.");
+    expect(JSON.stringify(failedStatus)).not.toContain("provider response with internal details");
+
+    const retry = await sfetch(`/api/acme2/fresh/index`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ branch: "i1-health" }),
+    });
+    expect(retry.status).toBe(202);
+    await waitForIndexReady("fresh", "i1-health");
+
     await db.query(`UPDATE embedding_indexes SET status='ready', provider_key='legacy' WHERE repo_id=(SELECT id FROM repositories WHERE name='fresh') AND branch='i1-health'`);
     const providerStaleStatus = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
-    expect(((await providerStaleStatus.json()) as { status: string }).status).toBe("stale");
+    const providerStale = (await providerStaleStatus.json()) as { status: string; providerMatches: boolean; failureReason?: string | null };
+    expect(providerStale.status).toBe("stale");
+    expect(providerStale.providerMatches).toBe(false);
+    expect(providerStale.failureReason).toBeNull();
     const staleAsk = await sfetch(`/api/acme2/fresh/ask`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
