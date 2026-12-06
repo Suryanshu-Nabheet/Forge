@@ -78,6 +78,7 @@ export const embeddingIndexes = pgTable(
     dimension: integer("dimension"),
     status: text("status").$type<"queued" | "indexing" | "ready" | "failed" | "stale">().notNull().default("queued"),
     error: text("error"),
+    jobId: integer("job_id"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

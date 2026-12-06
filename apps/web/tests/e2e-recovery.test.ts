@@ -1,6 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -245,6 +248,110 @@ describe("production recovery paths", () => {
     await stopWorker(workerB);
   }, 90_000);
 
+  it("keeps a newer provider index when an outdated worker finishes behind it", async () => {
+    const storageRoot = path.join(tempRoot, "worker-storage");
+    const repoName = "index-race";
+    const repoId = await createIndexRaceRepository(storageRoot, repoName);
+    const { port, close, releaseOldRequest, requests } = await startEmbeddingFixture();
+    const newEndpoint = `http://127.0.0.1:${port}/new`;
+    const oldEndpoint = `http://127.0.0.1:${port}/old`;
+    const newProviderKey = testEmbeddingProviderKey(newEndpoint, "model-new", "2");
+    const oldProviderKey = testEmbeddingProviderKey(oldEndpoint, "model-old", "2");
+    let newWorker: ManagedWorker | null = null;
+    let oldWorker: ManagedWorker | null = null;
+
+    try {
+      const outdatedJob = await workerDb.query<{ id: number }>(`
+        INSERT INTO job_queue (queue, payload, max_attempts)
+        VALUES ('semantic_index', $1, 2) RETURNING id
+      `, [{ repoId: repoId.id, branch: "main", commitSha: repoId.commitSha }]);
+      const outdatedJobId = outdatedJob.rows[0]!.id;
+      await workerDb.query(`
+        INSERT INTO embedding_indexes (repo_id, branch, commit_sha, provider_key, model, dimension, status, job_id)
+        VALUES ($1, 'main', $2, $3, 'model-old', NULL, 'queued', $4)
+      `, [repoId.id, repoId.commitSha, oldProviderKey, outdatedJobId]);
+
+      oldWorker = startWorker(30_000, {
+        FORGE_EMBEDDINGS_URL: oldEndpoint,
+        FORGE_EMBEDDINGS_MODEL: "model-old",
+        FORGE_EMBEDDINGS_DIM: "2",
+      });
+      await waitForOutput(oldWorker, "[worker:");
+      await waitFor(
+        async () => ({ requests: requests.old, output: oldWorker?.output.join("") }),
+        (state) => state.requests > 0,
+        "old embedding provider request",
+      );
+      oldWorker.child.kill("SIGTERM");
+      await waitForOutput(oldWorker, "draining 1 in-flight job");
+
+      // The new job takes ownership while the older provider call is open.
+      await workerDb.query("BEGIN");
+      const currentJob = await workerDb.query<{ id: number }>(`
+        INSERT INTO job_queue (queue, payload, max_attempts)
+        VALUES ('semantic_index', $1, 2) RETURNING id
+      `, [{ repoId: repoId.id, branch: "main", commitSha: repoId.commitSha }]);
+      const currentJobId = currentJob.rows[0]!.id;
+      await workerDb.query(`
+        UPDATE embedding_indexes
+        SET provider_key = $1, model = 'model-new', dimension = NULL, status = 'queued',
+            error = NULL, job_id = $2, updated_at = now()
+        WHERE repo_id = $3 AND branch = 'main'
+      `, [newProviderKey, currentJobId, repoId.id]);
+      await workerDb.query("COMMIT");
+
+      newWorker = startWorker(30_000, {
+        FORGE_EMBEDDINGS_URL: newEndpoint,
+        FORGE_EMBEDDINGS_MODEL: "model-new",
+        FORGE_EMBEDDINGS_DIM: "2",
+      });
+      await waitForOutput(newWorker, "[worker:");
+      await waitFor(
+        async () => ({ requests: requests.new, output: newWorker?.output.join("") }),
+        (state) => state.requests > 0,
+        "new embedding provider request",
+      );
+      await waitFor(async () => {
+        const state = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [currentJobId]);
+        return state.rows[0]?.status;
+      }, (status) => status === "done", "new provider index job to finish", 30_000);
+
+      releaseOldRequest();
+      await waitFor(async () => {
+        const result = await workerDb.query<{ statuses: string[] }>(`
+          SELECT array_agg(status ORDER BY id) AS statuses FROM job_queue WHERE id = ANY($1::int[])
+        `, [[currentJobId, outdatedJobId]]);
+        return result.rows[0]?.statuses;
+      }, (statuses) => statuses?.length === 2 && statuses.every((status) => status === "done"), "both index jobs to finish", 30_000);
+
+      const profile = await workerDb.query<{
+        status: string;
+        provider_key: string;
+        model: string;
+        dimension: number;
+        job_id: number;
+      }>(`SELECT status, provider_key, model, dimension, job_id FROM embedding_indexes WHERE repo_id = $1 AND branch = 'main'`, [repoId.id]);
+      expect(profile.rows[0]).toEqual({
+        status: "ready",
+        provider_key: newProviderKey,
+        model: "model-new",
+        dimension: 2,
+        job_id: currentJobId,
+      });
+      const vectors = await workerDb.query<{ embedding: string }>(`SELECT embedding::text AS embedding FROM embeddings WHERE repo_id = $1 AND branch = 'main'`, [repoId.id]);
+      expect(vectors.rows).toEqual([{ embedding: "{0,1}" }]);
+      expect(requests.old).toBe(1);
+      expect(requests.new).toBe(1);
+      const outdatedRun = await workerDb.query<{ result: Record<string, unknown> }>(`SELECT result FROM job_runs WHERE job_queue_id = $1 ORDER BY id DESC LIMIT 1`, [outdatedJobId]);
+      expect(outdatedRun.rows[0]?.result).toMatchObject({ chunks: 0, superseded: true });
+    } finally {
+      releaseOldRequest();
+      if (oldWorker) await stopWorker(oldWorker);
+      if (newWorker) await stopWorker(newWorker);
+      await close();
+    }
+  }, 60_000);
+
   it.skipIf(!canRunBackupRestore())("backs up and restores matching database and Git repository data", async () => {
     const storageRoot = path.join(tempRoot, "storage-source");
     const repoPath = path.join(storageRoot, "repos", "recovery-org", "recovery-repo.git");
@@ -344,6 +451,72 @@ async function createDatabase(name: string): Promise<void> {
   await admin.end();
 }
 
+async function createIndexRaceRepository(
+  storageRoot: string,
+  repoName: string,
+): Promise<{ id: number; commitSha: string }> {
+  const orgSlug = `index-race-${suffix}`;
+  const repoRoot = path.join(storageRoot, "repos", orgSlug);
+  const worktree = path.join(tempRoot, "index-race-worktree");
+  const bareRepo = path.join(repoRoot, `${repoName}.git`);
+  await mkdir(repoRoot, { recursive: true });
+  await mkdir(worktree, { recursive: true });
+  await writeFile(path.join(worktree, "src-index.ts"), "export const raceFixture = 'index this content';\n");
+  await exec("git", ["init", "--quiet", worktree]);
+  await exec("git", ["-C", worktree, "config", "user.name", "Forge recovery test"]);
+  await exec("git", ["-C", worktree, "config", "user.email", "recovery@example.invalid"]);
+  await exec("git", ["-C", worktree, "add", "src-index.ts"]);
+  await exec("git", ["-C", worktree, "commit", "--quiet", "-m", "seed index race repository"]);
+  await exec("git", ["init", "--bare", "--quiet", bareRepo]);
+  await exec("git", ["-C", worktree, "remote", "add", "origin", bareRepo]);
+  await exec("git", ["-C", worktree, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+  const { stdout } = await exec("git", ["-C", worktree, "rev-parse", "HEAD"]);
+
+  const user = await workerDb.query<{ id: number }>(`
+    INSERT INTO users (email, name, handle, password_hash)
+    VALUES ($1, 'Index Race Test', $2, 'test-hash') RETURNING id
+  `, [`index-race-${suffix}@example.invalid`, `index-race-${suffix}`]);
+  const organization = await workerDb.query<{ id: number }>(`
+    INSERT INTO organizations (slug, name, owner_id)
+    VALUES ($1, 'Index Race Test', $2) RETURNING id
+  `, [orgSlug, user.rows[0]!.id]);
+  const repository = await workerDb.query<{ id: number }>(`
+    INSERT INTO repositories (org_id, name, visibility, default_branch)
+    VALUES ($1, $2, 'private', 'main') RETURNING id
+  `, [organization.rows[0]!.id, repoName]);
+
+  return { id: repository.rows[0]!.id, commitSha: stdout.trim() };
+}
+
+async function startEmbeddingFixture(): Promise<{ port: number; close: () => Promise<void>; releaseOldRequest: () => void; requests: { new: number; old: number } }> {
+  let releaseOldRequest!: () => void;
+  const oldRequestGate = new Promise<void>((resolve) => { releaseOldRequest = resolve; });
+  const requests = { new: 0, old: 0 };
+  const server = createServer(async (request, response) => {
+    const endpoint = request.url === "/new" ? "new" : "old";
+    requests[endpoint]++;
+    request.setEncoding("utf8");
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const payload = JSON.parse(body) as { input: unknown[] };
+    if (endpoint === "old") await oldRequestGate;
+    const embedding = endpoint === "new" ? [0, 1] : [1, 0];
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ data: payload.input.map((_, index) => ({ index, embedding })) }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const port = (server.address() as AddressInfo).port;
+  const close = () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return { port, close, releaseOldRequest, requests };
+}
+
+function testEmbeddingProviderKey(url: string, model: string, dimension: string): string {
+  return `api-${createHash("sha256").update([url, model, dimension].join("\n")).digest("hex")}`;
+}
+
 async function createRestoreTargetDatabase(): Promise<void> {
   await createDatabase(restoreDbName);
 }
@@ -362,7 +535,7 @@ async function runMigrationProcess(databaseUrl: string, migrationsDir: string): 
   });
 }
 
-function startWorker(leaseMs: number): ManagedWorker {
+function startWorker(leaseMs: number, workerEnv: NodeJS.ProcessEnv = {}): ManagedWorker {
   const child = spawn(process.execPath, ["--import", "tsx", "../../apps/worker/src/index.ts"], {
     cwd: process.cwd(),
     env: {
@@ -373,6 +546,7 @@ function startWorker(leaseMs: number): ManagedWorker {
       FORGE_STORAGE_ROOT: path.join(tempRoot, "worker-storage"),
       FORGE_JOB_LEASE_MS: String(leaseMs),
       NODE_ENV: "test",
+      ...workerEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

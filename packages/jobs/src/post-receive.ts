@@ -3,7 +3,8 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db, withAdvisoryLock, type DbSession } from "@forge/db";
-import { organizations, repositories, branches, commits, pullRequests, intents, intentLinks, jobQueue, activities, users, prReviewRequests } from "@forge/db";
+import { organizations, repositories, branches, commits, pullRequests, intents, intentLinks, jobQueue, embeddingIndexes, activities, users, prReviewRequests } from "@forge/db";
+import { embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
 import { repoGitDir, revParse, revListCommits, commitParents, commitStats, listBranchRefs } from "@forge/git";
 import { dispatchWebhookEvent } from "./webhooks";
 
@@ -311,7 +312,33 @@ async function syncBranch(
   }
 
   // 6. Index changed refs for search freshness; duplicate callbacks are no-ops.
-  if (branchChanged) await enqueue("semantic_index", { repoId, branch: branchName, commitSha: newSha }, database);
+  if (branchChanged) {
+    const jobId = await enqueue("semantic_index", { repoId, branch: branchName, commitSha: newSha }, database);
+    await database.insert(embeddingIndexes).values({
+      repoId,
+      branch: branchName,
+      commitSha: newSha,
+      providerKey: embeddingProviderKey(),
+      model: embeddingProviderModel(),
+      status: "queued",
+      error: null,
+      dimension: null,
+      jobId,
+      updatedAt: new Date(),
+    }).onConflictDoUpdate({
+      target: [embeddingIndexes.repoId, embeddingIndexes.branch],
+      set: {
+        commitSha: newSha,
+        providerKey: embeddingProviderKey(),
+        model: embeddingProviderModel(),
+        status: "queued",
+        error: null,
+        dimension: null,
+        jobId,
+        updatedAt: new Date(),
+      },
+    });
+  }
   return openedPullRequest;
 }
 

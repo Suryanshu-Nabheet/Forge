@@ -174,6 +174,8 @@ Autonomous features beyond review:
 
 **Indexing** (queued on every push): code files are chunked into ~40-line windows aligned to top-level declarations (symbol names extracted); markdown by heading/paragraph. By default, chunks use a deterministic local hashing embedder (token n-grams → 256-dim, identifier-split camelCase/snake_case, L2-normalized). When `FORGE_EMBEDDINGS_URL` is configured, indexing and query embedding use the configured OpenAI-compatible endpoint and model; set `FORGE_EMBEDDINGS_DIM` to the provider's output dimension when it is known. API failures stop indexing or return a temporary query error rather than mixing incompatible local and provider vectors. Persist with path + line range so answers cite exact locations.
 
+Each rebuild stores its owning queue job on the branch index profile. Provider calls run before the final branch-locked transaction; only the job that still owns the profile can atomically replace vectors and mark the profile ready. This prevents an older worker or provider configuration from replacing a newer index.
+
 **Q&A** (`/search`, repo Ask box): query → same embedder → cosine over repo chunks → top-k → answer. Heuristic mode builds an extractive answer with citations ("Auth is handled in `src/auth.ts:12-48` …"); Claude mode does a RAG pass over the retrieved chunks.
 
 ### 5.2 Spec-to-PR workflow

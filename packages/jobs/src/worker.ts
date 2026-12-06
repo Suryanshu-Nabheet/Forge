@@ -2,7 +2,7 @@
 // Runs inside the dev server process (one-command story) and is also the
 // standalone worker entry (apps/worker) for production splits.
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@forge/db";
 import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, embeddingIndexes, branches, previews, organizations, intents } from "@forge/db";
 import { repoGitDir } from "@forge/git";
@@ -277,7 +277,28 @@ async function runJob(job: Job): Promise<void> {
 
   const startedAt = Date.now();
   try {
-    const result = await dispatch(queue, payload, runId);
+    const result = await dispatch(queue, payload, runId, id);
+    if (result?.deferred === true) {
+      await db.transaction(async (tx) => {
+        const deferred = await tx.update(jobQueue).set({
+          status: "queued",
+          result: { deferred: true },
+          error: null,
+          attempts: sql`greatest(${jobQueue.attempts} - 1, 0)`,
+          runAt: new Date(Date.now() + 30_000),
+          lockedAt: null,
+          lockedBy: null,
+          updatedAt: new Date(),
+        }).where(and(
+          eq(jobQueue.id, id),
+          eq(jobQueue.status, "active"),
+          eq(jobQueue.lockedBy, WORKER_ID),
+        )).returning({ id: jobQueue.id });
+        if (deferred.length === 0) throw new Error("job lease expired before deferral");
+        await tx.update(jobRuns).set({ status: "done", result: { deferred: true }, finishedAt: new Date() }).where(eq(jobRuns.id, runId));
+      });
+      return;
+    }
     await db.transaction(async (tx) => {
       const completed = await tx.update(jobQueue).set({
         status: "done",
@@ -323,12 +344,12 @@ type Job = ClaimedJob;
 
 interface JobResult { [k: string]: unknown }
 
-async function dispatch(queue: string, payload: Record<string, unknown>, runId: number): Promise<JobResult | null> {
+async function dispatch(queue: string, payload: Record<string, unknown>, runId: number, jobId: number): Promise<JobResult | null> {
   switch (queue) {
     case "pr_review":
       return runPrReview(payload as { repoId: number; prId: number }, runId);
     case "semantic_index":
-      return runSemanticIndex(payload as { repoId: number; branch: string; commitSha: string }, runId);
+      return runSemanticIndex(payload as { repoId: number; branch: string; commitSha: string }, runId, jobId);
     case "qa_answer":
       return runQaAnswer(payload as { repoId: number; branch: string; question: string; askerId: number | null }, runId);
     case "intent_plan":
@@ -428,7 +449,7 @@ async function runPrReviewInner(payload: { repoId: number; prId: number }, runId
   return { findings: analysis.findings.length, riskScore: analysis.riskScore, mode: analysis.mode };
 }
 
-async function runSemanticIndex(payload: { repoId: number; branch: string; commitSha: string }, runId: number): Promise<JobResult> {
+async function runSemanticIndex(payload: { repoId: number; branch: string; commitSha: string }, runId: number, jobId: number): Promise<JobResult> {
   const repoRows = await db
     .select({ name: repositories.name, slug: organizations.slug })
     .from(repositories)
@@ -448,15 +469,20 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     return { chunks: 0, superseded: true };
   }
 
-  const existing = (await db.select({ commitSha: embeddingIndexes.commitSha, providerKey: embeddingIndexes.providerKey, status: embeddingIndexes.status })
+  const existing = (await db.select({ commitSha: embeddingIndexes.commitSha, providerKey: embeddingIndexes.providerKey, status: embeddingIndexes.status, jobId: embeddingIndexes.jobId })
     .from(embeddingIndexes)
     .where(and(eq(embeddingIndexes.repoId, payload.repoId), eq(embeddingIndexes.branch, payload.branch)))
     .limit(1))[0];
+  if (existing?.jobId !== null && existing?.jobId !== undefined && existing.jobId !== jobId) {
+    await logEvent(runId, "info", `Skipped outdated index job for ${repo.slug}/${repo.name}@${payload.branch}`);
+    return { chunks: 0, superseded: true };
+  }
   if (existing?.status === "ready" && existing.commitSha === payload.commitSha && existing.providerKey === providerKey) {
     return { chunks: 0, skipped: true };
   }
+  if (existing?.jobId === jobId && existing.providerKey !== providerKey) return { deferred: true };
 
-  await db.insert(embeddingIndexes).values({
+  const [ownership] = await db.insert(embeddingIndexes).values({
     repoId: payload.repoId,
     branch: payload.branch,
     commitSha: payload.commitSha,
@@ -465,6 +491,7 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     status: "indexing",
     error: null,
     dimension: null,
+    jobId,
     updatedAt: new Date(),
   }).onConflictDoUpdate({
     target: [embeddingIndexes.repoId, embeddingIndexes.branch],
@@ -475,56 +502,64 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
       status: "indexing",
       error: null,
       dimension: null,
+      jobId,
       updatedAt: new Date(),
     },
-  });
+    setWhere: or(isNull(embeddingIndexes.jobId), eq(embeddingIndexes.jobId, jobId)),
+  }).returning({ jobId: embeddingIndexes.jobId });
+  if (!ownership || ownership.jobId !== jobId) {
+    await logEvent(runId, "info", `Skipped outdated index job for ${repo.slug}/${repo.name}@${payload.branch}`);
+    return { chunks: 0, superseded: true };
+  }
 
   await logEvent(runId, "info", `Indexing ${repo.slug}/${repo.name}@${payload.branch} @ ${payload.commitSha.slice(0, 7)}`);
 
   try {
-    const result = await db.transaction(async (tx) => {
-      // Serialize rebuilds across workers. The transaction also makes the
-      // replacement atomic: readers never see a half-written branch index.
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${payload.branch}))`);
-      if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
-
-      const files = await listTreeFiles(gitDir, payload.commitSha);
-      await tx.delete(embeddings).where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, payload.branch)));
-
-      let indexed = 0;
-      let dimension: number | null = null;
-      for (const filePath of files) {
-        if (!shouldIndex(filePath)) continue;
-        const blobSha = await revParse(gitDir, `${payload.commitSha}:${filePath}`);
-        if (!blobSha) continue;
-        const content = await catFileText(gitDir, blobSha, 512 * 1024);
-        if (!content) continue;
-        const chunks = chunkFile(filePath, content);
-        if (chunks.length === 0) continue;
-        const embedded = await embedChunks(chunks);
-        const values = embedded.map((c) => {
-          if (c.embedding.length === 0) throw new Error("embedding provider returned an empty vector");
-          if (dimension === null) dimension = c.embedding.length;
-          if (c.embedding.length !== dimension) throw new Error("embedding dimension changed during index build");
-          return {
-            repoId: payload.repoId,
-            branch: payload.branch,
-            path: c.path,
-            lineStart: c.lineStart,
-            lineEnd: c.lineEnd,
-            symbol: c.symbol,
-            kind: c.kind,
-            content: c.content,
-            embedding: c.embedding as never,
-          };
+    const files = await listTreeFiles(gitDir, payload.commitSha);
+    const values: Array<typeof embeddings.$inferInsert> = [];
+    let dimension: number | null = null;
+    for (const filePath of files) {
+      if (!shouldIndex(filePath)) continue;
+      const blobSha = await revParse(gitDir, `${payload.commitSha}:${filePath}`);
+      if (!blobSha) continue;
+      const content = await catFileText(gitDir, blobSha, 512 * 1024);
+      if (!content) continue;
+      const chunks = chunkFile(filePath, content);
+      if (chunks.length === 0) continue;
+      const embedded = await embedChunks(chunks);
+      for (const chunk of embedded) {
+        if (chunk.embedding.length === 0) throw new Error("embedding provider returned an empty vector");
+        if (dimension === null) dimension = chunk.embedding.length;
+        if (chunk.embedding.length !== dimension) throw new Error("embedding dimension changed during index build");
+        values.push({
+          repoId: payload.repoId,
+          branch: payload.branch,
+          path: chunk.path,
+          lineStart: chunk.lineStart,
+          lineEnd: chunk.lineEnd,
+          symbol: chunk.symbol,
+          kind: chunk.kind,
+          content: chunk.content,
+          embedding: chunk.embedding as never,
         });
-        // Keep each insert comfortably below PostgreSQL's bind parameter cap.
-        for (let offset = 0; offset < values.length; offset += 200) {
-          await tx.insert(embeddings).values(values.slice(offset, offset + 200));
-        }
-        indexed += values.length;
       }
+    }
 
+    const result = await db.transaction(async (tx) => {
+      // Keep provider calls outside this transaction; lock only the final
+      // ownership check and atomic replacement of the branch vectors.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${"branch:" + payload.branch}))`);
+      if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
+      const owner = (await tx.select({ jobId: embeddingIndexes.jobId }).from(embeddingIndexes)
+        .where(and(eq(embeddingIndexes.repoId, payload.repoId), eq(embeddingIndexes.branch, payload.branch)))
+        .for("update").limit(1))[0];
+      if (owner?.jobId !== jobId) throw new SupersededIndexBuild();
+
+      await tx.delete(embeddings).where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, payload.branch)));
+      // Keep each insert comfortably below PostgreSQL's bind parameter cap.
+      for (let offset = 0; offset < values.length; offset += 200) {
+        await tx.insert(embeddings).values(values.slice(offset, offset + 200));
+      }
       if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
       await tx.insert(embeddingIndexes).values({
         repoId: payload.repoId,
@@ -535,12 +570,13 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
         dimension,
         status: "ready",
         error: null,
+        jobId,
         updatedAt: new Date(),
       }).onConflictDoUpdate({
         target: [embeddingIndexes.repoId, embeddingIndexes.branch],
-        set: { commitSha: payload.commitSha, providerKey, model, dimension, status: "ready", error: null, updatedAt: new Date() },
+        set: { commitSha: payload.commitSha, providerKey, model, dimension, status: "ready", error: null, jobId, updatedAt: new Date() },
       });
-      return { files: files.length, chunks: indexed };
+      return { files: files.length, chunks: values.length };
     });
     await logEvent(runId, "info", `Found ${result.files} files to index`);
     await logEvent(runId, "info", `Indexed ${result.chunks} chunks`);
@@ -553,6 +589,7 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
           eq(embeddingIndexes.branch, payload.branch),
           eq(embeddingIndexes.commitSha, payload.commitSha),
           eq(embeddingIndexes.providerKey, providerKey),
+          eq(embeddingIndexes.jobId, jobId),
         ));
       return { chunks: 0, superseded: true };
     }
@@ -567,6 +604,7 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
       eq(embeddingIndexes.branch, payload.branch),
       eq(embeddingIndexes.commitSha, payload.commitSha),
       eq(embeddingIndexes.providerKey, providerKey),
+      eq(embeddingIndexes.jobId, jobId),
     ));
     throw error;
   }

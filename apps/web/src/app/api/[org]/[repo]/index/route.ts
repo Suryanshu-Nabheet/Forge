@@ -73,7 +73,7 @@ export async function POST(req: Request, { params }: RouteParams) {
   const model = embeddingProviderModel();
   const result = await db.transaction(async (tx) => {
     // Serialize repeat clicks and competing rebuild requests for this ref.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(${gate.repo.repoId}, hashtext(${branch}))`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${gate.repo.repoId}, hashtext(${"branch:" + branch}))`);
     const existing = (await tx.select({
       commitSha: embeddingIndexes.commitSha,
       providerKey: embeddingIndexes.providerKey,
@@ -115,10 +115,11 @@ export async function POST(req: Request, { params }: RouteParams) {
       status: "queued",
       error: null,
       dimension: null,
+      jobId: job.id,
       updatedAt: new Date(),
     }).onConflictDoUpdate({
       target: [embeddingIndexes.repoId, embeddingIndexes.branch],
-      set: { commitSha, providerKey, model, status: "queued", error: null, dimension: null, updatedAt: new Date() },
+      set: { commitSha, providerKey, model, status: "queued", error: null, dimension: null, jobId: job.id, updatedAt: new Date() },
     });
     return { status: "queued" as const, jobId: job.id };
   });

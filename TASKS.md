@@ -53,7 +53,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Show actionable retry guidance when semantic indexing fails or is stale.
 - [x] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
 - [ ] Expose each branch index's indexed commit, provider, last error, and retry state to repository readers.
-- [ ] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
+- [x] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
 
 ## Reliability, Performance & Test Coverage
 
@@ -61,6 +61,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Run and document the paired database and Git-storage backup/restore recovery path in CI.
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
+- [ ] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
 - [x] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 - [x] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
 
