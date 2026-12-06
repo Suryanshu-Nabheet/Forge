@@ -25,7 +25,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 - [ ] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
-- [ ] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
+- [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [ ] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
 - [ ] Let code Q&A select a branch and bind status, rebuild, and answers to that branch; cover a non-default branch.
 - [ ] Announce issue, pull-request, and release submission failures while preserving form values; cover correction and retry.

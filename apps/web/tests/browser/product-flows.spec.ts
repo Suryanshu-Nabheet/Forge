@@ -459,7 +459,28 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Mark all read" }).click();
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
 
+    const webhookEndpoint = `**/api/${org}/${repo}/hooks`;
+    let webhookRetryAllowed = false;
+    await page.route(webhookEndpoint, async (route) => {
+      if (route.request().method() === "GET" && !webhookRetryAllowed) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "webhook service temporarily unavailable" }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
     await page.goto(`/${org}/${repo}/settings`);
+    await expect(page.locator('p[role="alert"]'))
+      .toHaveText("Could not load webhooks: webhook service temporarily unavailable");
+    const retryWebhooks = page.getByRole("button", { name: "Retry loading webhooks" });
+    await expect(retryWebhooks).toBeEnabled();
+    webhookRetryAllowed = true;
+    await retryWebhooks.click();
+    await expect(page.getByText("No webhooks registered.")).toBeVisible();
+    await page.unroute(webhookEndpoint);
     await captureResponsiveUi(page, "repository-settings");
     await page.getByLabel("Protected branch names, separated by commas").fill("main, release");
     await page.getByRole("button", { name: "Save protection rules" }).click();

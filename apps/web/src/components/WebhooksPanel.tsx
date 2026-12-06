@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 interface Delivery {
   id: number;
@@ -30,19 +30,33 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  async function load() {
-    const res = await fetch(`/api/${org}/${repo}/hooks`);
-    if (res.ok) {
-      const data = (await res.json()) as { webhooks: Hook[] };
-      setHooks(data.webhooks ?? []);
-    } else {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(data.error ?? "cannot load webhooks");
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/${org}/${repo}/hooks`, { signal });
+      const data = await res.json().catch(() => null) as { webhooks?: unknown; error?: string } | null;
+      if (!res.ok) throw new Error(data?.error ?? `Could not load webhooks (${res.status}).`);
+      if (!Array.isArray(data?.webhooks)) throw new Error("The server returned an invalid webhook list.");
+      setHooks(data.webhooks as Hook[]);
+      setLoadError(null);
+    } catch (cause) {
+      if (signal?.aborted || (cause instanceof DOMException && cause.name === "AbortError")) return;
+      setLoadError(cause instanceof Error ? cause.message : "Could not load webhooks.");
+    } finally {
+      if (!signal?.aborted) {
+        setLoaded(true);
+        setLoading(false);
+      }
     }
-    setLoaded(true);
-  }
-  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [org, repo]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   function toggleEvent(e: string) {
     setEvents((cur) => (cur.includes(e) ? cur.filter((x) => x !== e) : [...cur, e]));
@@ -109,7 +123,17 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
     }
   }
 
-  if (!loaded) return <div className="text-[13px] text-[var(--text-dim)]">loading…</div>;
+  if (!loaded && loading) return <div className="text-[13px] text-[var(--text-dim)]" role="status">Loading webhooks…</div>;
+  if (loadError) {
+    return (
+      <div className="card p-4 flex items-center justify-between gap-3 flex-wrap">
+        <p className="text-[13px] text-[var(--red)]" role="alert">Could not load webhooks: {loadError}</p>
+        <button className="btn text-xs" disabled={loading} onClick={() => void load()}>
+          {loading ? "Retrying…" : "Retry loading webhooks"}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
