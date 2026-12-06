@@ -6,6 +6,7 @@ import { timingSafeEqual } from "node:crypto";
 import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
+import { livenessResponse, readinessResponse } from "./health";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -86,26 +87,24 @@ async function main() {
       // process is up (503 while draining so LBs stop routing); /healthz/ready
       // additionally checks the database.
       if (req.method === "GET" && pathname === "/healthz") {
-        if (draining) {
-          res.writeHead(503, { "Content-Type": "text/plain", "Retry-After": "30" });
-          res.end("draining");
-          return;
-        }
-        res.writeHead(200, { "Content-Type": "text/plain" });
-        res.end("ok");
+        const health = livenessResponse(draining);
+        res.writeHead(health.status, health.headers);
+        res.end(health.body);
         return;
       }
       if (req.method === "GET" && pathname === "/healthz/ready") {
-        try {
-          const { db } = await import("@forge/db");
-          const { sql } = await import("drizzle-orm");
-          await db.execute(sql`SELECT 1`);
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, db: true, pid: process.pid }));
-        } catch (err) {
-          res.writeHead(503, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: false, db: false, error: err instanceof Error ? err.message : "db check failed" }));
-        }
+        const health = await readinessResponse({
+          draining,
+          pid: process.pid,
+          checkDatabase: async () => {
+            const { db } = await import("@forge/db");
+            const { sql } = await import("drizzle-orm");
+            await db.execute(sql`SELECT 1`);
+          },
+          onFailure: (error) => console.error("[healthz] readiness database check failed:", error),
+        });
+        res.writeHead(health.status, health.headers);
+        res.end(health.body);
         return;
       }
 
