@@ -55,6 +55,29 @@ test.describe("Forge browser product flows", () => {
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
     await expect(page.getByText("Empty repository. Push your first commit:")).toBeVisible();
 
+    const membersEndpoint = `**/api/orgs/${org}/members`;
+    let failMemberList = true;
+    const failMemberListOnce = async (route: Route) => {
+      if (failMemberList) {
+        failMemberList = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "member service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route(membersEndpoint, failMemberListOnce);
+    await page.goto(`/${org}`);
+    const membersPanel = page.getByRole("region", { name: "Members" });
+    await expect(membersPanel.getByRole("alert")).toHaveText("member service temporarily unavailable");
+    await membersPanel.getByRole("button", { name: "Retry loading members" }).click();
+    await expect(membersPanel.getByText(`@${owner.handle}`)).toBeVisible();
+    const newMemberHandle = membersPanel.getByRole("textbox", { name: "Member handle" });
+    await newMemberHandle.fill("missing-browser-member");
+    await membersPanel.getByRole("button", { name: "Add member" }).click();
+    await expect(membersPanel.getByRole("alert")).toContainText("no user with handle \"missing-browser-member\"");
+    await expect(newMemberHandle).toHaveValue("missing-browser-member");
+    await page.unroute(membersEndpoint, failMemberListOnce);
+
     const tokenResponse = await page.context().request.post(`${baseURL}/api/pats`, {
       data: { name: "browser-git-seed", scopes: ["repo:read", "repo:write"] },
     });
