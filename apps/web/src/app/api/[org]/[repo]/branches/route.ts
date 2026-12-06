@@ -22,12 +22,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   const body = payload && typeof payload === "object" && !Array.isArray(payload)
     ? payload as { action?: unknown; branch?: unknown; expectedSha?: unknown }
     : {};
-  const branch = typeof body.branch === "string" ? body.branch.trim() : "";
+  const branch = typeof body.branch === "string" ? body.branch : "";
   if (body.action !== "delete" || !branch) {
     return NextResponse.json({ error: "action=delete and branch required" }, { status: 400 });
   }
+  if (branch !== branch.trim()) {
+    return NextResponse.json({ error: "invalid branch name" }, { status: 400 });
+  }
   // argv-injection defense (mirrors the merge route)
   if (branch.startsWith("-") || branch.includes("..") || /[\r\n\0]/.test(branch)) {
+    return NextResponse.json({ error: "invalid branch name" }, { status: 400 });
+  }
+  try {
+    await exec("git", ["check-ref-format", `refs/heads/${branch}`]);
+  } catch {
     return NextResponse.json({ error: "invalid branch name" }, { status: 400 });
   }
 

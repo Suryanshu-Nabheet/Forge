@@ -1200,6 +1200,32 @@ describe("branches page + deletion", () => {
     });
     expect(delMain.status).toBe(403);
 
+    const malformedJson = await sfetch(`/api/corp/grep-repo/branches`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{",
+    });
+    expect(malformedJson.status).toBe(400);
+
+    for (const expectedSha of ["not-a-sha", "a".repeat(39), "a".repeat(41)]) {
+      const invalidTip = await sfetch(`/api/corp/grep-repo/branches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", branch: "greptest", expectedSha }),
+      });
+      expect(invalidTip.status).toBe(400);
+    }
+
+    for (const branch of [" greptest", "greptest ", "bad//segment", "bad name", "name.lock"]) {
+      const invalidBranch = await sfetch(`/api/corp/grep-repo/branches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", branch, expectedSha: "a".repeat(40) }),
+      });
+      expect(invalidBranch.status, `branch ${JSON.stringify(branch)} should be rejected`).toBe(400);
+      expect(await invalidBranch.json()).toMatchObject({ error: "invalid branch name" });
+    }
+
     // The UI sends the tip it rendered. Move the ref after that tip was read
     // to prove a stale confirmation cannot remove the moved branch.
     const gitDir = path.join(DATA, "repos", "corp", "grep-repo.git");

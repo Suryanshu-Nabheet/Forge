@@ -28,7 +28,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Cover an external base-branch advance during merge and verify the retryable conflict response.
 - [ ] Recover branch metadata and its audit trail if database or audit writes fail after a successful Git ref deletion.
 - [ ] Add replay tests proving duplicate post-receive callbacks converge without duplicate PRs or stale branch rows.
-- [ ] Cover malformed JSON, invalid expected tips, and unusual branch names in branch-deletion API tests.
+- [x] Cover malformed JSON, invalid expected tips, and unusual branch names in branch-deletion API tests.
 - [ ] Deduplicate outbound push webhook deliveries across post-receive retries.
 - [ ] Recover branch metadata and queued jobs after process failure during locked post-receive work.
 - [ ] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
