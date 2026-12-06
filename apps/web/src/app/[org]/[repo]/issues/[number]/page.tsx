@@ -65,7 +65,13 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
           <span>#{intent.number}</span>
         </div>
         <div className="intent-detail-opened">
-          <IntentStatusPill org={org} repo={repo} number={intent.number} status={intent.status} />
+          <IntentStatusPill
+            org={org}
+            repo={repo}
+            number={intent.number}
+            status={intent.status}
+            statusVersion={intent.updatedAt.toISOString()}
+          />
           <span className="intent-detail-kind">{kindLabel(intent.kind)}</span>
           <span className="intent-detail-author">Opened by {author?.handle
             ? <a href={`/u/${author.handle}`}>{author.name || `@${author.handle}`}</a>
