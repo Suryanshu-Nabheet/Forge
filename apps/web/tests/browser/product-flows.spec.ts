@@ -36,6 +36,14 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto("/new");
     await captureResponsiveUi(page, "new-repository");
+    const orgSlugInput = page.getByLabel("Org slug");
+    await orgSlugInput.fill("invalid/owner");
+    expect(await orgSlugInput.evaluate((input) => (input as HTMLInputElement).validity.patternMismatch)).toBe(true);
+    await orgSlugInput.fill(org);
+    const repositoryNameInput = page.getByLabel("Repository name");
+    await repositoryNameInput.fill("invalid/repository");
+    expect(await repositoryNameInput.evaluate((input) => (input as HTMLInputElement).validity.patternMismatch)).toBe(true);
+    await repositoryNameInput.fill(repo);
     await page.getByLabel("Org slug").fill(org);
     await page.getByLabel("Repository name").fill(repo);
     await page.getByLabel("Description").fill("Browser coverage repository");
@@ -978,7 +986,10 @@ async function register(page: Page, account: typeof owner): Promise<void> {
   await page.getByRole("button", { name: "Need an account? Register" }).click();
   await page.getByLabel("Email").fill(account.email);
   await page.getByLabel("Name").fill(account.name);
-  await page.getByLabel("Handle").fill(account.handle);
+  const handleInput = page.getByLabel("Handle");
+  await handleInput.fill("invalid/handle");
+  expect(await handleInput.evaluate((input) => (input as HTMLInputElement).validity.patternMismatch)).toBe(true);
+  await handleInput.fill(account.handle);
   await page.getByLabel("Password", { exact: true }).fill(account.password);
   await page.getByRole("button", { name: "Show password" }).click();
   await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "text");

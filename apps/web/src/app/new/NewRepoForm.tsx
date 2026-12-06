@@ -85,7 +85,7 @@ export default function NewRepoForm() {
                   autoCapitalize="none"
                   spellCheck={false}
                   maxLength={39}
-                  pattern="[a-z0-9][a-z0-9-]{0,38}"
+                  pattern="[a-z0-9][a-z0-9\-]{0,38}"
                   title="Use lowercase letters, numbers, and hyphens; start with a letter or number."
                   aria-describedby="repo-owner-help"
                   required
@@ -105,7 +105,7 @@ export default function NewRepoForm() {
                   autoCapitalize="none"
                   spellCheck={false}
                   maxLength={39}
-                  pattern="[a-z0-9][a-z0-9-]{0,38}"
+                  pattern="[a-z0-9][a-z0-9\-]{0,38}"
                   title="Use lowercase letters, numbers, and hyphens; start with a letter or number."
                   required
                 />

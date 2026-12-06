@@ -129,7 +129,7 @@ export default function LoginPage() {
                 </div>
                 <div className="auth-field">
                   <label htmlFor="auth-handle">Handle</label>
-                  <input id="auth-handle" className="input mono" autoComplete="nickname" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="ada" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,38}" title="Use 1–39 letters, numbers, hyphens, or underscores." required />
+                  <input id="auth-handle" className="input mono" autoComplete="nickname" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="ada" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,38}" title="Use 1–39 letters, numbers, hyphens, or underscores." required />
                   <small>1–39 letters, numbers, hyphens, or underscores.</small>
                 </div>
               </>
