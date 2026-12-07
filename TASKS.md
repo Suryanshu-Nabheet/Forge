@@ -23,6 +23,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [x] Reconcile optimistic issue and pull-request status after refresh errors or external updates.
+- [x] Refresh issue status and sidebar controls from the read-authorized issue API when a repository tab regains focus; cover external updates after an aborted RSC refresh.
+- [x] Keep client route transitions intact while carrying new pull-request counts into the destination and announcing them accessibly.
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 - [ ] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
@@ -30,8 +32,10 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
 - [x] Let code Q&A select a branch and bind status, rebuild, and answers to that branch; cover a non-default branch.
 - [x] Add retry and empty states when code Q&A cannot load repository branches or the selected branch disappears.
-- [ ] Announce issue, pull-request, and release submission failures while preserving form values; cover correction and retry.
+- [x] Announce issue, pull-request, and release submission failures while preserving form values; cover correction and retry.
+- [x] Render pull-request descriptions as Markdown on the detail page and verify formatting in the browser.
 - [ ] Add a browser flow for publishing a release and verifying its tag target, notes, prerelease state, and permission denial.
+- [ ] Cover a release retry after the tag was created but the browser lost the response, and keep the result clear without duplicating the release.
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)

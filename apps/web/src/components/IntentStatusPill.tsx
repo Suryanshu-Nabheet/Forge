@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleDot } from "lucide-react";
 
 export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
@@ -11,16 +11,61 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
   statusVersion: string;
 }) {
   const [optimisticStatus, setOptimisticStatus] = useState<{ status: string; baseVersion: string } | null>(null);
-  const currentStatus = optimisticStatus?.baseVersion === statusVersion ? optimisticStatus.status : status;
+  const [remoteStatus, setRemoteStatus] = useState<{ status: string; updatedAt: string } | null>(null);
+  const currentStatus = optimisticStatus?.baseVersion === statusVersion
+    ? optimisticStatus.status
+    : remoteStatus && Date.parse(remoteStatus.updatedAt) > Date.parse(statusVersion)
+      ? remoteStatus.status
+      : status;
+  const currentStatusRef = useRef(currentStatus);
+  currentStatusRef.current = currentStatus;
 
   useEffect(() => {
+    let active = true;
+    let lastRefresh = 0;
     const onStatusChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; number?: number; status?: string }>).detail;
       if (detail?.org !== org || detail.repo !== repo || detail.number !== number || !detail.status) return;
       setOptimisticStatus({ status: detail.status, baseVersion: statusVersion });
     };
+
+    const refreshStatus = async () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastRefresh < 1000) return;
+      lastRefresh = now;
+      try {
+        const response = await fetch(`/api/${org}/${repo}/issues/${number}`, { cache: "no-store" });
+        const data = await response.json().catch(() => ({})) as { status?: string; updatedAt?: string };
+        if (!active || !response.ok || typeof data.status !== "string" || typeof data.updatedAt !== "string" || !Number.isFinite(Date.parse(data.updatedAt))) return;
+        setRemoteStatus({ status: data.status, updatedAt: data.updatedAt });
+        const previousStatus = currentStatusRef.current;
+        if (previousStatus === data.status) return;
+        window.dispatchEvent(new CustomEvent("forge:repo-issue-status-changed", {
+          detail: { org, repo, number, previousStatus, status: data.status },
+        }));
+        const wasOpen = previousStatus === "open";
+        const isOpen = data.status === "open";
+        if (wasOpen !== isOpen) {
+          window.dispatchEvent(new CustomEvent("forge:repo-issue-count-changed", {
+            detail: { org, repo, delta: isOpen ? 1 : -1 },
+          }));
+        }
+      } catch {
+        // Keep the last known status and try again on the next visibility change.
+      }
+    };
+    const onVisibilityChange = () => { void refreshStatus(); };
+    const onWindowFocus = () => { void refreshStatus(); };
     window.addEventListener("forge:repo-issue-status-changed", onStatusChanged);
-    return () => window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [org, repo, number, statusVersion]);
 
   return (

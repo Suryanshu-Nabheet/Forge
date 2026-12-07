@@ -388,6 +388,9 @@ describe("intent plan + scaffold pipeline", () => {
     });
     const issue = (await create.json()) as { number: number };
     expect(create.ok).toBe(true);
+    const initialStatus = await sfetch(`/api/corp/widget/issues/${issue.number}`);
+    expect(initialStatus.ok).toBe(true);
+    expect(await initialStatus.json()).toMatchObject({ status: "open" });
 
     const plan = await sfetch(`/api/corp/widget/issues/${issue.number}/plan`, {
       method: "POST",
@@ -423,8 +426,22 @@ describe("intent plan + scaffold pipeline", () => {
   });
 
   it("is idempotent: scaffolding again returns the existing branch", async () => {
-    const intentRow = await db.query(`SELECT number, branch_name FROM intents ORDER BY number DESC LIMIT 1`);
-    const { number, branch_name } = intentRow.rows[0] as { number: number; branch_name: string };
+    const create = await sfetch(`/api/corp/widget/issues`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Scaffold retry fixture", description: "Verify repeated scaffolding is safe.", kind: "intent" }),
+    });
+    expect(create.ok).toBe(true);
+    const { number } = await create.json() as { number: number };
+    const first = await sfetch(`/api/corp/widget/issues/${number}/scaffold`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const firstResult = await first.json() as { branch?: string };
+    expect(first.ok).toBe(true);
+    expect(firstResult.branch).toMatch(/^i\d+-/);
+
     const scaffold = await sfetch(`/api/corp/widget/issues/${number}/scaffold`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -433,7 +450,7 @@ describe("intent plan + scaffold pipeline", () => {
     const sc = (await scaffold.json()) as { existing?: boolean; branch?: string };
     expect(scaffold.ok).toBe(true);
     expect(sc.existing).toBe(true);
-    expect(sc.branch).toBe(branch_name);
+    expect(sc.branch).toBe(firstResult.branch);
   });
 });
 
@@ -1129,6 +1146,9 @@ describe("intent management", () => {
       body: JSON.stringify({ status: "closed" }),
     });
     expect(close.ok).toBe(true);
+    const closedStatus = await sfetch(`/api/corp/grep-repo/issues/${issue.number}`);
+    expect(closedStatus.ok).toBe(true);
+    expect(await closedStatus.json()).toMatchObject({ status: "closed" });
     const closedRow = (await db.query(`SELECT status, closed_at FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'grep-repo')`, [issue.number])).rows[0] as { status: string; closed_at: Date };
     expect(closedRow.status).toBe("closed");
     expect(closedRow.closed_at).not.toBeNull();
@@ -1139,6 +1159,9 @@ describe("intent management", () => {
       body: JSON.stringify({ status: "open" }),
     });
     expect(reopen.ok).toBe(true);
+    const reopenedStatus = await sfetch(`/api/corp/grep-repo/issues/${issue.number}`);
+    expect(reopenedStatus.ok).toBe(true);
+    expect(await reopenedStatus.json()).toMatchObject({ status: "open" });
 
     // Invalid status rejected with 400.
     const bad = await sfetch(`/api/corp/grep-repo/issues/${issue.number}`, {

@@ -76,6 +76,12 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
       <div className="text-[13px] text-[var(--text-dim)] mb-4 mono">
         {pr.headBranch} → {pr.baseBranch} · {totalAdd}+ {totalDel}− · {diff.length} file{diff.length === 1 ? "" : "s"}
       </div>
+      {pr.description?.trim() && (
+        <section className="card p-4 mb-4" aria-labelledby="pr-description-heading">
+          <h2 id="pr-description-heading" className="text-xs font-semibold uppercase tracking-wide text-[var(--text-faint)] mb-2">Description</h2>
+          <Markdown text={pr.description} className="text-[13px] leading-relaxed" />
+        </section>
+      )}
 
       {(pr.riskScore !== null || latestPreview) && (
         <section className="pr-checks card mb-4" aria-label="Pull request checks">

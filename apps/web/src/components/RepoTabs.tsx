@@ -35,7 +35,6 @@ export function RepoTabs({ org, repo, openCounts }: {
   const repoKey = `${org}/${repo}`;
   const previousRepoKey = useRef(repoKey);
   const [announcement, setAnnouncement] = useState("");
-  const previousPath = useRef(pathname);
   useEffect(() => {
     const changedRepository = previousRepoKey.current !== repoKey;
     const reconciledPullCount = reconcileOpenPullRequestCount(
@@ -112,10 +111,27 @@ export function RepoTabs({ org, repo, openCounts }: {
     setAnnouncement(`Open issue count is now ${nextCounts.issues}.`);
   }, [pathname]);
   useEffect(() => {
-    if (previousPath.current === pathname) return;
-    previousPath.current = pathname;
-    router.refresh();
-  }, [pathname, router]);
+    const key = `forge:pending-pull-request-count:${pathname}`;
+    let expectedCount: number;
+    try {
+      const stored = window.sessionStorage.getItem(key);
+      if (stored === null) return;
+      expectedCount = Number(stored);
+      window.sessionStorage.removeItem(key);
+    } catch {
+      return;
+    }
+    if (!Number.isInteger(expectedCount) || expectedCount < 0) return;
+    const currentCount = countsRef.current.pullRequests;
+    const nextCount = Math.max(currentCount, expectedCount);
+    const delta = nextCount - currentCount;
+    pendingPullRequestDelta.current += delta;
+    if (!delta) return;
+    const nextCounts = { ...countsRef.current, pullRequests: nextCount };
+    countsRef.current = nextCounts;
+    setCounts(nextCounts);
+    setAnnouncement(`Open pull request count is now ${nextCount}.`);
+  }, [pathname]);
   useEffect(() => {
     let lastRefresh = 0;
     const refreshWhenVisible = () => {
@@ -132,7 +148,7 @@ export function RepoTabs({ org, repo, openCounts }: {
   }, [router]);
   const base = "/" + org + "/" + repo;
   return (
-    <nav aria-label="Repository navigation" className="repo-tabs" data-issue-count={counts.issues}>
+    <nav aria-label="Repository navigation" className="repo-tabs" data-issue-count={counts.issues} data-pull-request-count={counts.pullRequests}>
       <span className="sr-only repo-tab-count-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>
       {tabs.map(({ slug, label, Icon }) => {
         const href = slug ? base + "/" + slug : base;

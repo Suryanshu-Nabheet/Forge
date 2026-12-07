@@ -30,6 +30,16 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
     }
   }, [number, optimisticStatus, statusVersion]);
 
+  useEffect(() => {
+    const onStatusChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ org?: string; repo?: string; number?: number; status?: string }>).detail;
+      if (detail?.org !== org || detail.repo !== repo || detail.number !== number || !detail.status) return;
+      setOptimisticStatus({ number, status: detail.status, baseVersion: statusVersion });
+    };
+    window.addEventListener("forge:repo-issue-status-changed", onStatusChanged);
+    return () => window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
+  }, [org, repo, number, statusVersion]);
+
   async function patch(body: Record<string, unknown>, tag: string) {
     setBusy(tag);
     setError(null);

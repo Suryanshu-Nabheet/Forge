@@ -2,7 +2,7 @@
 
 // /[org]/[repo]/releases/new — create a release: tag + target + notes.
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 
 export default function NewReleasePage() {
@@ -16,8 +16,9 @@ export default function NewReleasePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit() {
-    if (!tagName.trim()) return;
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tagName.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -33,11 +34,11 @@ export default function NewReleasePage() {
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? `Could not publish release (${res.status}).`);
       router.push(`/${orgSlug}/${repoName}/releases`);
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof Error ? e.message : "Could not publish this release. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -46,39 +47,39 @@ export default function NewReleasePage() {
   return (
     <div className="max-w-xl">
       <h1 className="text-lg font-semibold mb-4">New release</h1>
-      <div className="card p-5 space-y-4">
+      <form className="card p-5 space-y-4" onSubmit={(event) => void submit(event)}>
         <div className="flex gap-3">
           <label className="flex-1">
             <div className="text-xs text-[var(--text-dim)] mb-1">Tag</div>
-            <input className="input mono" value={tagName} onChange={(e) => setTagName(e.target.value)}
-              placeholder="v1.0.0" />
+            <input className="input mono" value={tagName} onChange={(e) => { setTagName(e.target.value); setError(null); }}
+              placeholder="v1.0.0" required />
           </label>
           <label className="flex-1">
             <div className="text-xs text-[var(--text-dim)] mb-1">Target (branch or sha, default: main)</div>
-            <input className="input mono" value={targetRef} onChange={(e) => setTargetRef(e.target.value)}
+            <input className="input mono" value={targetRef} onChange={(e) => { setTargetRef(e.target.value); setError(null); }}
               placeholder="main" />
           </label>
         </div>
         <label className="block">
           <div className="text-xs text-[var(--text-dim)] mb-1">Release title</div>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)}
+          <input className="input" value={name} onChange={(e) => { setName(e.target.value); setError(null); }}
             placeholder="Version 1.0 — first stable" />
         </label>
         <label className="block">
           <div className="text-xs text-[var(--text-dim)] mb-1">Notes (Markdown)</div>
-          <textarea className="input" rows={6} value={notes} onChange={(e) => setNotes(e.target.value)}
+          <textarea className="input" rows={6} value={notes} onChange={(e) => { setNotes(e.target.value); setError(null); }}
             placeholder={"## Changes\n- …\n\n## Fixes\n- …"} />
         </label>
         <label className="flex items-center gap-2 text-[13px] text-[var(--text-dim)] cursor-pointer">
-          <input type="checkbox" checked={prerelease} onChange={(e) => setPrerelease(e.target.checked)}
+          <input type="checkbox" checked={prerelease} onChange={(e) => { setPrerelease(e.target.checked); setError(null); }}
             className="accent-[var(--accent)]" />
           pre-release
         </label>
-        {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
-        <button className="btn btn-primary" disabled={busy || !tagName.trim()} onClick={submit}>
+        {error && <div className="new-release-error text-[13px] text-[var(--red)]" role="alert">{error}</div>}
+        <button className="btn btn-primary" type="submit" disabled={busy || !tagName.trim()}>
           {busy ? "Publishing…" : "Publish release"}
         </button>
-      </div>
+      </form>
     </div>
   );
 }

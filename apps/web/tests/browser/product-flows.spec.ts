@@ -339,18 +339,37 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("radio", { name: /Issue/ }).check();
     await expect(page.getByRole("heading", { name: "Create a new issue" })).toBeVisible();
     const issueEndpoint = `**/api/${org}/${repo}/issues`;
-    await page.route(issueEndpoint, async (route) => route.fulfill({
-      status: 503,
-      contentType: "application/json",
-      body: JSON.stringify({ error: "Temporary failure. Please try again." }),
-    }));
+    let issueCreateAttempts = 0;
+    let issueRetryBody: Record<string, unknown> | undefined;
+    await page.route(issueEndpoint, async (route) => {
+      if (route.request().method() === "POST" && issueCreateAttempts++ === 0) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Temporary failure. Please try again." }),
+        });
+      } else {
+        if (route.request().method() === "POST") issueRetryBody = route.request().postDataJSON() as Record<string, unknown>;
+        await route.continue();
+      }
+    });
     await page.getByRole("button", { name: "Create issue" }).click();
     await expect(page.locator(".new-intent-error")).toHaveText("Temporary failure. Please try again.");
     await expect(page.getByLabel("Title")).toHaveValue("Browser-created issue");
-    await page.unroute(issueEndpoint);
+    await expect(page.getByPlaceholder(/What should happen/)).toHaveValue("Confirm the issue flow works in a browser.");
+    await page.getByPlaceholder(/What should happen/).fill("Corrected after the first submission failed.");
+    await expect(page.locator(".new-intent-error")).toHaveCount(0);
     await page.getByRole("button", { name: "Create issue" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
+    expect(issueCreateAttempts).toBe(2);
+    expect(issueRetryBody).toMatchObject({
+      title: "Browser-created issue",
+      description: "Corrected after the first submission failed.",
+      kind: "issue",
+    });
+    await page.unroute(issueEndpoint);
     await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
+    await expect(page.getByText("Corrected after the first submission failed.", { exact: true })).toBeVisible();
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
     await expect(page.locator(".repo-tab-count-announcement")).toHaveAttribute("aria-live", "polite");
     await expect(page.locator(".repo-tab-count-announcement")).toHaveAttribute("aria-atomic", "true");
@@ -410,18 +429,32 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".intent-status-pill")).toHaveText("Closed");
     await expect.poll(() => failedIssueRefreshes).toBeGreaterThan(0);
     await page.unroute("**/*", failIssueRefresh);
-    const externalIssueUpdate = await page.evaluate(async ({ orgSlug, repoName }) => {
-      const response = await fetch(`/api/${orgSlug}/${repoName}/issues/1`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "open" }),
-      });
-      return { ok: response.ok, body: await response.json() };
-    }, { orgSlug: org, repoName: repo });
-    expect(externalIssueUpdate).toMatchObject({ ok: true, body: { ok: true } });
-    await page.bringToFront();
+    await page.waitForLoadState("domcontentloaded");
+    await page.getByRole("button", { name: "Open command palette" }).click();
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+    const externalIssueUpdate = await page.context().request.patch(`${baseURL}/api/${org}/${repo}/issues/1`, {
+      data: { status: "open" },
+    });
+    expect(externalIssueUpdate.ok()).toBe(true);
+    expect(await externalIssueUpdate.json()).toMatchObject({ ok: true });
+    const issueStatusRefresh = page.waitForResponse((response) =>
+      response.request().method() === "GET" && new URL(response.url()).pathname === `/api/${org}/${repo}/issues/1`,
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
     await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const refreshedIssueStatus = await issueStatusRefresh;
+    expect(refreshedIssueStatus.ok()).toBe(true);
+    expect(await refreshedIssueStatus.json()).toMatchObject({ status: "open" });
     await expect(page.locator(".intent-detail-opened .intent-status-pill.status-open").first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
@@ -555,10 +588,18 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator("select").nth(1)).toHaveValue("feature-browser");
     await expect(page.getByRole("link", { name: /Review branch comparison/ })).toBeVisible();
     await page.getByPlaceholder("Merge feature X into main").fill("Browser pull request");
+    await page.getByLabel("Description").fill("Initial pull request context.");
     const newPrEndpoint = `**/api/${org}/${repo}/pulls/new`;
+    let prCreateAttempts = 0;
+    let prRetryBody: Record<string, unknown> | undefined;
     await page.route(newPrEndpoint, async (route) => {
       if (route.request().method() === "POST") {
-        await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Temporary pull request failure." }) });
+        if (prCreateAttempts++ === 0) {
+          await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Temporary pull request failure." }) });
+        } else {
+          prRetryBody = route.request().postDataJSON() as Record<string, unknown>;
+          await route.continue();
+        }
       } else {
         await route.continue();
       }
@@ -566,9 +607,23 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Create pull request" }).click();
     await expect(page.locator(".new-pr-error")).toHaveText("Temporary pull request failure.");
     await expect(page.getByLabel("Title")).toHaveValue("Browser pull request");
-    await page.unroute(newPrEndpoint);
+    await expect(page.getByLabel("Description")).toHaveValue("Initial pull request context.");
+    await page.getByLabel("Description").fill("Corrected pull request context after retry.\n\n- Preserved after a failure\n- **Ready for review**");
+    await expect(page.locator(".new-pr-error")).toHaveCount(0);
     await page.getByRole("button", { name: "Create pull request" }).click();
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
+    expect(prCreateAttempts).toBe(2);
+    expect(prRetryBody).toMatchObject({
+      title: "Browser pull request",
+      head: "feature-browser",
+      base: "main",
+      description: "Corrected pull request context after retry.\n\n- Preserved after a failure\n- **Ready for review**",
+    });
+    await page.unroute(newPrEndpoint);
+    const prDescription = page.getByRole("region", { name: "Description" });
+    await expect(prDescription.getByText("Corrected pull request context after retry.", { exact: true })).toBeVisible();
+    await expect(prDescription.getByRole("listitem")).toHaveCount(2);
+    await expect(prDescription.getByRole("listitem").nth(1).locator("strong")).toHaveText("Ready for review");
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 1.");
     await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Pull requests 1 open" })).toBeVisible();
 
@@ -673,6 +728,52 @@ test.describe("Forge browser product flows", () => {
     expect(deleted.ok()).toBe(true);
     expect(deleteRequests[1]).toEqual({ action: "delete", branch: "feature-browser", expectedSha: movedTip });
     await expect(page.locator(".branch-list-row").filter({ hasText: "feature-browser" })).toHaveCount(0);
+
+    await page.goto(`/${org}/${repo}/releases/new`);
+    const releaseEndpoint = `**/api/${org}/${repo}/releases`;
+    let releaseCreateAttempts = 0;
+    let releaseRetryBody: Record<string, unknown> | undefined;
+    await page.route(releaseEndpoint, async (route) => {
+      if (route.request().method() === "POST") {
+        if (releaseCreateAttempts++ === 0) {
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Temporary release failure." }) });
+        } else {
+          releaseRetryBody = route.request().postDataJSON() as Record<string, unknown>;
+          await route.continue();
+        }
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByLabel("Tag").fill("v0.1.0");
+    await page.getByLabel("Target (branch or sha, default: main)").fill("main");
+    await page.getByLabel("Release title").fill("Browser release");
+    await page.getByLabel("Notes (Markdown)").fill("Initial release notes.");
+    await page.getByRole("checkbox", { name: "pre-release" }).check();
+    await page.getByRole("button", { name: "Publish release" }).click();
+    await expect(page.locator(".new-release-error")).toHaveText("Temporary release failure.");
+    await expect(page.getByLabel("Tag")).toHaveValue("v0.1.0");
+    await expect(page.getByLabel("Target (branch or sha, default: main)")).toHaveValue("main");
+    await expect(page.getByLabel("Release title")).toHaveValue("Browser release");
+    await expect(page.getByLabel("Notes (Markdown)")).toHaveValue("Initial release notes.");
+    await expect(page.getByRole("checkbox", { name: "pre-release" })).toBeChecked();
+    await page.getByLabel("Notes (Markdown)").fill("Corrected release notes after retry.");
+    await expect(page.locator(".new-release-error")).toHaveCount(0);
+    await page.getByRole("button", { name: "Publish release" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/releases$`));
+    expect(releaseCreateAttempts).toBe(2);
+    expect(releaseRetryBody).toMatchObject({
+      tagName: "v0.1.0",
+      targetRef: "main",
+      name: "Browser release",
+      notes: "Corrected release notes after retry.",
+      prerelease: true,
+    });
+    await page.unroute(releaseEndpoint);
+    await expect(page.getByText("Browser release", { exact: true })).toBeVisible();
+    await expect(page.getByText("v0.1.0", { exact: true })).toBeVisible();
+    await expect(page.getByText("Corrected release notes after retry.", { exact: true })).toBeVisible();
+    await expect(page.getByText("pre-release", { exact: true })).toBeVisible();
   });
 
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {
@@ -1176,7 +1277,7 @@ async function verifySemanticIndexRecovery(page: Page): Promise<void> {
       rebuildBranches.push(branch);
       state.status = "queued";
       state.needsReindex = false;
-      remainingQueuedPolls.set(branch, 1);
+      remainingQueuedPolls.set(branch, 10);
       await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ status: "queued", branch }) });
     } else {
       const branch = new URL(route.request().url()).searchParams.get("branch") ?? "main";
@@ -1239,6 +1340,7 @@ async function verifySemanticIndexRecovery(page: Page): Promise<void> {
     await expect(page.getByText("256-dimension vectors")).toBeVisible();
     await page.getByRole("button", { name: "Rebuild index" }).click();
     await expect(page.getByText("Indexing this branch…")).toBeVisible();
+    remainingQueuedPolls.set("main", 0);
     await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 5000 });
     expect(rebuildBranches).toEqual(["main"]);
 
@@ -1250,6 +1352,7 @@ async function verifySemanticIndexRecovery(page: Page): Promise<void> {
     await expect(page.getByText("Model: previous-model")).toBeVisible();
     await page.getByRole("button", { name: "Rebuild index" }).click();
     await expect(page.getByText("Indexing this branch…")).toBeVisible();
+    remainingQueuedPolls.set("feature/semantic-search", 0);
     await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 5000 });
     expect(rebuildBranches).toEqual(["main", "feature/semantic-search"]);
 

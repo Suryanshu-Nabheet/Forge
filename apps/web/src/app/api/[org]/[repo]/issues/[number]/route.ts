@@ -4,10 +4,29 @@
 import { NextResponse } from "next/server";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, intents, activities, intentAssignees, users, organizations, orgMembers, recordAudit } from "@forge/db";
-import { requireWritableRepo } from "@/server/authz";
+import { findVisibleRepo, requireWritableRepo } from "@/server/authz";
 
 const MAX_TITLE = 200;
 const MAX_LABELS = 10;
+
+export async function GET(_req: Request, { params }: { params: Promise<{ org: string; repo: string; number: string }> }) {
+  const { org, repo, number } = await params;
+  const num = Number(number);
+  if (!Number.isSafeInteger(num) || num < 1) return NextResponse.json({ error: "invalid issue number" }, { status: 400 });
+
+  const visibleRepo = await findVisibleRepo(org, repo);
+  if (!visibleRepo) return NextResponse.json({ error: "repo not found" }, { status: 404 });
+  const intent = (await db.select({ status: intents.status, updatedAt: intents.updatedAt })
+    .from(intents)
+    .where(and(eq(intents.repoId, visibleRepo.repoId), eq(intents.number, num)))
+    .limit(1))[0];
+  if (!intent) return NextResponse.json({ error: "issue not found" }, { status: 404 });
+
+  return NextResponse.json(
+    { status: intent.status, updatedAt: intent.updatedAt.toISOString() },
+    { headers: { "Cache-Control": "no-store, max-age=0" } },
+  );
+}
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ org: string; repo: string; number: string }> }) {
   const { org, repo, number } = await params;

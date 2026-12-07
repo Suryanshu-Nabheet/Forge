@@ -69,6 +69,7 @@ function NewPullForm() {
     if (busy || loadingBranches || !title.trim() || !canCompare) return;
     setBusy(true);
     setError(null);
+    let navigating = false;
     try {
       const res = await fetch(`/api/${orgSlug}/${repoName}/pulls/new`, {
         method: "POST",
@@ -78,11 +79,19 @@ function NewPullForm() {
       const data = await res.json().catch(() => ({})) as { number?: number; error?: string };
       if (!res.ok) throw new Error(data.error ?? `Could not create pull request (${res.status}).`);
       if (!Number.isInteger(data.number)) throw new Error("Forge created the pull request but did not return its number. Reload the pull request list to find it.");
-      router.push(`/${orgSlug}/${repoName}/pulls/${data.number}`);
+      navigating = true;
+      const destination = `/${orgSlug}/${repoName}/pulls/${data.number}`;
+      const currentCount = Number(document.querySelector<HTMLElement>(".repo-tabs")?.dataset.pullRequestCount ?? "0");
+      try {
+        sessionStorage.setItem(`forge:pending-pull-request-count:${destination}`, String((Number.isInteger(currentCount) ? currentCount : 0) + 1));
+      } catch {
+        // Navigation still succeeds when browser storage is unavailable.
+      }
+      router.push(destination);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create pull request. Check your connection and try again.");
     } finally {
-      setBusy(false);
+      if (!navigating) setBusy(false);
     }
   }
 
