@@ -440,6 +440,89 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
   });
 
+  test("stars, watches, and forks a repository with accessible failure recovery", async ({ page }) => {
+    const repoPath = `/${org}/${repo}`;
+    await page.goto(repoPath);
+
+    for (const action of [
+      { label: /^Star\b/, name: "Star" },
+      { label: /^Watch\b/, name: "Watch" },
+      { label: /^Fork\b/, name: "Fork" },
+    ]) {
+      await page.goto(repoPath);
+      await page.getByRole("button", { name: action.label }).click();
+      await expect(page).toHaveURL(/\/login\?next=/);
+      expect(new URL(page.url()).searchParams.get("next")).toBe(repoPath);
+    }
+
+    await signIn(page, owner);
+    await page.goto(repoPath);
+
+    let failStar = true;
+    const starEndpoint = `**/api/${org}/${repo}/star`;
+    await page.route(starEndpoint, async (route) => {
+      if (route.request().method() === "POST" && failStar) {
+        failStar = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "star service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    const starButton = page.getByRole("button", { name: /^Star\b/ });
+    await starButton.click();
+    const starAlert = page.locator(".repo-social [role=alert]");
+    await expect(starAlert).toHaveText("star service temporarily unavailable");
+    await expect(starAlert).toHaveAttribute("aria-atomic", "true");
+    await expect(starButton).toHaveText(/^Star\s*0$/);
+    await starButton.click();
+    await expect(page.getByRole("button", { name: /^Starred\b/ })).toHaveText(/^Starred\s*1$/);
+    await page.getByRole("button", { name: /^Starred\b/ }).click();
+    await expect(page.getByRole("button", { name: /^Star\b/ })).toHaveText(/^Star\s*0$/);
+    await page.unroute(starEndpoint);
+
+    let failWatch = true;
+    const watchEndpoint = `**/api/${org}/${repo}/watch`;
+    await page.route(watchEndpoint, async (route) => {
+      if (route.request().method() === "POST" && failWatch) {
+        failWatch = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "watch service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    const watchButton = page.getByRole("button", { name: /^Watch\b/ });
+    await watchButton.click();
+    await expect(page.locator(".repo-social [role=alert]")).toHaveText("watch service temporarily unavailable");
+    await expect(watchButton).toHaveText(/^Watch\s*0$/);
+    await watchButton.click();
+    await expect(page.getByRole("button", { name: /^Watching\b/ })).toHaveText(/^Watching\s*1$/);
+    await page.getByRole("button", { name: /^Watching\b/ }).click();
+    await expect(page.getByRole("button", { name: /^Watch\b/ })).toHaveText(/^Watch\s*0$/);
+    await page.unroute(watchEndpoint);
+
+    let failFork = true;
+    const forkEndpoint = `**/api/${org}/${repo}/fork`;
+    await page.route(forkEndpoint, async (route) => {
+      if (route.request().method() === "POST" && failFork) {
+        failFork = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "fork service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    const forkButton = page.getByRole("button", { name: /^Fork\b/ });
+    await forkButton.click();
+    await expect(page.locator(".repo-social [role=alert]")).toHaveText("fork service temporarily unavailable");
+    await expect(forkButton).toHaveText(/^Fork\s*0$/);
+    await forkButton.click();
+    await expect(page).toHaveURL(new RegExp(`/${owner.handle}/${repo}$`));
+    await expect(page.getByText(`forked from ${org}/${repo}`)).toBeVisible();
+    await page.unroute(forkEndpoint);
+
+    await page.goto(repoPath);
+    await expect(page.locator(".repo-social button").nth(2)).toHaveText(/^Fork\s*1$/);
+  });
+
   test("creates an issue, updates repository settings, and shows signed-out recovery", async ({ page }) => {
     await signIn(page, owner);
     await page.goto(`/${org}/${repo}/issues/new`);
@@ -1149,8 +1232,10 @@ test.describe("Forge browser product flows", () => {
     await repositorySearch.fill(repo);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]q=${repo}`));
-    await expect(page.locator(".workspace-repository")).toHaveCount(1);
-    await expect(page.locator(".workspace-repository")).toContainText(`${org}/${repo}`);
+    const matchingRepositories = page.locator(".workspace-repository");
+    await expect(matchingRepositories).toHaveCount(2);
+    await expect(matchingRepositories.filter({ hasText: `${org}/${repo}` })).toHaveCount(1);
+    await expect(matchingRepositories.filter({ hasText: `${owner.handle}/${repo}` })).toHaveCount(1);
 
     await repositorySearch.fill("search-fixture");
     await page.getByRole("button", { name: "Search", exact: true }).click();

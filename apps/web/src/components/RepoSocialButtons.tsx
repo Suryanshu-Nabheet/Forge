@@ -11,6 +11,11 @@ interface Social {
   watching: boolean;
 }
 
+function redirectToLogin() {
+  const next = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  window.location.href = `/login?next=${encodeURIComponent(next)}`;
+}
+
 /** Star / Watch / Fork buttons on the repo header, with live counts. */
 export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
   org: string;
@@ -25,7 +30,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
 
   async function toggle(kind: "star" | "watch") {
     if (!signedIn) {
-      window.location.href = "/login";
+      redirectToLogin();
       return;
     }
     setBusy(kind);
@@ -50,7 +55,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
 
   async function fork() {
     if (!signedIn) {
-      window.location.href = "/login";
+      redirectToLogin();
       return;
     }
     setBusy("fork");
@@ -68,7 +73,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
 
   return (
     <div className="repo-social">
-      {error && <span className="text-xs text-[var(--red)]">{error}</span>}
+      {error && <span className="text-xs text-[var(--red)]" role="alert" aria-atomic="true">{error}</span>}
       <button
         className="btn text-xs flex items-center gap-1.5"
         disabled={busy !== ""}

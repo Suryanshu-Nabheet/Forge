@@ -35,8 +35,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep commit, compare, blame, and inbox links on the client router; verify back/forward navigation preserves the selected repository state.
 - [x] Show Git diff and commit-list failures as recoverable errors on commit and compare pages instead of reporting an empty result.
 - [x] Cover root, merge, binary, rename, and oversized-file states in commit and blame views through browser or focused integration tests.
-- [ ] Exercise repository star, watch, and fork controls in Chromium, including failed requests, login redirects, and count updates.
-- [ ] Announce repository social-action failures to assistive technology and cover the error recovery path.
+- [x] Exercise repository star, watch, and fork controls in Chromium, including failed requests, login redirects, and count updates.
+- [x] Announce repository social-action failures to assistive technology and cover the error recovery path.
 - [ ] Cover organization member role changes and removals in Chromium, including protections for the organization owner.
 - [ ] Verify organization repository search and cursor pagination retain filters across navigation and show empty/error states clearly.
 - [ ] Cover inbox loading failure recovery and ensure marking notifications read keeps the unread filter and badge counts synchronized.
