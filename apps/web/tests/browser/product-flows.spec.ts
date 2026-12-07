@@ -933,6 +933,27 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 1.");
     await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Pull requests 1 open" })).toBeVisible();
 
+    const prActionAlert = page.locator('[data-pr-actions-ready="true"] [role="alert"]');
+    let commentAttempts = 0;
+    const commentEndpoint = `**/${org}/${repo}/pulls/1/comments`;
+    await page.route(commentEndpoint, async (route) => {
+      if (route.request().method() === "POST" && commentAttempts++ === 0) {
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "comment service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    const commentField = page.getByPlaceholder("Leave a comment…");
+    await commentField.fill("Browser comment preserved for retry.");
+    await page.getByRole("button", { name: "Comment", exact: true }).last().click();
+    await expect(prActionAlert).toHaveText("comment service temporarily unavailable");
+    await expect(commentField).toHaveValue("Browser comment preserved for retry.");
+    await page.getByRole("button", { name: "Comment", exact: true }).last().click();
+    await expect(commentField).toHaveCount(0);
+    expect(commentAttempts).toBe(2);
+    await page.unroute(commentEndpoint);
+
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
@@ -953,6 +974,20 @@ test.describe("Forge browser product flows", () => {
 
     await reviewerPage.goto(`/${org}/${repo}/pulls/1`);
     await expect(reviewerPage.locator('[data-pr-actions-ready="true"]')).toBeAttached();
+    let failApproval = true;
+    const approvalEndpoint = `**/api/${org}/${repo}/pulls/1/approvals`;
+    await reviewerPage.route(approvalEndpoint, async (route) => {
+      if (route.request().method() === "POST" && failApproval) {
+        failApproval = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "review service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    const reviewerActionAlert = reviewerPage.locator('[data-pr-actions-ready="true"] [role="alert"]');
+    await reviewerPage.getByRole("button", { name: "Approve" }).click();
+    await expect(reviewerActionAlert).toHaveText("review service temporarily unavailable");
+    await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toHaveCount(0);
     const approvalResponse = reviewerPage.waitForResponse((response) =>
       response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/pulls/1/approvals`),
     );
@@ -964,6 +999,7 @@ test.describe("Forge browser product flows", () => {
       state: "approved",
       approval: { state: "approved", by: reviewer.name, handle: reviewer.handle },
     });
+    await reviewerPage.unroute(approvalEndpoint);
     await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
     await expect(reviewerPage.getByRole("status")).toHaveText("Your review was recorded as approved.");
 
@@ -977,21 +1013,49 @@ test.describe("Forge browser product flows", () => {
     await buildLogs.locator("summary").click();
     await expect(buildLogs).toHaveAttribute("open", "");
 
+    let failStatus = true;
+    const statusEndpoint = `**/api/${org}/${repo}/pulls/1/status`;
+    await page.route(statusEndpoint, async (route) => {
+      if (route.request().method() === "POST" && failStatus) {
+        failStatus = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "status service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(prActionAlert).toHaveText("status service temporarily unavailable");
+    await expect(page.locator(".pr-status-badge")).toContainText("open");
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.locator(".pr-status-badge")).toContainText("closed");
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
     const repoNavigation = page.getByRole("navigation", { name: "Repository navigation" });
     await expect(repoNavigation.getByRole("link", { name: "Pull requests", exact: true })).toBeVisible();
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 0.");
+    await page.unroute(statusEndpoint);
     await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.locator(".pr-status-badge")).toContainText("open");
     await expect(page.getByRole("button", { name: "Merge pull request" })).toBeVisible();
     await expect(repoNavigation.getByRole("link", { name: "Pull requests 1 open", exact: true })).toBeVisible();
 
+    let failMerge = true;
+    const mergeEndpoint = `**/${org}/${repo}/pulls/1/merge`;
+    await page.route(mergeEndpoint, async (route) => {
+      if (route.request().method() === "POST" && failMerge) {
+        failMerge = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "merge service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Merge pull request" }).click();
+    await expect(prActionAlert).toHaveText("merge service temporarily unavailable");
+    await expect(page.getByRole("button", { name: "Merge pull request" })).toBeVisible();
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(".pr-status-badge")).toContainText("merged");
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 0.");
+    await page.unroute(mergeEndpoint);
 
     await page.goto(`/${org}/${repo}/branches`);
     const featureBranch = page.locator(".branch-list-row").filter({ hasText: "feature-browser" });

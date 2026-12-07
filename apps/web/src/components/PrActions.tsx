@@ -133,7 +133,7 @@ export function PrActions({ org, repo, number, status, statusVersion, approvals 
   return (
     <div className="card p-4 space-y-3" data-pr-actions-ready={interactive ? "true" : "false"}>
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{reviewAnnouncement}</div>
-      {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
+      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
 
       {currentApprovals.length > 0 && (
         <div className="flex flex-wrap gap-2">

@@ -40,7 +40,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover organization member role changes and removals in Chromium, including protections for the organization owner.
 - [x] Verify organization repository search and cursor pagination retain filters across navigation and show empty/error states clearly.
 - [x] Cover inbox loading failure recovery and ensure marking notifications read keeps the unread filter and badge counts synchronized.
-- [ ] Announce pull-request merge, status, review, and comment failures to assistive technology; cover recovery after each failed action.
+- [x] Announce pull-request merge, status, review, and comment failures to assistive technology; cover recovery after each failed action.
 - [ ] Announce issue sidebar mutation failures and verify retry preserves issue edits and selected labels.
 - [ ] Reset issue edit drafts when client navigation reuses the sidebar for a different issue number.
 - [ ] Reconcile repository star, watch, and fork state when client navigation reuses the repository layout for another repository.
