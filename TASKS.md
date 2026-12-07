@@ -37,7 +37,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover root, merge, binary, rename, and oversized-file states in commit and blame views through browser or focused integration tests.
 - [x] Exercise repository star, watch, and fork controls in Chromium, including failed requests, login redirects, and count updates.
 - [x] Announce repository social-action failures to assistive technology and cover the error recovery path.
-- [ ] Cover organization member role changes and removals in Chromium, including protections for the organization owner.
+- [x] Cover organization member role changes and removals in Chromium, including protections for the organization owner.
 - [ ] Verify organization repository search and cursor pagination retain filters across navigation and show empty/error states clearly.
 - [ ] Cover inbox loading failure recovery and ensure marking notifications read keeps the unread filter and badge counts synchronized.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.

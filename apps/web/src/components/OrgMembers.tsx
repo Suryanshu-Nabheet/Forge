@@ -73,7 +73,8 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
     } finally { setBusy(false); }
   }
 
-  async function remove(userId: number) {
+  async function remove(userId: number, handle: string) {
+    if (!window.confirm(`Remove @${handle} from ${org}? This revokes their access to this organization.`)) return;
     setBusy(true); setError(null);
     try {
       const res = await fetch(`/api/orgs/${org}/members`, {
@@ -130,7 +131,7 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
                     <option value="write">Write</option>
                     <option value="admin">Admin</option>
                   </select>
-                  <button className="btn text-xs" disabled={busy} onClick={() => void remove(m.userId)}>Remove</button>
+                  <button className="btn text-xs" disabled={busy} onClick={() => void remove(m.userId, m.handle)}>Remove</button>
                 </>
               )}
             </div>

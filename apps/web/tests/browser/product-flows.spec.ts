@@ -831,7 +831,29 @@ test.describe("Forge browser product flows", () => {
     const reviewerPage = await reviewerContext.newPage();
     await register(reviewerPage, reviewer);
 
+    const membersEndpoint = `**/api/orgs/${org}/members`;
     await page.goto(`/${org}`);
+    const membersPanel = page.getByRole("region", { name: "Members" });
+    const ownerRow = membersPanel.locator(".divide-y > div").filter({ hasText: `@${owner.handle}` });
+    await expect(ownerRow).toContainText("admin · owner");
+    await expect(ownerRow.getByRole("combobox")).toHaveCount(0);
+    await expect(ownerRow.getByRole("button", { name: "Remove" })).toHaveCount(0);
+    const rosterResponse = await page.context().request.get(`${baseURL}/api/orgs/${org}/members`);
+    expect(rosterResponse.ok()).toBe(true);
+    const roster = await rosterResponse.json() as { members: Array<{ userId: number; isOwner: boolean }> };
+    const ownerMember = roster.members.find((member) => member.isOwner);
+    if (!ownerMember) throw new Error("The organization roster must identify its owner.");
+    const ownerRoleResponse = await page.context().request.patch(`${baseURL}/api/orgs/${org}/members`, {
+      data: { userId: ownerMember.userId, role: "write" },
+    });
+    expect(ownerRoleResponse.status()).toBe(400);
+    expect(await ownerRoleResponse.json()).toEqual({ error: "cannot change the org owner's role" });
+    const ownerRemovalResponse = await page.context().request.delete(`${baseURL}/api/orgs/${org}/members`, {
+      data: { userId: ownerMember.userId },
+    });
+    expect(ownerRemovalResponse.status()).toBe(400);
+    expect(await ownerRemovalResponse.json()).toEqual({ error: "cannot remove the org owner" });
+
     await page.getByPlaceholder("Add member by handle (e.g. grace)").fill(reviewer.handle);
     await page.getByRole("button", { name: "Add member" }).click();
     await expect(page.getByText(`@${reviewer.handle}`, { exact: true })).toBeVisible();
@@ -1062,6 +1084,25 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto(`/${org}`);
     const reviewerRole = page.getByLabel(`Role for @${reviewer.handle}`);
+    let failRoleChange = true;
+    await page.route(membersEndpoint, async (route) => {
+      if (route.request().method() === "PATCH" && failRoleChange) {
+        failRoleChange = false;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "member role service temporarily unavailable" }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    await reviewerRole.selectOption("read");
+    await expect(membersPanel.getByRole("alert")).toHaveText("member role service temporarily unavailable");
+    await expect(reviewerRole).toHaveValue("write");
+    await page.unroute(membersEndpoint);
+    await reviewerRole.selectOption("admin");
+    await expect(membersPanel.locator(".divide-y > div").filter({ hasText: `@${reviewer.handle}` })).toContainText("admin");
     await reviewerRole.selectOption("read");
     await expect(reviewerRole).toHaveValue("read");
 
@@ -1085,6 +1126,47 @@ test.describe("Forge browser product flows", () => {
     await expect(reviewerPage.getByLabel("Release title")).toHaveValue("Read-only release attempt");
     await expect(reviewerPage.getByLabel("Notes (Markdown)")).toHaveValue("These notes must remain after permission is denied.");
     await expect(reviewerPage.getByRole("checkbox", { name: "pre-release" })).toBeChecked();
+
+    await page.goto(`/${org}`);
+    const reviewerRow = membersPanel.locator(".divide-y > div").filter({ hasText: `@${reviewer.handle}` });
+    const removeReviewer = reviewerRow.getByRole("button", { name: "Remove" });
+    let cancelledMessage = "";
+    page.once("dialog", (dialog) => {
+      cancelledMessage = dialog.message();
+      void dialog.dismiss();
+    });
+    await removeReviewer.click();
+    expect(cancelledMessage).toBe(`Remove @${reviewer.handle} from ${org}? This revokes their access to this organization.`);
+    await expect(reviewerRow).toBeVisible();
+
+    let failRemoval = true;
+    await page.route(membersEndpoint, async (route) => {
+      if (route.request().method() === "DELETE" && failRemoval) {
+        failRemoval = false;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "member removal service temporarily unavailable" }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    let failedRemovalMessage = "";
+    page.once("dialog", (dialog) => {
+      failedRemovalMessage = dialog.message();
+      void dialog.accept();
+    });
+    await removeReviewer.click();
+    expect(failedRemovalMessage).toBe(`Remove @${reviewer.handle} from ${org}? This revokes their access to this organization.`);
+    await expect(membersPanel.getByRole("alert")).toHaveText("member removal service temporarily unavailable");
+    await expect(reviewerRow).toBeVisible();
+    await page.unroute(membersEndpoint);
+
+    page.once("dialog", (dialog) => { void dialog.accept(); });
+    await removeReviewer.click();
+    await expect(reviewerRow).toHaveCount(0);
+    await expect(ownerRow).toContainText("admin · owner");
   });
 
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {
