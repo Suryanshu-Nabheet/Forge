@@ -170,6 +170,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
       {canEdit && (
         <aside className="lg:col-span-1 space-y-4">
           <IntentSidebar
+            key={`${org}/${repo}/${intent.id}`}
             org={org}
             repo={repo}
             number={intent.number}

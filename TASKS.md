@@ -43,11 +43,12 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover inbox loading failure recovery and ensure marking notifications read keeps the unread filter and badge counts synchronized.
 - [x] Announce pull-request merge, status, review, and comment failures to assistive technology; cover recovery after each failed action.
 - [x] Announce issue sidebar mutation failures and verify retry preserves issue edits and selected labels.
-- [ ] Reset issue edit drafts when client navigation reuses the sidebar for a different issue number.
+- [x] Key issue sidebar state by repository and issue identity; verify each issue renders its own title, description, and labels after navigation.
+- [ ] Provide adjacent issue navigation and verify unsaved edits do not leak across same-segment client transitions.
 - [ ] Reconcile repository star, watch, and fork state when client navigation reuses the repository layout for another repository.
 - [ ] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
-- [ ] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
-- [ ] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
+- [x] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
+- [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
 - [ ] Exercise partial initial account-settings API failures and verify retry loads a consistent set of keys, tokens, and two-factor state.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.

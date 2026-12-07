@@ -15,9 +15,13 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: string; baseVersion: string } | null>(null);
+  const [optimisticLabels, setOptimisticLabels] = useState<{ number: number; labels: string[]; baseVersion: string } | null>(null);
   const currentStatus = optimisticStatus?.number === number && optimisticStatus.baseVersion === statusVersion
     ? optimisticStatus.status
     : status;
+  const currentLabels = optimisticLabels?.number === number && optimisticLabels.baseVersion === statusVersion
+    ? optimisticLabels.labels
+    : labels;
   const [labelDraft, setLabelDraft] = useState("");
   const [assigneeDraft, setAssigneeDraft] = useState("");
   const [editing, setEditing] = useState(false);
@@ -29,6 +33,12 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
       setOptimisticStatus(null);
     }
   }, [number, optimisticStatus, statusVersion]);
+
+  useEffect(() => {
+    if (optimisticLabels && (optimisticLabels.number !== number || optimisticLabels.baseVersion !== statusVersion)) {
+      setOptimisticLabels(null);
+    }
+  }, [number, optimisticLabels, statusVersion]);
 
   useEffect(() => {
     const onStatusChanged = (event: Event) => {
@@ -52,6 +62,10 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       const nextStatus = body.status === "open" || body.status === "closed" ? body.status : null;
+      if (Array.isArray(body.labels)) {
+        const nextLabels = [...new Set(body.labels.map((label) => String(label).trim()).filter(Boolean))];
+        setOptimisticLabels({ number, labels: nextLabels, baseVersion: statusVersion });
+      }
       if (tag === "status" && nextStatus) {
         setOptimisticStatus((current) => ({
           number,
@@ -78,7 +92,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
   function addLabel() {
     const draft = labelDraft.trim();
     if (!draft || busy !== null) return;
-    void patch({ labels: [...labels, draft] }, "label-add").then((saved) => {
+    void patch({ labels: [...currentLabels, draft] }, "label-add").then((saved) => {
       if (saved) setLabelDraft((current) => current === labelDraft ? "" : current);
     });
   }
@@ -109,12 +123,12 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
       <div className="card p-4 space-y-3">
         <div className="text-xs uppercase tracking-wide text-[var(--text-faint)]">Labels</div>
         <div className="flex flex-wrap gap-1.5">
-          {labels.length === 0 && <span className="text-[12px] text-[var(--text-faint)]">none</span>}
-          {labels.map((l) => (
+          {currentLabels.length === 0 && <span className="text-[12px] text-[var(--text-faint)]">none</span>}
+          {currentLabels.map((l) => (
             <button key={l} title="Remove label"
               className="text-[10px] border border-[var(--border-strong)] rounded-full px-2 py-px text-[var(--text-dim)] hover:border-[var(--red)] hover:text-[var(--red)]"
               disabled={busy !== null}
-              onClick={() => void patch({ labels: labels.filter((x) => x !== l) }, `label-${l}`)}>
+              onClick={() => void patch({ labels: currentLabels.filter((x) => x !== l) }, `label-${l}`)}>
               {l} ×
             </button>
           ))}

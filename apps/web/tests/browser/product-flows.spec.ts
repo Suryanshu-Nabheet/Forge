@@ -613,6 +613,8 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.getByText("needs-triage ×", { exact: true })).toBeVisible();
     await expect(labelDraft).toHaveValue("");
+    await page.reload();
+    await expect(page.getByText("needs-triage ×", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const detailsEditor = page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) });
@@ -804,6 +806,24 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
     await expect(page.locator(".inbox-notification-row")).toHaveCount(0);
     await expect(page.locator(".notification-count")).toHaveCount(0);
+
+    const secondIssueResponse = await page.context().request.post(`${baseURL}/api/${org}/${repo}/issues`, {
+      data: { title: "Document artifact checksum verification", description: "Add commands for verifying release artifacts with SHA-256.", kind: "issue", labels: ["docs"] },
+    });
+    expect(secondIssueResponse.ok()).toBe(true);
+    expect(await secondIssueResponse.json()).toMatchObject({ number: 2 });
+    await page.goto(`/${org}/${repo}/issues/1`);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) }).locator("input")
+      .fill("Unsaved draft from the first issue");
+    await page.goto(`/${org}/${repo}/issues/2`);
+    await expect(page.getByRole("heading", { name: "Document artifact checksum verification" })).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const secondIssueEditor = page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) });
+    await expect(secondIssueEditor.locator("input")).toHaveValue("Document artifact checksum verification");
+    await expect(secondIssueEditor.locator("textarea")).toHaveValue("Add commands for verifying release artifacts with SHA-256.");
+    await expect(page.getByText("needs-triage ×", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
     const webhookEndpoint = `**/api/${org}/${repo}/hooks`;
     let webhookRetryAllowed = false;
