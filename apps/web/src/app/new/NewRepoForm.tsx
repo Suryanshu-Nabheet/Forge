@@ -26,6 +26,7 @@ export default function NewRepoForm() {
     if (busy || !canCreate) return;
     setBusy(true);
     setError(null);
+    let navigationStarted = false;
     try {
       const res = await fetch("/api/repos", {
         method: "POST",
@@ -38,11 +39,20 @@ export default function NewRepoForm() {
         return;
       }
       if (!res.ok) throw new Error(data.error ?? `Could not create repository (${res.status}).`);
-      router.push(`/${data.orgSlug ?? orgSlug.trim()}/${data.name ?? name.trim()}`);
+      const destination = `/${data.orgSlug ?? orgSlug.trim()}/${data.name ?? name.trim()}`;
+      router.push(destination);
+      navigationStarted = true;
+      window.setTimeout(() => {
+        const currentPath = window.location.pathname;
+        const repoRouteCommitted = currentPath === destination && Boolean(document.querySelector(".repo-tabs"));
+        if (!repoRouteCommitted && (currentPath === "/new" || currentPath === destination)) {
+          window.location.assign(destination);
+        }
+      }, 2_000);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create repository. Check your connection and try again.");
     } finally {
-      setBusy(false);
+      if (!navigationStarted) setBusy(false);
     }
   }
 

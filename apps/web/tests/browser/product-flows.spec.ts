@@ -62,9 +62,30 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".new-repo-error")).toHaveText("Repository name already exists. Try another name.");
     await expect(page.getByLabel("Repository name")).toHaveValue(repo);
     await page.unroute(newRepoEndpoint);
+    const repositoryPath = `/${org}/${repo}`;
+    const repositoryRscRoute = `**${repositoryPath}?_rsc=*`;
+    let interruptedRepositoryRoute = false;
+    await page.route(repositoryRscRoute, async (route) => {
+      if (!interruptedRepositoryRoute && new URL(route.request().url()).searchParams.has("_rsc")) {
+        interruptedRepositoryRoute = true;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    let repositoryDocumentNavigations = 0;
+    const trackRepositoryDocumentNavigation = (request: import("@playwright/test").Request) => {
+      if (request.isNavigationRequest() && request.resourceType() === "document"
+        && new URL(request.url()).pathname === repositoryPath) repositoryDocumentNavigations++;
+    };
+    page.on("request", trackRepositoryDocumentNavigation);
     await page.getByRole("button", { name: "Create repository" }).click();
-    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
+    await expect(page).toHaveURL(new RegExp(`${org}/${repo}$`));
     await expect(page.getByText("Empty repository. Push your first commit:")).toBeVisible();
+    page.off("request", trackRepositoryDocumentNavigation);
+    expect(interruptedRepositoryRoute).toBe(true);
+    expect(repositoryDocumentNavigations).toBe(1);
+    await page.unroute(repositoryRscRoute);
 
     const membersEndpoint = `**/api/orgs/${org}/members`;
     let failMemberList = true;

@@ -49,7 +49,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
 - [x] Recover manual pull-request creation when a valid RSC response does not commit; emit the repository navigation intent and retain the bounded document fallback.
 - [x] Recover successful issue creation with a bounded document fallback when the client route does not commit; verify an interrupted RSC request triggers one document navigation.
-- [ ] Recover successful repository creation with a bounded document fallback when the client route does not commit.
+- [x] Recover successful repository creation with a bounded document fallback when the client route does not commit; verify an interrupted RSC request triggers one document navigation.
 - [x] Keep issue title and description views in sync after a successful edit even when the refreshed server snapshot is stale; verify the saved values survive reload.
 - [ ] Add cursor pagination to issue lists beyond the current 500-item API cap while retaining state and search filters.
 - [ ] Paginate profile repository lists without filtering private repositories after the page limit and hiding older visible repositories.
