@@ -577,6 +577,64 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: "Issues 1 open" })).toBeVisible();
     await expect(page.locator(".intent-detail-author")).toContainText("Opened by");
     await expect(page.locator(".intent-detail-author")).toContainText("Browser Owner");
+
+    let failLabelUpdate = true;
+    let failDetailsUpdate = true;
+    let labelUpdateAttempts = 0;
+    let detailsUpdateAttempts = 0;
+    const issueMutationEndpoint = `**/api/${org}/${repo}/issues/1`;
+    await page.route(issueMutationEndpoint, async (route) => {
+      if (route.request().method() !== "PATCH") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      if (Array.isArray(body.labels) && failLabelUpdate) {
+        failLabelUpdate = false;
+        labelUpdateAttempts++;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "label service temporarily unavailable" }) });
+      } else if (typeof body.title === "string" && failDetailsUpdate) {
+        failDetailsUpdate = false;
+        detailsUpdateAttempts++;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "issue update temporarily unavailable" }) });
+      } else {
+        if (Array.isArray(body.labels)) labelUpdateAttempts++;
+        if (typeof body.title === "string") detailsUpdateAttempts++;
+        await route.continue();
+      }
+    });
+    const sidebarAlert = page.locator("aside [role=alert]");
+    const labelDraft = page.getByPlaceholder("add label…");
+    await labelDraft.fill("needs-triage");
+    await labelDraft.press("Enter");
+    await expect(sidebarAlert).toHaveText("label service temporarily unavailable");
+    await expect(labelDraft).toHaveValue("needs-triage");
+    await expect(page.getByText("needs-triage ×", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByText("needs-triage ×", { exact: true })).toBeVisible();
+    await expect(labelDraft).toHaveValue("");
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const detailsEditor = page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) });
+    const titleDraft = detailsEditor.locator("input");
+    const descriptionDraft = detailsEditor.locator("textarea");
+    await titleDraft.fill("Changed title before retry");
+    await descriptionDraft.fill("Changed details before retry.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(sidebarAlert).toHaveText("issue update temporarily unavailable");
+    await expect(titleDraft).toHaveValue("Changed title before retry");
+    await expect(descriptionDraft).toHaveValue("Changed details before retry.");
+    await expect(page.getByText("needs-triage ×", { exact: true })).toBeVisible();
+    await titleDraft.fill("Browser-created issue");
+    await descriptionDraft.fill("Issue details saved after retry.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+    await expect(detailsEditor.locator("input")).toHaveCount(0);
+    await expect(page.getByText("Issue details saved after retry.", { exact: true })).toBeVisible();
+    expect(labelUpdateAttempts).toBe(2);
+    expect(detailsUpdateAttempts).toBe(2);
+    await page.unroute(issueMutationEndpoint);
+
     await page.getByLabel("Write a comment").fill("Browser issue discussion comment.");
     const issueCommentResponse = page.waitForResponse((response) =>
       response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/issues/1/comments`),

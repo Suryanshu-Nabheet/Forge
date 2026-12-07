@@ -40,7 +40,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
     return () => window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
   }, [org, repo, number, statusVersion]);
 
-  async function patch(body: Record<string, unknown>, tag: string) {
+  async function patch(body: Record<string, unknown>, tag: string): Promise<boolean> {
     setBusy(tag);
     setError(null);
     try {
@@ -66,18 +66,28 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
         }));
       }
       router.refresh();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusy(null);
     }
+  }
+
+  function addLabel() {
+    const draft = labelDraft.trim();
+    if (!draft || busy !== null) return;
+    void patch({ labels: [...labels, draft] }, "label-add").then((saved) => {
+      if (saved) setLabelDraft((current) => current === labelDraft ? "" : current);
+    });
   }
 
   const closable = currentStatus === "open" || currentStatus === "in_progress" || currentStatus === "in_review";
 
   return (
     <div className="space-y-4">
-      {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
+      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
 
       <div className="card p-4 space-y-3">
         <div className="text-xs uppercase tracking-wide text-[var(--text-faint)]">Status</div>
@@ -116,19 +126,13 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
             value={labelDraft}
             onChange={(e) => setLabelDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && labelDraft.trim()) {
-                void patch({ labels: [...labels, labelDraft.trim()] }, "label-add");
-                setLabelDraft("");
-              }
+              if (e.key === "Enter" && labelDraft.trim()) addLabel();
             }}
           />
           <button
             className="btn text-xs"
             disabled={busy !== null || !labelDraft.trim()}
-            onClick={() => {
-              void patch({ labels: [...labels, labelDraft.trim()] }, "label-add");
-              setLabelDraft("");
-            }}
+            onClick={addLabel}
           >Add</button>
         </div>
       </div>
@@ -183,8 +187,9 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
             <textarea className="input text-[12.5px]" rows={5} value={descDraft} onChange={(e) => setDescDraft(e.target.value)} />
             <button className="btn btn-primary text-xs" disabled={busy !== null || !titleDraft.trim()}
               onClick={() => {
-                void patch({ title: titleDraft, description: descDraft }, "edit");
-                setEditing(false);
+                void patch({ title: titleDraft, description: descDraft }, "edit").then((saved) => {
+                  if (saved) setEditing(false);
+                });
               }}
             >Save</button>
           </div>
