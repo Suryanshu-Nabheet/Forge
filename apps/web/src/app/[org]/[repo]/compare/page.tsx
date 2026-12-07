@@ -3,6 +3,8 @@ import { listBranchesDb } from "@/server/api";
 import { repoGitDir, revParse, diffRevs, revListCommits, isAncestor, DiffTooLargeError } from "@forge/git";
 import type { DiffTooLargeReason } from "@forge/git";
 import { DiffLimitNotice } from "@/components/DiffLimitNotice";
+import { CompareBranchSelector } from "@/components/CompareBranchSelector";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -50,27 +52,13 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
     <div>
       <h1 className="text-lg font-semibold mb-4">Compare</h1>
 
-      <form action={`/${org}/${repo}/compare`} method="get" className="card p-4 mb-4 flex items-end gap-3 flex-wrap">
-        <div>
-          <label className="text-[12px] text-[var(--text-dim)] block mb-1">base</label>
-          <select name="base" defaultValue={base} className="input text-xs" style={{ width: "auto" }}>
-            {branches.map((b) => <option key={b} value={b}>{b}</option>)}
-          </select>
-        </div>
-        <span className="pb-2 text-[var(--text-faint)]">…</span>
-        <div>
-          <label className="text-[12px] text-[var(--text-dim)] block mb-1">compare</label>
-          <select name="head" defaultValue={head} className="input text-xs" style={{ width: "auto" }}>
-            {branches.map((b) => <option key={b} value={b}>{b}</option>)}
-          </select>
-        </div>
-        <button className="btn btn-primary text-xs" type="submit">Compare</button>
-        <span className="flex-1" />
+      <div className="card p-4 mb-4 flex items-end gap-3 flex-wrap">
+        <CompareBranchSelector org={org} repo={repo} branches={branches} base={base} head={head} />
         {valid && !conflict && (
-          <a href={`/${org}/${repo}/pulls/new?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}`}
-             className="btn btn-primary text-xs">Open pull request</a>
+          <Link href={`/${org}/${repo}/pulls/new?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}`}
+             className="btn btn-primary text-xs">Open pull request</Link>
         )}
-      </form>
+      </div>
 
       {!valid ? (
         <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">
@@ -100,13 +88,13 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
           {commits.length > 0 && (
             <div className="card divide-y mb-4">
               {commits.map((c) => (
-                <a key={c.sha} href={`/${org}/${repo}/commits/${c.sha}`} className="block px-4 py-2.5 hover:bg-[var(--bg-hover)]">
+                <Link key={c.sha} href={`/${org}/${repo}/commits/${c.sha}`} className="block px-4 py-2.5 hover:bg-[var(--bg-hover)]">
                   <div className="flex items-baseline gap-3">
                     <span className="mono text-xs text-[var(--accent)] shrink-0">{c.sha.slice(0, 7)}</span>
                     <span className="text-[13px] flex-1 truncate">{c.message}</span>
                     <span className="text-xs text-[var(--text-faint)] shrink-0">{c.authorName}</span>
                   </div>
-                </a>
+                </Link>
               ))}
             </div>
           )}

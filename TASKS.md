@@ -32,7 +32,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover SSH key validation and removal in the browser, then clone a repository through the newly registered key.
 - [x] Cover browser-based TOTP enrollment, challenged login, and recovery-code use from end to end.
 - [x] Add browser coverage for commit history, commit detail, branch comparison, and blame navigation.
-- [ ] Keep commit, compare, blame, and inbox links on the client router; verify back/forward navigation preserves the selected repository state.
+- [x] Keep commit, compare, blame, and inbox links on the client router; verify back/forward navigation preserves the selected repository state.
 - [x] Show Git diff and commit-list failures as recoverable errors on commit and compare pages instead of reporting an empty result.
 - [ ] Cover root, merge, binary, rename, and oversized-file states in commit and blame views through browser or focused integration tests.
 - [ ] Exercise repository star, watch, and fork controls in Chromium, including failed requests, login redirects, and count updates.

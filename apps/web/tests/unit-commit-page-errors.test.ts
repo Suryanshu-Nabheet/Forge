@@ -14,10 +14,12 @@ const mocks = vi.hoisted(() => ({
   diffRevs: vi.fn(),
   revListCommits: vi.fn(),
   isAncestor: vi.fn(),
+  routerPush: vi.fn(),
 }));
 
 vi.mock("@/server/authz", () => ({ findVisibleRepo: mocks.findVisibleRepo }));
 vi.mock("@/server/api", () => ({ listBranchesDb: mocks.listBranchesDb }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.routerPush }) }));
 vi.mock("@forge/git", async (importOriginal) => ({
   ...await importOriginal<typeof import("@forge/git")>(),
   repoGitDir: mocks.repoGitDir,

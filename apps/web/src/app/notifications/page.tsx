@@ -52,6 +52,19 @@ export default function NotificationsPage() {
     void loadInbox();
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setFilter(params.get("filter") === "unread" ? "unread" : "all");
+  }, []);
+
+  function setNotificationFilter(next: "all" | "unread") {
+    setFilter(next);
+    const url = new URL(window.location.href);
+    if (next === "unread") url.searchParams.set("filter", next);
+    else url.searchParams.delete("filter");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
   async function loadInbox() {
     setLoadError(null);
     try {
@@ -141,7 +154,7 @@ export default function NotificationsPage() {
             </span>
           </div>
           {needsReview.map((request) => (
-            <a key={`${request.repo}-${request.number}`} href={`/${request.repo}/pulls/${request.number}`} className="inbox-review-row">
+            <Link key={`${request.repo}-${request.number}`} href={`/${request.repo}/pulls/${request.number}`} className="inbox-review-row">
               <span className="inbox-review-pr"><GitPullRequest size={16} aria-hidden="true" /></span>
               <span className="inbox-row-copy">
                 <span className="inbox-row-title">{request.title}<span>#{request.number}</span></span>
@@ -151,17 +164,17 @@ export default function NotificationsPage() {
                 </span>
               </span>
               <ArrowRight size={15} aria-hidden="true" />
-            </a>
+            </Link>
           ))}
         </section>
       )}
 
       <div className="inbox-toolbar">
         <div className="inbox-filter-group" role="group" aria-label="Filter notifications">
-          <button type="button" className={filter === "all" ? "is-active" : ""} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+          <button type="button" className={filter === "all" ? "is-active" : ""} aria-pressed={filter === "all"} onClick={() => setNotificationFilter("all")}>
             All<span>{notifications.length}</span>
           </button>
-          <button type="button" className={filter === "unread" ? "is-active" : ""} aria-pressed={filter === "unread"} onClick={() => setFilter("unread")}>
+          <button type="button" className={filter === "unread" ? "is-active" : ""} aria-pressed={filter === "unread"} onClick={() => setNotificationFilter("unread")}>
             Unread<span>{unreadNotifications}</span>
           </button>
         </div>
@@ -202,11 +215,11 @@ export default function NotificationsPage() {
             <span className="inbox-empty-icon"><CheckCheck size={20} aria-hidden="true" /></span>
             <h2>{filter === "unread" ? "No unread notifications" : notifications.length === 0 && needsReview.length === 0 ? "All caught up" : "No recent notifications"}</h2>
             <p>{filter === "unread" ? "You’ve read all recent activity. Review requests stay listed above until they’re handled." : "Activity from your organizations will appear here."}</p>
-            {filter === "unread" && notifications.length > 0 && <button className="btn" onClick={() => setFilter("all")}>View all notifications</button>}
+            {filter === "unread" && notifications.length > 0 && <button className="btn" onClick={() => setNotificationFilter("all")}>View all notifications</button>}
           </div>
         )}
         {loaded && !authRequired && !loadError && visibleNotifications.map((notification) => (
-          <a key={notification.id} href={hrefFor(notification)} className={`inbox-notification-row ${notification.unread ? "is-unread" : ""}`}>
+          <Link key={notification.id} href={hrefFor(notification)} className={`inbox-notification-row ${notification.unread ? "is-unread" : ""}`}>
             <span className={`inbox-notification-icon ${activityTone(notification.type)}`}>{activityIcon(notification.type)}</span>
             <span className="inbox-row-copy">
               <span className="inbox-notification-line"><strong>{notification.actor ?? "Someone"}</strong> {activityLabel(notification.type)}</span>
@@ -218,7 +231,7 @@ export default function NotificationsPage() {
             </span>
             {notification.unread && <span className="inbox-unread-dot" aria-label="Unread" />}
             <ArrowRight className="inbox-row-arrow" size={14} aria-hidden="true" />
-          </a>
+          </Link>
         ))}
       </div>
     </div>

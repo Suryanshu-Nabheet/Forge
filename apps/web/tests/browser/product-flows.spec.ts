@@ -248,6 +248,24 @@ test.describe("Forge browser product flows", () => {
         await expect(page.getByText("README.md", { exact: true })).toBeVisible();
       },
     );
+    const parentCommit = page.locator(`a[href^="/${org}/${repo}/commits/"]`).first();
+    const parentHref = await parentCommit.getAttribute("href");
+    if (!parentHref) throw new Error("The commit detail must link to its parent commit.");
+    await expectClientRouteTransition(
+      page,
+      parentCommit,
+      (url) => url.pathname === new URL(parentHref, baseURL).pathname && url.searchParams.has("_rsc"),
+      async () => await expect(page.getByRole("heading", { name: "Seed browser search content" })).toBeVisible(),
+    );
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page.getByRole("heading", { name: "Add browser project overview" })).toBeVisible();
+    });
+    await expectClientHistoryNavigation(page, "forward", async () => {
+      await expect(page.getByRole("heading", { name: "Seed browser search content" })).toBeVisible();
+    });
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page.getByRole("heading", { name: "Add browser project overview" })).toBeVisible();
+    });
     await expectClientHistoryNavigation(page, "back", async () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/commits$`));
       await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();
@@ -597,7 +615,21 @@ test.describe("Forge browser product flows", () => {
     await expect(issueNotifications).toHaveCount(7);
     await expect(issueNotifications.first()).toContainText("Browser-created issue");
     await page.getByRole("button", { name: "Unread" }).click();
+    await expect(page).toHaveURL(/\/notifications\?filter=unread$/);
     await expect(issueNotifications).toHaveCount(7);
+    await expectClientRouteTransition(
+      page,
+      issueNotifications.first(),
+      (url) => url.pathname === `/${org}/${repo}/issues/1` && url.searchParams.has("_rsc"),
+      async () => await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible(),
+      undefined,
+      false,
+    );
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page).toHaveURL(/\/notifications\?filter=unread$/);
+      await expect(page.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "true");
+      await expect(issueNotifications).toHaveCount(7);
+    });
     await page.getByRole("button", { name: "Mark all read" }).click();
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
 
@@ -653,10 +685,28 @@ test.describe("Forge browser product flows", () => {
     );
     await page.locator('select[name="base"]').selectOption("main");
     await page.locator('select[name="head"]').selectOption("feature-browser");
-    await page.getByRole("button", { name: "Compare" }).click();
-    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/compare\\?base=main&head=feature-browser$`));
-    await expect(page.getByText("Add browser-reviewed change", { exact: true })).toBeVisible();
-    await expect(page.getByText("reviewed-change.txt", { exact: true })).toBeVisible();
+    const compareButton = page.getByRole("button", { name: "Compare", exact: true });
+    await expectClientRouteTransition(
+      page,
+      compareButton,
+      (url) => url.pathname === `/${org}/${repo}/compare` && url.searchParams.get("base") === "main"
+        && url.searchParams.get("head") === "feature-browser" && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/compare\\?base=main&head=feature-browser$`));
+        await expect(page.getByText("Add browser-reviewed change", { exact: true })).toBeVisible();
+        await expect(page.getByText("reviewed-change.txt", { exact: true })).toBeVisible();
+      },
+      async () => compareButton.click(),
+    );
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/compare$`));
+      await expect(page.locator('select[name="base"]')).toHaveValue("main");
+      await expect(page.locator('select[name="head"]')).toHaveValue("feature-browser");
+    });
+    await expectClientHistoryNavigation(page, "forward", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/compare\\?base=main&head=feature-browser$`));
+      await expect(page.getByText("reviewed-change.txt", { exact: true })).toBeVisible();
+    });
 
     await page.goto(`/${org}/${repo}?ref=main&path=src`);
     await page.getByRole("button", { name: "Select branch, current main" }).click();
@@ -1196,6 +1246,7 @@ async function expectClientRouteTransition(
   matchesRscRequest: (url: URL) => boolean,
   verifyDestination: () => Promise<void>,
   activate?: () => Promise<void>,
+  expectRepositoryProgress = true,
 ): Promise<void> {
   let documentNavigations = 0;
   let rscRequests = 0;
@@ -1204,31 +1255,39 @@ async function expectClientRouteTransition(
     if (matchesRscRequest(new URL(request.url()))) rscRequests++;
   };
 
-  await page.evaluate(() => {
-    document.documentElement.dataset.forgeRepoProgressSeen = "false";
-    const observer = new MutationObserver(() => {
-      if (!document.querySelector('.repo-navigation-progress[aria-label="Loading repository"]:not([hidden])')) return;
-      document.documentElement.dataset.forgeRepoProgressSeen = "true";
-      observer.disconnect();
+  if (expectRepositoryProgress) {
+    await page.evaluate(() => {
+      document.documentElement.dataset.forgeRepoProgressSeen = "false";
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('.repo-navigation-progress[aria-label="Loading repository"]:not([hidden])')) return;
+        document.documentElement.dataset.forgeRepoProgressSeen = "true";
+        observer.disconnect();
+      });
+      observer.observe(document.documentElement, { attributes: true, childList: true, subtree: true });
+      (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver = observer;
     });
-    observer.observe(document.documentElement, { attributes: true, childList: true, subtree: true });
-    (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver = observer;
-  });
+  }
   page.on("request", trackDocumentNavigation);
   try {
     if (activate) await activate();
     else await link.click();
-    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen)).toBe("true");
+    if (expectRepositoryProgress) {
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen)).toBe("true");
+    }
     await verifyDestination();
-    await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
+    if (expectRepositoryProgress) {
+      await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
+    }
     expect(documentNavigations).toBeLessThanOrEqual(1);
     expect(rscRequests).toBeGreaterThan(0);
   } finally {
     page.off("request", trackDocumentNavigation);
-    await page.evaluate(() => {
-      (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver?.disconnect();
-      delete document.documentElement.dataset.forgeRepoProgressSeen;
-    });
+    if (expectRepositoryProgress) {
+      await page.evaluate(() => {
+        (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver?.disconnect();
+        delete document.documentElement.dataset.forgeRepoProgressSeen;
+      });
+    }
   }
 }
 

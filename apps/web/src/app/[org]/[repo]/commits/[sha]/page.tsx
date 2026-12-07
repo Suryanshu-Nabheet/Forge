@@ -3,6 +3,7 @@ import { repoGitDir, commitInfo, diffCommit, commitStats, DiffTooLargeError } fr
 import type { DiffTooLargeReason } from "@forge/git";
 import { Markdown } from "@/components/Markdown";
 import { DiffLimitNotice } from "@/components/DiffLimitNotice";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -49,7 +50,7 @@ export default async function CommitPage({ params }: { params: Promise<{ org: st
         {commit.parentShas.length > 0 && (
           <> · parent{" "}
             {commit.parentShas.map((p) => (
-              <a key={p} href={`/${org}/${repo}/commits/${p}`} className="mono text-xs text-[var(--accent)] mr-1">{p.slice(0, 7)}</a>
+              <Link key={p} href={`/${org}/${repo}/commits/${p}`} className="mono text-xs text-[var(--accent)] mr-1">{p.slice(0, 7)}</Link>
             ))}
           </>
         )}
