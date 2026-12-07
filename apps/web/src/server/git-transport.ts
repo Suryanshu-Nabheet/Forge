@@ -42,6 +42,27 @@ const REPO_URL_RE = /^([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9][a-z0-9_.-]{0,99})\.gi
 // objects, packfiles) so degraded clients still work.
 const GIT_REST_RE = /^\/(info\/refs|HEAD|git-upload-pack|git-receive-pack|objects\/info\/alternates|objects\/info\/http-alternates|objects\/info\/packs|objects\/pack\/[0-9a-f]{40}\.(pack|idx)|objects\/[0-9a-f]{2}\/[0-9a-f]{38})$/;
 
+interface CgiOutputReader {
+  pause(): unknown;
+  resume(): unknown;
+}
+
+interface CgiOutputResponse {
+  write(chunk: Buffer): boolean;
+  once(event: "drain", listener: () => void): unknown;
+}
+
+/** Pause CGI output until the downstream HTTP response can accept more data. */
+export function writeCgiBodyChunk(
+  stdout: CgiOutputReader,
+  res: CgiOutputResponse,
+  chunk: Buffer,
+): void {
+  if (res.write(chunk)) return;
+  stdout.pause();
+  res.once("drain", () => stdout.resume());
+}
+
 export interface GitAuthResult {
   userId: number | null;
   scopes: string[];
@@ -215,7 +236,7 @@ async function pipeCgi(
 
   child.stdout.on("data", (chunk: Buffer) => {
     if (headersDone) {
-      res.write(chunk);
+      writeCgiBodyChunk(child.stdout, res, chunk);
       return;
     }
     headerBuf = Buffer.concat([headerBuf, chunk]);
@@ -236,7 +257,7 @@ async function pipeCgi(
     }
     res.writeHead(status, responseHeaders);
     const body = headerBuf.subarray(sep + 4);
-    if (body.length) res.write(body);
+    if (body.length) writeCgiBodyChunk(child.stdout, res, body);
     headersDone = true;
   });
 

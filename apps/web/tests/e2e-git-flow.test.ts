@@ -4,8 +4,11 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
@@ -139,6 +142,68 @@ async function waitForPushWebhookCount(webhookId: number, expected: number, time
 
 async function git(args: string[], opts?: { cwd?: string }) {
   return exec("git", args, { cwd: opts?.cwd });
+}
+
+async function startSlowHttpProxy(): Promise<{ url: string; close(): Promise<void> }> {
+  const proxy = createServer((incoming, outgoing) => {
+    const upstream = httpRequest(new URL(incoming.url ?? "/", BASE), {
+      method: incoming.method,
+      headers: { ...incoming.headers, host: new URL(BASE).host },
+    }, (response) => {
+      const headers = { ...response.headers };
+      delete headers.connection;
+      delete headers["transfer-encoding"];
+      outgoing.writeHead(response.statusCode ?? 502, headers);
+      response.on("data", (value: Buffer) => {
+        response.pause();
+        let offset = 0;
+        const writeNext = () => {
+          if (outgoing.destroyed) {
+            response.destroy();
+            return;
+          }
+          const end = Math.min(offset + 16 * 1024, value.length);
+          const canContinue = outgoing.write(value.subarray(offset, end));
+          offset = end;
+          if (offset < value.length) {
+            const resumeWriting = () => setTimeout(writeNext, 4);
+            if (canContinue) resumeWriting();
+            else outgoing.once("drain", resumeWriting);
+          } else if (canContinue) {
+            response.resume();
+          } else {
+            outgoing.once("drain", () => response.resume());
+          }
+        };
+        writeNext();
+      });
+      response.on("end", () => outgoing.end());
+    });
+    upstream.on("error", () => {
+      if (outgoing.destroyed) return;
+      if (!outgoing.headersSent) outgoing.writeHead(502, { "Content-Type": "text/plain" });
+      outgoing.end("upstream git request failed");
+    });
+    incoming.on("aborted", () => upstream.destroy());
+    outgoing.on("close", () => {
+      if (!outgoing.writableEnded) upstream.destroy();
+    });
+    incoming.pipe(upstream);
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    proxy.once("error", reject);
+    proxy.listen(0, "127.0.0.1", resolve);
+  });
+  const address = proxy.address();
+  if (!address || typeof address === "string") throw new Error("slow proxy did not bind a TCP port");
+  return {
+    url: `http://127.0.0.1:${(address as AddressInfo).port}`,
+    close: () => new Promise((resolve, reject) => {
+      proxy.close((error) => error ? reject(error) : resolve());
+      proxy.closeAllConnections();
+    }),
+  };
 }
 
 beforeAll(async () => {
@@ -283,6 +348,38 @@ describe("git over HTTP", () => {
       `SELECT 1 FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name='fresh') AND name='denied-read-only'`,
     );
     expect(branch.rows).toHaveLength(0);
+  });
+
+  it("streams a large pack to a throttled HTTP client", async () => {
+    const payload = randomBytes(8 * 1024 * 1024);
+    await git(["checkout", "-q", "-b", "large-fetch"], { cwd: freshDir });
+    await writeFile(path.join(freshDir, "large-transfer.bin"), payload);
+    await git(["add", "large-transfer.bin"], { cwd: freshDir });
+    await git([
+      "-c", "user.name=T", "-c", "user.email=t@t",
+      "commit", "-q", "-m", "large pack fixture",
+    ], { cwd: freshDir });
+    await git([
+      "push", "-q", `http://ada:${pat}@localhost:${PORT}/git/acme2/fresh.git`, "HEAD:large-fetch",
+    ], { cwd: freshDir });
+    const expectedSha = (await git(["rev-parse", "HEAD"], { cwd: freshDir })).stdout.trim();
+    await git(["checkout", "-q", "main"], { cwd: freshDir });
+
+    const proxy = await startSlowHttpProxy();
+    const cloneDir = path.join(work, "slow-fetch-clone");
+    const startedAt = Date.now();
+    try {
+      await git([
+        "clone", "--quiet", "--single-branch", "--branch", "large-fetch",
+        `${proxy.url}/git/acme2/fresh.git`, cloneDir,
+      ]);
+    } finally {
+      await proxy.close();
+    }
+
+    expect(Date.now() - startedAt).toBeGreaterThan(100);
+    expect((await git(["rev-parse", "HEAD"], { cwd: cloneDir })).stdout.trim()).toBe(expectedSha);
+    expect(await readFile(path.join(cloneDir, "large-transfer.bin"))).toEqual(payload);
   });
 
   it("creates an intent via the API (number 1 in repo fresh)", async () => {
