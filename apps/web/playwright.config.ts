@@ -5,6 +5,7 @@ import { defineConfig } from "@playwright/test";
 import { browserDatabaseUrl } from "./tests/browser/database";
 
 const port = Number(process.env.FORGE_BROWSER_PORT ?? 3100);
+const sshPort = Number(process.env.FORGE_BROWSER_SSH_PORT ?? 2222);
 const baseURL = `http://127.0.0.1:${port}`;
 const storageRoot = process.env.FORGE_BROWSER_STORAGE_ROOT
   ?? path.join(os.tmpdir(), `forge-browser-e2e-${process.pid}`);
@@ -13,6 +14,7 @@ const systemChromium = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
 
 process.env.FORGE_BROWSER_TEST_BASE_URL = baseURL;
 process.env.FORGE_BROWSER_STORAGE_ROOT = storageRoot;
+process.env.FORGE_BROWSER_SSH_PORT = String(sshPort);
 
 export default defineConfig({
   testDir: "./tests/browser",
@@ -51,7 +53,7 @@ export default defineConfig({
       FORGE_NEXT_DIST_DIR: ".next-browser-e2e",
       FORGE_STORAGE_ROOT: storageRoot,
       FORGE_PORT: String(port),
-      FORGE_SSH_PORT: "0",
+      FORGE_SSH_PORT: String(sshPort),
       FORGE_SECRET: "forge-browser-test-secret-not-for-production",
       FORGE_HOOK_TOKEN: "forge-browser-test-hook-token",
       ANTHROPIC_API_KEY: "",

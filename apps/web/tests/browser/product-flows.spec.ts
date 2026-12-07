@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -28,6 +28,7 @@ const sentinel = "forge-browser-search-sentinel";
 
 let ownerPat = "";
 let workDir = "";
+let browserSshKeyDir = "";
 let reviewerContext: BrowserContext | null = null;
 
 test.describe("Forge browser product flows", () => {
@@ -257,9 +258,37 @@ test.describe("Forge browser product flows", () => {
 
     await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
     await page.getByLabel("Title", { exact: true }).fill("Browser test laptop");
-    await page.getByLabel("Public key").fill("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2b7X0vU+3x5Z2cQ8F5M6nS9rT0uV1wX2yZ3aB4cD5e browser@example.test");
+    await page.getByLabel("Public key").fill("not an SSH public key");
+    await page.getByRole("button", { name: "Add SSH key" }).click();
+    await expect(page.locator(".account-settings-error")).toHaveText("not a valid SSH public key");
+    await expect(page.getByLabel("Public key")).toHaveValue("not an SSH public key");
+    browserSshKeyDir = await mkdtemp(path.join(tmpdir(), "forge-browser-ssh-key-"));
+    const sshPrivateKey = path.join(browserSshKeyDir, "id_ed25519");
+    await exec("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", sshPrivateKey, "-C", "browser@example.test"]);
+    const sshPublicKey = (await readFile(`${sshPrivateKey}.pub`, "utf8")).trim();
+    await page.getByLabel("Public key").fill(sshPublicKey);
     await page.getByRole("button", { name: "Add SSH key" }).click();
     await expect(page.locator(".account-settings-row-main").filter({ hasText: "Browser test laptop" })).toContainText("SHA256:");
+    const sshPort = Number(process.env.FORGE_BROWSER_SSH_PORT);
+    expect(Number.isInteger(sshPort) && sshPort > 0).toBe(true);
+    const cloneDir = await mkdtemp(path.join(tmpdir(), "forge-browser-ssh-clone-"));
+    try {
+      const sshCommand = [
+        "ssh -F /dev/null",
+        `-i "${sshPrivateKey}"`,
+        `-p ${sshPort}`,
+        "-o BatchMode=yes",
+        "-o StrictHostKeyChecking=no",
+        "-o UserKnownHostsFile=/dev/null",
+      ].join(" ");
+      await exec("git", ["clone", `ssh://git@127.0.0.1:${sshPort}/${org}/${repo}.git`, cloneDir], {
+        env: { ...process.env, GIT_SSH_COMMAND: sshCommand },
+      });
+      const clonedCommit = await exec("git", ["-C", cloneDir, "log", "-1", "--format=%s"]);
+      expect(clonedCommit.stdout.trim()).toBe("Add browser project overview");
+    } finally {
+      await rm(cloneDir, { recursive: true, force: true });
+    }
 
     await page.getByLabel("Token name").fill("Browser read-only token");
     await page.getByLabel("Repository access").selectOption("read");
@@ -1208,6 +1237,7 @@ async function captureResponsiveUi(page: Page, screen: string): Promise<void> {
 test.afterAll(async () => {
   if (reviewerContext) await reviewerContext.close();
   if (workDir) await rm(workDir, { recursive: true, force: true });
+  if (browserSshKeyDir) await rm(browserSshKeyDir, { recursive: true, force: true });
 });
 
 async function verifyGlobalSearchRaceRecovery(page: Page): Promise<void> {

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { browserAdminDatabaseUrl, browserDatabaseUrl, BROWSER_TEST_DB } from "./database";
+import { freePort } from "../free-port";
 
 // Validate the source/target database boundary before any cleanup can run.
 browserDatabaseUrl();
@@ -14,8 +15,11 @@ const originalTsconfig = await readFile(tsconfigPath);
 const env = {
   ...process.env,
   FORGE_BROWSER_STORAGE_ROOT: storageRoot,
+  FORGE_BROWSER_SSH_PORT: String(await freePort()),
 };
-const child = spawn("pnpm", ["exec", "playwright", "test", "--config=playwright.config.ts", ...process.argv.slice(2)], {
+const testArgs = process.argv.slice(2);
+if (testArgs[0] === "--") testArgs.shift();
+const child = spawn("pnpm", ["exec", "playwright", "test", "--config=playwright.config.ts", ...testArgs], {
   cwd: process.cwd(),
   env,
   stdio: "inherit",

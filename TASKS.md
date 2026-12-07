@@ -28,9 +28,17 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 - [x] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
 - [x] Cover personal access token creation, one-time token display, revocation, and rejection of a revoked token in Chromium.
-- [ ] Cover SSH key validation and removal in the browser, then clone a repository through the newly registered key.
-- [ ] Cover browser-based TOTP enrollment, challenged login, and recovery-code use from end to end.
+- [x] Cover SSH key validation and removal in the browser, then clone a repository through the newly registered key.
+- [x] Cover browser-based TOTP enrollment, challenged login, and recovery-code use from end to end.
 - [ ] Add browser coverage for commit history, commit detail, branch comparison, and blame navigation.
+- [ ] Keep commit, compare, blame, and inbox links on the client router; verify back/forward navigation preserves the selected repository state.
+- [ ] Show Git diff and commit-list failures as recoverable errors on commit and compare pages instead of reporting an empty result.
+- [ ] Cover root, merge, binary, rename, and oversized-file states in commit and blame views through browser or focused integration tests.
+- [ ] Exercise repository star, watch, and fork controls in Chromium, including failed requests, login redirects, and count updates.
+- [ ] Announce repository social-action failures to assistive technology and cover the error recovery path.
+- [ ] Cover organization member role changes and removals in Chromium, including protections for the organization owner.
+- [ ] Verify organization repository search and cursor pagination retain filters across navigation and show empty/error states clearly.
+- [ ] Cover inbox loading failure recovery and ensure marking notifications read keeps the unread filter and badge counts synchronized.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
@@ -56,6 +64,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
 - [x] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
 - [x] Exercise Git smart HTTP protocol-v2 negotiation, fetch behavior, and denied push behavior in integration tests.
+- [ ] Bound commit and compare diff parsing/rendering for very large changes, and test the limit without silently presenting truncated output as complete.
 - [x] Return consistent 400 responses for malformed JSON when creating personal access tokens or SSH keys, with route tests.
 - [x] Authorize release-list API reads for public and read-role users; cover reader access and private-repository denial.
 - [x] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.
