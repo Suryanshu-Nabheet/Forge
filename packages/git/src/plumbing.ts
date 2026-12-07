@@ -195,12 +195,42 @@ export async function catFileText(gitDir: string, sha: string, maxBytes = 1024 *
 
 /** NUL-byte heuristic for binary detection, reading only the first 8KB. */
 export async function isBinary(gitDir: string, sha: string): Promise<boolean> {
-  try {
-    const out = await gitIn(gitDir, ["cat-file", "-p", sha], { maxBuffer: 1024 * 64 });
-    return out.slice(0, 8192).includes("\u0000");
-  } catch {
-    return false;
-  }
+  const child = gitSpawn(gitDir, ["cat-file", "blob", sha]);
+  return new Promise((resolve) => {
+    const sampleSize = 8192;
+    let sample = Buffer.alloc(0);
+    let settled = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (binary: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      resolve(binary);
+    };
+
+    timeout = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(false);
+    }, 30_000);
+    timeout.unref?.();
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      const remaining = sampleSize - sample.length;
+      if (remaining > 0) sample = Buffer.concat([sample, chunk.subarray(0, remaining)]);
+      if (sample.includes(0)) {
+        finish(true);
+        child.kill();
+      } else if (sample.length === sampleSize) {
+        finish(false);
+        child.kill();
+      }
+    });
+    child.stderr.resume();
+    child.once("error", () => finish(false));
+    child.once("close", (code) => finish(code === 0 && sample.includes(0)));
+  });
 }
 
 export interface RawCommit {

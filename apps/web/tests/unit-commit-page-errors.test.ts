@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   diffRevs: vi.fn(),
   revListCommits: vi.fn(),
   isAncestor: vi.fn(),
+  blameFile: vi.fn(),
+  isBinary: vi.fn(),
   routerPush: vi.fn(),
 }));
 
@@ -30,6 +32,8 @@ vi.mock("@forge/git", async (importOriginal) => ({
   diffRevs: mocks.diffRevs,
   revListCommits: mocks.revListCommits,
   isAncestor: mocks.isAncestor,
+  blameFile: mocks.blameFile,
+  isBinary: mocks.isBinary,
 }));
 
 const params = Promise.resolve({ org: "acme", repo: "widget" });
@@ -107,5 +111,46 @@ describe("repository commit pages", () => {
     expect(html).toContain("Diff is too large to display.");
     expect(html).not.toContain("No file changes.");
     expect(html).not.toContain(">+0</span>");
+  });
+
+  it("renders the binary-file state on a commit page", async () => {
+    mocks.diffCommit.mockResolvedValue([{
+      path: "asset.bin",
+      oldPath: null,
+      newPath: "asset.bin",
+      status: "added",
+      additions: 0,
+      deletions: 0,
+      isBinary: true,
+      hunks: [],
+    }]);
+    const CommitPage = (await import("../src/app/[org]/[repo]/commits/[sha]/page")).default;
+
+    const html = renderToStaticMarkup(await CommitPage({ params: Promise.resolve({ ...await params, sha }) }));
+    expect(html).toContain("asset.bin");
+    expect(html).toContain("Binary file");
+  });
+
+  it("shows why binary files cannot be blamed", async () => {
+    mocks.isBinary.mockResolvedValue(true);
+    const BlamePage = (await import("../src/app/[org]/[repo]/blame/[[...path]]/page")).default;
+
+    const html = renderToStaticMarkup(await BlamePage({
+      params: Promise.resolve({ ...await params, path: ["asset.bin"] }),
+      searchParams: Promise.resolve({ ref: "main" }),
+    }));
+    expect(html).toContain("Binary files cannot be blamed.");
+    expect(mocks.blameFile).not.toHaveBeenCalled();
+  });
+
+  it("shows the display limit when blame output is too large", async () => {
+    mocks.blameFile.mockResolvedValue(null);
+    const BlamePage = (await import("../src/app/[org]/[repo]/blame/[[...path]]/page")).default;
+
+    const html = renderToStaticMarkup(await BlamePage({
+      params: Promise.resolve({ ...await params, path: ["large.txt"] }),
+      searchParams: Promise.resolve({ ref: "main" }),
+    }));
+    expect(html).toContain("Blame unavailable (file too large).");
   });
 });
