@@ -234,7 +234,38 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto(`/${org}/${repo}/commits`);
     await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();
-    await expect(page.locator(".commit-list-row").filter({ hasText: "Seed browser search content" })).toBeVisible();
+    const overviewCommit = page.locator(".commit-list-row").filter({ hasText: "Add browser project overview" });
+    await expect(overviewCommit).toBeVisible();
+    const commitHref = await overviewCommit.getAttribute("href");
+    if (!commitHref) throw new Error("The commit history row must link to its commit detail.");
+    const commitPath = new URL(commitHref, baseURL).pathname;
+    await expectClientRouteTransition(
+      page,
+      overviewCommit,
+      (url) => url.pathname === commitPath && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page.getByRole("heading", { name: "Add browser project overview" })).toBeVisible();
+        await expect(page.getByText("README.md", { exact: true })).toBeVisible();
+      },
+    );
+    await expectClientHistoryNavigation(page, "back", async () => {
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/commits$`));
+      await expect(page.getByRole("heading", { name: "Commit history" })).toBeVisible();
+      await expect(page.locator(".commit-list-row").filter({ hasText: "Seed browser search content" })).toBeVisible();
+    });
+
+    await page.goto(`/${org}/${repo}?ref=main&path=README.md`);
+    const blameLink = page.getByRole("link", { name: "Blame" });
+    await expectClientRouteTransition(
+      page,
+      blameLink,
+      (url) => url.pathname === `/${org}/${repo}/blame/README.md` && url.searchParams.get("ref") === "main" && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page.getByRole("heading", { name: "Blame" })).toBeVisible();
+        await expect(page.getByText("A repository for browser coverage.", { exact: true })).toBeVisible();
+      },
+    );
+
     await page.goto(`/${org}/${repo}/branches`);
     await expect(page.locator(".branch-list-row")).toContainText("main");
     await page.goto(`/${org}/${repo}?ref=main&path=src`);
@@ -611,6 +642,21 @@ test.describe("Forge browser product flows", () => {
   test("opens a pull request, approves it as a reviewer, and merges it", async ({ page, browser }) => {
     await signIn(page, owner);
     await pushFeatureBranch();
+
+    await page.goto(`/${org}/${repo}/commits`);
+    const compareLink = page.getByRole("link", { name: "Compare" });
+    await expectClientRouteTransition(
+      page,
+      compareLink,
+      (url) => url.pathname === `/${org}/${repo}/compare` && url.searchParams.has("_rsc"),
+      async () => expect(page.getByRole("heading", { name: "Compare" })).toBeVisible(),
+    );
+    await page.locator('select[name="base"]').selectOption("main");
+    await page.locator('select[name="head"]').selectOption("feature-browser");
+    await page.getByRole("button", { name: "Compare" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/compare\\?base=main&head=feature-browser$`));
+    await expect(page.getByText("Add browser-reviewed change", { exact: true })).toBeVisible();
+    await expect(page.getByText("reviewed-change.txt", { exact: true })).toBeVisible();
 
     await page.goto(`/${org}/${repo}?ref=main&path=src`);
     await page.getByRole("button", { name: "Select branch, current main" }).click();

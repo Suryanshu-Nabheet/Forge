@@ -376,8 +376,8 @@ function FileView({ org, repo, branch, sha, path, blob, highlighted }: {
         <CopyButton value={path} label="Copy path" />
         <a className="btn px-2 py-0.5 text-xs" href={`${rawUrl}&download=1`}>Download</a>
         {sha && (
-          <a className="btn px-2 py-0.5 text-xs" title="View line-by-line blame on this branch"
-            href={`/${org}/${repo}/blame/${path}?ref=${encodeURIComponent(branch)}`}>Blame</a>
+          <Link className="btn px-2 py-0.5 text-xs" title="View line-by-line blame on this branch"
+            href={`/${org}/${repo}/blame/${path}?ref=${encodeURIComponent(branch)}`}>Blame</Link>
         )}
       </div>
       {isImage ? (
