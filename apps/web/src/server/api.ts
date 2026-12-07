@@ -87,7 +87,51 @@ export interface RepoListPageOptions {
  * an unbounded count query.
  */
 export async function listReposPage(userId: number | null, options: RepoListPageOptions = {}): Promise<RepoListPage> {
-  const visible = or(
+  return pageRepos(repositoriesVisibleToUser(userId), options);
+}
+
+/** Paginate a profile's repositories after applying the viewer's visibility policy. */
+export async function listProfileReposPage(
+  profileUserId: number,
+  profileHandle: string,
+  viewerUserId: number | null,
+  options: RepoListPageOptions = {},
+): Promise<RepoListPage> {
+  return pageRepos(profileRepositoriesWhere(profileUserId, profileHandle, viewerUserId), options);
+}
+
+/** Recent activity by a profile owner, limited to their visible repositories. */
+export async function listProfileActivity(profileUserId: number, profileHandle: string, viewerUserId: number | null) {
+  return db
+    .select({
+      id: activities.id,
+      repoId: activities.repoId,
+      type: activities.type,
+      data: activities.data,
+      createdAt: activities.createdAt,
+      orgSlug: organizations.slug,
+      repoName: repositories.name,
+    })
+    .from(activities)
+    .innerJoin(repositories, eq(repositories.id, activities.repoId))
+    .innerJoin(organizations, eq(organizations.id, repositories.orgId))
+    .where(and(
+      eq(activities.userId, profileUserId),
+      profileRepositoriesWhere(profileUserId, profileHandle, viewerUserId),
+    ))
+    .orderBy(desc(activities.id))
+    .limit(20);
+}
+
+function profileRepositoriesWhere(profileUserId: number, profileHandle: string, viewerUserId: number | null) {
+  return and(
+    or(eq(organizations.ownerId, profileUserId), eq(organizations.slug, profileHandle)),
+    repositoriesVisibleToUser(viewerUserId),
+  )!;
+}
+
+function repositoriesVisibleToUser(userId: number | null) {
+  return or(
     eq(repositories.visibility, "public"),
     userId === null
       ? sql`false`
@@ -95,8 +139,7 @@ export async function listReposPage(userId: number | null, options: RepoListPage
           eq(organizations.ownerId, userId),
           sql`EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = ${repositories.orgId} AND m.user_id = ${userId})`,
         ),
-  );
-  return pageRepos(visible!, options);
+  )!;
 }
 
 /** Paginate public or member-visible repositories within an organization. */

@@ -1104,15 +1104,68 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Save protection rules" }).click();
     await expect(page.getByText("2 protected")).toBeVisible();
 
-    await page.getByRole("button", { name: `Account menu for ${owner.name}` }).click();
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(page).toHaveURL(/\/login$/);
-    await page.goto(`/${org}/${repo}/issues/1`);
-    await expect(page.getByRole("link", { name: "Sign in to comment" })).toBeVisible();
-    await expect(page.getByLabel("Write a comment")).toHaveCount(0);
-    await page.goto("/new");
-    await expect(page.getByText("Sign in to create a repository.")).toBeVisible();
-    await expect(page.getByRole("main").getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login?next=%2Fnew");
+    const profileFixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await profileFixtureDb.connect();
+    let profileFixtureOrgId: number | undefined;
+    try {
+      const organizationResult = await profileFixtureDb.query(
+        "SELECT id FROM organizations WHERE slug = $1",
+        [org],
+      );
+      expect(organizationResult.rows).toHaveLength(1);
+      profileFixtureOrgId = organizationResult.rows[0]!.id as number;
+      await profileFixtureDb.query(
+        `INSERT INTO repositories (org_id, name, visibility, updated_at)
+         SELECT $1, 'profile-private-' || lpad(seed_index::text, 3, '0'), 'private',
+           now() + seed_index * interval '1 second'
+         FROM generate_series(1, 55) AS seed_index`,
+        [profileFixtureOrgId],
+      );
+      await profileFixtureDb.query(
+        `INSERT INTO repositories (org_id, name, visibility, updated_at)
+         SELECT $1, 'profile-public-' || lpad(seed_index::text, 3, '0'), 'public',
+           now() - interval '1 day' - seed_index * interval '1 second'
+         FROM generate_series(1, 31) AS seed_index`,
+        [profileFixtureOrgId],
+      );
+
+      await page.getByRole("button", { name: `Account menu for ${owner.name}` }).click();
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await expect(page).toHaveURL(/\/login$/);
+      await page.goto(`/${org}/${repo}/issues/1`);
+      await expect(page.getByRole("link", { name: "Sign in to comment" })).toBeVisible();
+      await expect(page.getByLabel("Write a comment")).toHaveCount(0);
+      await page.goto("/new");
+      await expect(page.getByText("Sign in to create a repository.")).toBeVisible();
+      await expect(page.getByRole("main").getByRole("link", { name: "Sign in", exact: true }))
+        .toHaveAttribute("href", "/login?next=%2Fnew");
+
+      await page.goto(`/u/${owner.handle}`);
+      await expect(page.getByRole("heading", { name: owner.name, exact: true })).toBeVisible();
+      const profilePublicLinks = page.locator(`a[href^="/${org}/profile-public-"]`);
+      await expect(profilePublicLinks).toHaveCount(28);
+      await expect(page.locator(`a[href^="/${org}/profile-private-"]`)).toHaveCount(0);
+      const profilePages = page.getByRole("navigation", { name: "Profile repository pages" });
+      await expect(profilePages.getByRole("link", { name: "Older repositories →" })).toBeVisible();
+      await profilePages.getByRole("link", { name: "Older repositories →" }).click();
+      await expect(page).toHaveURL(/direction=older&cursor=/);
+      await expect(profilePublicLinks).toHaveCount(3);
+      await expect(profilePublicLinks.filter({ hasText: "profile-public-029" })).toHaveCount(1);
+      await expect(profilePublicLinks.filter({ hasText: "profile-public-030" })).toHaveCount(1);
+      await expect(profilePublicLinks.filter({ hasText: "profile-public-031" })).toHaveCount(1);
+      await expect(page.locator(`a[href^="/${org}/profile-private-"]`)).toHaveCount(0);
+      await profilePages.getByRole("link", { name: "← Newer repositories" }).click();
+      await expect(page).toHaveURL(/direction=newer&cursor=/);
+      await expect(profilePublicLinks).toHaveCount(28);
+    } finally {
+      if (profileFixtureOrgId !== undefined) {
+        await profileFixtureDb.query(
+          "DELETE FROM repositories WHERE org_id = $1 AND (name LIKE 'profile-private-%' OR name LIKE 'profile-public-%')",
+          [profileFixtureOrgId],
+        );
+      }
+      await profileFixtureDb.end();
+    }
   });
 
   test("opens a pull request, approves it as a reviewer, and merges it", async ({ page, browser }) => {

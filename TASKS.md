@@ -52,7 +52,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Recover successful repository creation with a bounded document fallback when the client route does not commit; verify an interrupted RSC request triggers one document navigation.
 - [x] Keep issue title and description views in sync after a successful edit even when the refreshed server snapshot is stale; verify the saved values survive reload.
 - [x] Verify issue-list cursor pagination reaches all matching records beyond 500 while preserving state and search filters in Chromium.
-- [ ] Paginate profile repository lists without filtering private repositories after the page limit and hiding older visible repositories.
+- [x] Paginate profile repository lists after applying the viewer's visibility filter; cover older public repositories behind newer private rows and both cursor directions.
 - [ ] Add cursor pagination to profile activity beyond the latest 20 events.
 - [ ] Add cursor pagination to the personal audit feed beyond the latest 200 events.
 - [ ] Paginate pending review requests beyond the current 20-item inbox cap and keep the review count accurate.
