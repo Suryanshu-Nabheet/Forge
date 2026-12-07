@@ -1082,7 +1082,7 @@ describe("releases", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tagName: "v1.0.0", targetRef: "main", name: "Version 1.0", notes: "## Changes\n- first **stable** release", prerelease: false }),
     });
-    const body = (await res.json()) as { ok?: boolean; tagName?: string; error?: string };
+    const body = (await res.json()) as { ok?: boolean; id?: number; tagName?: string; error?: string };
     expect(res.ok).toBe(true);
     expect(body.tagName).toBe("v1.0.0");
 
@@ -1091,6 +1091,14 @@ describe("releases", () => {
     expect(tagSha).toMatch(/^[0-9a-f]{40}$/);
     const targetSha = (await git(["--git-dir", path.join(DATA, "repos", "corp", "grep-repo.git"), "rev-parse", "refs/heads/main"])).stdout.trim();
     expect(tagSha).toBe(targetSha);
+
+    const retry = await sfetch(`/api/corp/grep-repo/releases`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName: "v1.0.0", targetRef: "main", name: "Version 1.0", notes: "## Changes\n- first **stable** release", prerelease: false }),
+    });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ ok: true, id: body.id, tagName: "v1.0.0", alreadyPublished: true });
 
     // Duplicate release rejected.
     const dupe = await sfetch(`/api/corp/grep-repo/releases`, {
@@ -1108,10 +1116,22 @@ describe("releases", () => {
     expect(html).toContain("<strong>stable</strong>");
 
     // Activity + audit recorded for the release.
-    const act = await db.query(`SELECT count(*)::int AS n FROM activities WHERE type = 'release_published'`);
-    expect((act.rows[0] as { n: number }).n).toBeGreaterThan(0);
-    const aud = await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'release.create'`);
-    expect((aud.rows[0] as { n: number }).n).toBeGreaterThan(0);
+    const releaseCount = await db.query(
+      `SELECT count(*)::int AS n FROM releases r
+       JOIN repositories p ON p.id = r.repo_id
+       JOIN organizations o ON o.id = p.org_id
+       WHERE o.slug = 'corp' AND p.name = 'grep-repo' AND r.tag_name = 'v1.0.0'`,
+    );
+    expect((releaseCount.rows[0] as { n: number }).n).toBe(1);
+    const act = await db.query(
+      `SELECT count(*)::int AS n FROM activities a
+       JOIN repositories p ON p.id = a.repo_id
+       JOIN organizations o ON o.id = p.org_id
+       WHERE o.slug = 'corp' AND p.name = 'grep-repo' AND a.type = 'release_published' AND a.data->>'tag' = 'v1.0.0'`,
+    );
+    expect((act.rows[0] as { n: number }).n).toBe(1);
+    const aud = await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'release.create' AND target_id = 'corp/grep-repo@v1.0.0'`);
+    expect((aud.rows[0] as { n: number }).n).toBe(1);
 
     // Anonymous users can read the releases page (public repo).
     const anon = await fetch(`${BASE}/corp/grep-repo/releases`);

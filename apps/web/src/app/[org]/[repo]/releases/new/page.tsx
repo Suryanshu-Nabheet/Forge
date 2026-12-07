@@ -38,7 +38,9 @@ export default function NewReleasePage() {
       router.push(`/${orgSlug}/${repoName}/releases`);
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not publish this release. Check your connection and try again.");
+      setError(e instanceof TypeError
+        ? "Could not publish this release. Check your connection and try again."
+        : e instanceof Error ? e.message : "Could not publish this release. Check your connection and try again.");
     } finally {
       setBusy(false);
     }

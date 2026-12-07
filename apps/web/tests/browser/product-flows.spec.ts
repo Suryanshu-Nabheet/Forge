@@ -415,11 +415,17 @@ test.describe("Forge browser product flows", () => {
     await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
 
     let failedIssueRefreshes = 0;
+    let abortNextIssueRefresh = true;
     const failIssueRefresh = async (route: Route) => {
       const url = new URL(route.request().url());
       if (url.pathname === `/${org}/${repo}/issues/1` && url.searchParams.has("_rsc")) {
-        failedIssueRefreshes++;
-        await route.abort();
+        if (abortNextIssueRefresh) {
+          abortNextIssueRefresh = false;
+          failedIssueRefreshes++;
+          await route.abort();
+        } else {
+          await route.continue();
+        }
       } else {
         await route.continue();
       }
@@ -774,6 +780,38 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText("v0.1.0", { exact: true })).toBeVisible();
     await expect(page.getByText("Corrected release notes after retry.", { exact: true })).toBeVisible();
     await expect(page.getByText("pre-release", { exact: true })).toBeVisible();
+
+    await page.goto(`/${org}/${repo}/releases/new`);
+    await page.getByLabel("Tag").fill("v0.1.0");
+    await page.getByLabel("Target (branch or sha, default: main)").fill("main");
+    await page.getByLabel("Release title").fill("Browser release");
+    await page.getByLabel("Notes (Markdown)").fill("Corrected release notes after retry.");
+    await page.getByRole("checkbox", { name: "pre-release" }).check();
+    let firstResponseDropped = false;
+    await page.route(releaseEndpoint, async (route) => {
+      if (route.request().method() === "POST" && !firstResponseDropped) {
+        firstResponseDropped = true;
+        const committed = await route.fetch();
+        expect(committed.ok()).toBe(true);
+        await route.abort("connectionreset");
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Publish release" }).click();
+    await expect(page.locator(".new-release-error")).toContainText("Check your connection and try again.");
+    await expect(page.getByLabel("Tag")).toHaveValue("v0.1.0");
+    const replayResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/releases`),
+    );
+    await page.getByRole("button", { name: "Publish release" }).click();
+    const replay = await replayResponse;
+    expect(replay.status()).toBe(200);
+    expect(await replay.json()).toMatchObject({ ok: true, tagName: "v0.1.0", alreadyPublished: true });
+    await page.unroute(releaseEndpoint);
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/releases$`));
+    await expect(page.getByText("v0.1.0", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Browser release", { exact: true })).toHaveCount(1);
 
     await page.goto(`/${org}`);
     const reviewerRole = page.getByLabel(`Role for @${reviewer.handle}`);

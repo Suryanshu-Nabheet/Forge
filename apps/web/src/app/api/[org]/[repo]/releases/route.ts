@@ -65,16 +65,32 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   const targetRef = (body.targetRef ?? "").trim() || r.defaultBranch;
   const targetSha = await revParse(gitDir, targetRef);
   if (!targetSha) return NextResponse.json({ error: `cannot resolve target: ${targetRef}` }, { status: 400 });
+  const notes = body.notes?.trim() || null;
+  const isPrerelease = body.prerelease === true;
 
-  // Tag the repo (annotated) — idempotent creation guarded by the unique
-  // index on (repoId, tagName) for the release row and git refusing to
-  // move an existing tag.
+  // A browser may lose the successful response and retry the same request.
+  // Report that exact release as success without repeating its side effects.
   const existing = (await db
-    .select({ id: releases.id })
+    .select({
+      id: releases.id,
+      targetSha: releases.targetSha,
+      name: releases.name,
+      notes: releases.notes,
+      isPrerelease: releases.isPrerelease,
+    })
     .from(releases)
     .where(and(eq(releases.repoId, r.repoId), eq(releases.tagName, tagName)))
     .limit(1))[0];
-  if (existing) return NextResponse.json({ error: "release already exists for this tag" }, { status: 409 });
+  if (existing) {
+    const sameRelease = existing.targetSha === targetSha
+      && existing.name === name
+      && existing.notes === notes
+      && existing.isPrerelease === isPrerelease;
+    if (sameRelease) {
+      return NextResponse.json({ ok: true, id: existing.id, tagName, alreadyPublished: true });
+    }
+    return NextResponse.json({ error: "release already exists for this tag" }, { status: 409 });
+  }
 
   try {
     await createTag(gitDir, tagName, targetSha, `Release ${name}`, {
@@ -92,8 +108,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
       tagName,
       targetSha,
       name,
-      notes: body.notes?.trim() || null,
-      isPrerelease: body.prerelease === true,
+      notes,
+      isPrerelease,
       authorId: user.id,
     })
     .returning({ id: releases.id, tagName: releases.tagName });
