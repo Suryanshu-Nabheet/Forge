@@ -1111,48 +1111,165 @@ async function verifyGlobalSearchRaceRecovery(page: Page): Promise<void> {
 
 async function verifySemanticIndexRecovery(page: Page): Promise<void> {
   const indexEndpoint = `**/api/${org}/${repo}/index*`;
-  const state = {
-    branch: "main",
-    status: "failed" as "failed" | "queued" | "stale",
-    currentCommitSha: "a".repeat(40),
-    indexedCommitSha: "a".repeat(40),
-    providerMatches: true,
-    failureReason: "Check worker logs and embedding provider settings, then retry the index.",
-    needsReindex: true,
-    canRebuild: true,
+  const branchesEndpoint = `**/api/${org}/${repo}/branches`;
+  const askEndpoint = `**/api/${org}/${repo}/ask`;
+  const stateByBranch: Record<string, {
+    branch: string;
+    status: "failed" | "queued" | "stale" | "ready";
+    currentCommitSha: string;
+    indexedCommitSha: string;
+    providerMatches: boolean;
+    provider: string;
+    model: string;
+    dimension: number;
+    failureReason: string | null;
+    needsReindex: boolean;
+    canRebuild: boolean;
+  }> = {
+    main: {
+      branch: "main",
+      status: "failed",
+      currentCommitSha: "a".repeat(40),
+      indexedCommitSha: "a".repeat(40),
+      providerMatches: true,
+      provider: "Local hashing",
+      model: "local-hash-v1",
+      dimension: 256,
+      failureReason: "Check worker logs and embedding provider settings, then retry the index.",
+      needsReindex: true,
+      canRebuild: true,
+    },
+    "feature/semantic-search": {
+      branch: "feature/semantic-search",
+      status: "stale",
+      currentCommitSha: "c".repeat(40),
+      indexedCommitSha: "b".repeat(40),
+      providerMatches: false,
+      provider: "OpenAI-compatible API",
+      model: "previous-model",
+      dimension: 768,
+      failureReason: null,
+      needsReindex: true,
+      canRebuild: true,
+    },
   };
-  let rebuilds = 0;
+  const remainingQueuedPolls = new Map<string, number>();
+  const rebuildBranches: string[] = [];
+  const askBranches: string[] = [];
+  let signalSlowAskStarted: (() => void) | undefined;
+  const slowAskStarted = new Promise<void>((resolve) => { signalSlowAskStarted = resolve; });
+  let finishSlowAsk: (() => void) | undefined;
+  const slowAskGate = new Promise<void>((resolve) => { finishSlowAsk = resolve; });
+  const branchesRoute = async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ branches: ["main", "feature/semantic-search"], defaultBranch: "main" }),
+    });
+  };
   const handleIndexRequest = async (route: Route) => {
     if (route.request().method() === "POST") {
-      rebuilds++;
+      const payload = route.request().postDataJSON() as { branch?: string };
+      const branch = payload.branch ?? "main";
+      const state = stateByBranch[branch]!;
+      rebuildBranches.push(branch);
       state.status = "queued";
       state.needsReindex = false;
-      await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ status: "queued", branch: state.branch }) });
+      remainingQueuedPolls.set(branch, 1);
+      await route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ status: "queued", branch }) });
     } else {
+      const branch = new URL(route.request().url()).searchParams.get("branch") ?? "main";
+      const state = stateByBranch[branch]!;
+      const remaining = remainingQueuedPolls.get(branch) ?? 0;
+      if (state.status === "queued" && remaining === 0) {
+        state.status = "ready";
+        state.indexedCommitSha = state.currentCommitSha;
+        state.providerMatches = true;
+        state.provider = "Local hashing";
+        state.model = "local-hash-v1";
+        state.dimension = 256;
+      }
+      else if (state.status === "queued") remainingQueuedPolls.set(branch, remaining - 1);
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(state) });
     }
   };
+  const handleAskRequest = async (route: Route) => {
+    const payload = route.request().postDataJSON() as { branch?: string; question?: string };
+    askBranches.push(payload.branch ?? "");
+    if (payload.question === "slow branch answer") {
+      signalSlowAskStarted?.();
+      await slowAskGate;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          question: payload.question,
+          answer: "Late answer from the old branch.",
+          citations: [],
+          confidence: 0.9,
+          mode: "heuristic",
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        question: "How does this branch work?",
+        answer: "Answer from the selected feature branch.",
+        citations: [],
+        confidence: 0.9,
+        mode: "heuristic",
+      }),
+    });
+  };
 
+  await page.route(branchesEndpoint, branchesRoute);
   await page.route(indexEndpoint, handleIndexRequest);
+  await page.route(askEndpoint, handleAskRequest);
   try {
     await page.goto(`/${org}/${repo}/ask`);
     await expect(page.getByRole("heading", { name: "Ask the codebase" })).toBeVisible();
     await expect(page.getByText("Index rebuild failed")).toBeVisible();
-    await expect(page.getByText(state.failureReason)).toBeVisible();
+    await expect(page.getByText("Check worker logs and embedding provider settings, then retry the index.")).toBeVisible();
+    await expect(page.getByText("Provider: Local hashing")).toBeVisible();
+    await expect(page.getByText("Model: local-hash-v1")).toBeVisible();
+    await expect(page.getByText("256-dimension vectors")).toBeVisible();
     await page.getByRole("button", { name: "Rebuild index" }).click();
     await expect(page.getByText("Indexing this branch…")).toBeVisible();
-    expect(rebuilds).toBe(1);
+    await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 5000 });
+    expect(rebuildBranches).toEqual(["main"]);
 
-    state.status = "stale";
-    state.providerMatches = false;
-    state.needsReindex = true;
-    await page.reload();
+    await page.getByLabel("Branch").selectOption("feature/semantic-search");
+    await expect(page).toHaveURL(/branch=feature%2Fsemantic-search/);
     await expect(page.getByText("The embedding provider changed. Rebuild this branch's index before asking questions.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "bbbbbbb" })).toBeVisible();
+    await expect(page.getByText("Provider: OpenAI-compatible API")).toBeVisible();
+    await expect(page.getByText("Model: previous-model")).toBeVisible();
     await page.getByRole("button", { name: "Rebuild index" }).click();
     await expect(page.getByText("Indexing this branch…")).toBeVisible();
-    expect(rebuilds).toBe(2);
+    await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 5000 });
+    expect(rebuildBranches).toEqual(["main", "feature/semantic-search"]);
+
+    await page.getByPlaceholder("Where is auth handled and how does it fail?").fill("How does this branch work?");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(page.getByText("Answer from the selected feature branch.")).toBeVisible();
+    expect(askBranches).toEqual(["feature/semantic-search"]);
+
+    await page.getByPlaceholder("Where is auth handled and how does it fail?").fill("slow branch answer");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await slowAskStarted;
+    await page.getByLabel("Branch").selectOption("main");
+    finishSlowAsk?.();
+    await expect(page.getByLabel("Branch")).toHaveValue("main");
+    await expect(page.getByText("Late answer from the old branch.")).toHaveCount(0);
+    expect(askBranches).toEqual(["feature/semantic-search", "feature/semantic-search"]);
   } finally {
+    finishSlowAsk?.();
+    await page.unroute(branchesEndpoint, branchesRoute);
     await page.unroute(indexEndpoint, handleIndexRequest);
+    await page.unroute(askEndpoint, handleAskRequest);
   }
 }
 

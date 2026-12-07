@@ -6,12 +6,24 @@ import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db, withAdvisoryLock, repositories, branches, type DbSession } from "@forge/db";
 import { findPendingBranchDeletionRecovery, recordBranchDeletion, scheduleBranchDeletionRecovery, type BranchDeletionRecovery } from "@forge/jobs";
-import { repoGitDir, revParse } from "@forge/git";
+import { listBranchRefs, repoGitDir, revParse } from "@forge/git";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { requireWritableRepo } from "@/server/authz";
+import { findVisibleRepo, requireWritableRepo } from "@/server/authz";
 
 const exec = promisify(execFile);
+
+export async function GET(_req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
+  const { org, repo } = await params;
+  const visible = await findVisibleRepo(org, repo);
+  if (!visible) return NextResponse.json({ error: "repo not found" }, { status: 404 });
+  try {
+    const refs = await listBranchRefs(repoGitDir(visible.orgSlug, visible.name));
+    return NextResponse.json({ branches: refs.map(({ name }) => name), defaultBranch: visible.defaultBranch });
+  } catch {
+    return NextResponse.json({ error: "could not load repository branches" }, { status: 500 });
+  }
+}
 
 async function persistBranchDeletion(
   database: DbSession,

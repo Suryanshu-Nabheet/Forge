@@ -176,7 +176,7 @@ Autonomous features beyond review:
 
 Each rebuild stores its owning queue job on the branch index profile. Provider calls run before the final branch-locked transaction; only the job that still owns the profile can atomically replace vectors and mark the profile ready. This prevents an older worker or provider configuration from replacing a newer index.
 
-**Q&A** (`/search`, repo Ask box): query → same embedder → cosine over repo chunks → top-k → answer. Heuristic mode builds an extractive answer with citations ("Auth is handled in `src/auth.ts:12-48` …"); Claude mode does a RAG pass over the retrieved chunks.
+**Q&A** (`/search`, repo Ask box): query → same embedder → cosine over repo chunks → top-k → answer. Heuristic mode builds an extractive answer with citations ("Auth is handled in `src/auth.ts:12-48` …"); Claude mode does a RAG pass over the retrieved chunks. The repository Ask page can select a live branch and keeps index status, rebuild requests, and answers scoped to that branch. It shows the indexed commit, provider kind, model, vector dimension, safe failure guidance, and whether the current user can retry a rebuild.
 
 ### 5.2 Spec-to-PR workflow
 

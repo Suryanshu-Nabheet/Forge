@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
 import { Markdown } from "@/components/Markdown";
 import type { QaAnswer } from "@forge/shared";
 
@@ -11,6 +11,9 @@ type IndexState = {
   currentCommitSha: string | null;
   indexedCommitSha: string | null;
   providerMatches?: boolean;
+  provider: string | null;
+  model: string | null;
+  dimension: number | null;
   failureReason?: string | null;
   needsReindex: boolean;
   canRebuild: boolean;
@@ -18,28 +21,72 @@ type IndexState = {
 
 export default function AskPage() {
   const { org, repo } = useParams<{ org: string; repo: string }>();
+  const router = useRouter();
+  const [branchOptions, setBranchOptions] = useState<string[]>([]);
+  const [defaultBranch, setDefaultBranch] = useState("");
+  const [branch, setBranch] = useState("");
+  const selectedBranch = useRef("");
+  const [branchesLoaded, setBranchesLoaded] = useState(false);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<QaAnswer | null>(null);
   const [busy, setBusy] = useState(false);
   const [index, setIndex] = useState<IndexState | null>(null);
   const [indexError, setIndexError] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
-  const shouldPollIndex = index === null || index.status === "queued" || index.status === "indexing";
-
-  const refreshIndexStatus = useCallback(async () => {
-    const res = await fetch(`/api/${org}/${repo}/index`);
-    const data = (await res.json().catch(() => ({}))) as IndexState & { error?: string };
-    if (!res.ok) throw new Error(data.error ?? `could not load index status (${res.status})`);
-    setIndex(data);
-    setIndexError(null);
-    return data;
-  }, [org, repo]);
+  const shouldPollIndex = !branchesLoaded || index === null || index.status === "queued" || index.status === "indexing";
 
   useEffect(() => {
     let active = true;
+    async function loadBranches() {
+      try {
+        const res = await fetch(`/api/${org}/${repo}/branches`);
+        const data = (await res.json().catch(() => ({}))) as { branches?: unknown; defaultBranch?: string; error?: string };
+        if (!res.ok || !Array.isArray(data.branches)) throw new Error(data.error ?? `could not load repository branches (${res.status})`);
+        const names = data.branches.filter((name): name is string => typeof name === "string");
+        const fallback = data.defaultBranch ?? names[0] ?? "";
+        const requested = new URLSearchParams(window.location.search).get("branch");
+        const selected = requested && names.includes(requested) ? requested : fallback;
+        if (active) {
+          setBranchOptions(names);
+          setDefaultBranch(fallback);
+          selectedBranch.current = selected;
+          setBranch(selected);
+          setIndexError(null);
+          setBranchesLoaded(true);
+          if (requested && requested !== selected) {
+            const query = selected && selected !== fallback ? `?branch=${encodeURIComponent(selected)}` : "";
+            router.replace(`/${org}/${repo}/ask${query}`, { scroll: false });
+          }
+        }
+      } catch (error) {
+        if (active) {
+          setIndexError(error instanceof Error ? error.message : String(error));
+          setBranchesLoaded(true);
+        }
+      }
+    }
+    void loadBranches();
+    return () => { active = false; };
+  }, [org, repo, router]);
+
+  const refreshIndexStatus = useCallback(async () => {
+    if (!branch) throw new Error("Select a repository branch before checking its index.");
+    const res = await fetch(`/api/${org}/${repo}/index?branch=${encodeURIComponent(branch)}`);
+    const data = (await res.json().catch(() => ({}))) as IndexState & { error?: string };
+    if (!res.ok) throw new Error(data.error ?? `could not load index status (${res.status})`);
+    if (selectedBranch.current === branch) {
+      setIndex(data);
+      setIndexError(null);
+    }
+    return data;
+  }, [org, repo, branch]);
+
+  useEffect(() => {
+    if (!branchesLoaded || !branch) return;
+    let active = true;
     const poll = async () => {
       try {
-        const res = await fetch(`/api/${org}/${repo}/index`);
+        const res = await fetch(`/api/${org}/${repo}/index?branch=${encodeURIComponent(branch)}`);
         const data = (await res.json().catch(() => ({}))) as IndexState & { error?: string };
         if (!res.ok) throw new Error(data.error ?? `could not load index status (${res.status})`);
         if (active) {
@@ -55,34 +102,54 @@ export default function AskPage() {
       if (shouldPollIndex) void poll();
     }, 2000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [org, repo, shouldPollIndex]);
+  }, [org, repo, branch, branchesLoaded, shouldPollIndex]);
+
+  function selectBranch(nextBranch: string) {
+    if (!nextBranch || nextBranch === branch) return;
+    selectedBranch.current = nextBranch;
+    setBranch(nextBranch);
+    setIndex(null);
+    setIndexError(null);
+    setAnswer(null);
+    const query = nextBranch === defaultBranch ? "" : `?branch=${encodeURIComponent(nextBranch)}`;
+    router.replace(`/${org}/${repo}/ask${query}`, { scroll: false });
+  }
 
   async function rebuildIndex() {
+    const rebuildingBranch = branch;
     setRebuilding(true);
     setIndexError(null);
     try {
-      const res = await fetch(`/api/${org}/${repo}/index`, { method: "POST" });
+      const res = await fetch(`/api/${org}/${repo}/index`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branch }),
+      });
       const data = (await res.json().catch(() => ({}))) as { status?: IndexState["status"]; error?: string };
       if (!res.ok) throw new Error(data.error ?? `could not rebuild index (${res.status})`);
       await refreshIndexStatus();
     } catch (error) {
-      setIndexError(error instanceof Error ? error.message : String(error));
+      if (selectedBranch.current === rebuildingBranch) {
+        setIndexError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setRebuilding(false);
     }
   }
 
   async function ask() {
-    if (!question.trim() || index?.status !== "ready") return;
+    if (busy || !question.trim() || index?.status !== "ready") return;
+    const askedBranch = branch;
     setBusy(true);
     setAnswer(null);
     try {
       const res = await fetch(`/api/${org}/${repo}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, branch }),
       });
       const data = (await res.json()) as QaAnswer & { error?: string; needsReindex?: boolean; status?: IndexState["status"] };
+      if (selectedBranch.current !== askedBranch) return;
       if (data.error) {
         if (data.needsReindex) {
           setIndex((previous) => previous ? { ...previous, status: data.status ?? "stale", needsReindex: true } : previous);
@@ -91,7 +158,9 @@ export default function AskPage() {
       }
       else setAnswer(data);
     } catch (err) {
-      setAnswer({ question, answer: `Request failed: ${err instanceof Error ? err.message : err}`, citations: [], confidence: 0, mode: "heuristic" });
+      if (selectedBranch.current === askedBranch) {
+        setAnswer({ question, answer: `Request failed: ${err instanceof Error ? err.message : err}`, citations: [], confidence: 0, mode: "heuristic" });
+      }
     } finally {
       setBusy(false);
     }
@@ -101,10 +170,18 @@ export default function AskPage() {
     <div className="max-w-3xl">
       <h1 className="text-lg font-semibold mb-1">Ask the codebase</h1>
       <p className="text-[13px] text-[var(--text-dim)] mb-4">
-        Semantic search over the indexed branch. Try: “Where is auth handled and how does it fail?”
+        Semantic search over the selected branch. Try: “Where is auth handled and how does it fail?”
       </p>
 
       <div className="card px-4 py-3 mb-4 flex items-center gap-3 flex-wrap" aria-live="polite">
+        {branchOptions.length > 1 && (
+          <label className="flex items-center gap-2 text-[11px] text-[var(--text-dim)]">
+            <span>Branch</span>
+            <select className="input text-xs" style={{ width: "auto", minWidth: "170px" }} value={branch} onChange={(event) => selectBranch(event.target.value)}>
+              {branchOptions.map((name) => <option key={name} value={name}>{name}{name === defaultBranch ? " (default)" : ""}</option>)}
+            </select>
+          </label>
+        )}
         <div className="flex-1 min-w-[220px]">
           <div className="text-[12px] font-medium">
             {index?.status === "ready" ? "Index is up to date" :
@@ -117,7 +194,7 @@ export default function AskPage() {
             {index?.status === "missing" && !index.currentCommitSha
               ? "Push a commit to this branch before building its index."
               : index?.status === "failed"
-                ? index.failureReason ?? "The last build failed. Retry the index, and check worker logs and provider settings if it fails again."
+                ? `Last build failed. ${index.failureReason ?? "Retry the index, and check worker logs and provider settings if it fails again."}`
                 : index?.status === "stale" && index.providerMatches === false
                   ? "The embedding provider changed. Rebuild this branch's index before asking questions."
                   : index?.status === "stale" && index.indexedCommitSha
@@ -128,6 +205,20 @@ export default function AskPage() {
                         ? "Indexing can take a few minutes. This page will update automatically."
                 : "Questions use only vectors built for the current branch and provider."}
           </div>
+          {index && (
+            <div className="text-[11px] text-[var(--text-dim)] mt-2 flex flex-wrap gap-x-3 gap-y-1">
+              <span>Branch: <span className="mono">{index.branch}</span></span>
+              {index.indexedCommitSha && (
+                <span>Indexed commit: <a className="mono text-[var(--accent)]" href={`/${org}/${repo}/commits/${index.indexedCommitSha}`}>{index.indexedCommitSha.slice(0, 7)}</a></span>
+              )}
+              {index.provider && <span>Provider: {index.provider}</span>}
+              {index.model && <span>Model: {index.model}</span>}
+              {index.dimension !== null && <span>{index.dimension}-dimension vectors</span>}
+              {index.status !== "missing" && index.providerMatches !== undefined && (
+                <span>{index.providerMatches ? "Matches current settings" : "Provider changed"}</span>
+              )}
+            </div>
+          )}
         </div>
         {index?.needsReindex && index.currentCommitSha && index.canRebuild && (
           <button className="btn btn-primary text-xs" onClick={rebuildIndex} disabled={rebuilding}>

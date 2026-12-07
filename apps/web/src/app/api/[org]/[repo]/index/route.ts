@@ -17,6 +17,13 @@ function requestedBranch(value: string | null | undefined, fallback: string): st
   return branch;
 }
 
+function providerLabel(providerKey: string | null | undefined): string | null {
+  if (!providerKey) return null;
+  if (providerKey === "local-hash-v1") return "Local hashing";
+  if (providerKey.startsWith("api-")) return "OpenAI-compatible API";
+  return "Other provider";
+}
+
 export async function GET(req: Request, { params }: RouteParams) {
   const { org, repo } = await params;
   const visible = await findVisibleRepo(org, repo);
@@ -46,6 +53,7 @@ export async function GET(req: Request, { params }: RouteParams) {
     currentCommitSha,
     indexedCommitSha: profile?.commitSha ?? null,
     providerMatches,
+    provider: providerLabel(profile?.providerKey),
     model: profile?.model ?? null,
     dimension: profile?.dimension ?? null,
     failureReason: status === "failed"

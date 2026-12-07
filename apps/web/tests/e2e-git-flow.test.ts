@@ -808,6 +808,11 @@ describe("merge", () => {
 describe("semantic index + Q&A", () => {
   it("indexes pushed code and answers with citations", async () => {
     await waitJobCount("semantic_index", 3); // main + i1-health (+ merge re-index of main)
+    const branchesRes = await sfetch(`/api/acme2/fresh/branches`);
+    const branchList = (await branchesRes.json()) as { branches: string[]; defaultBranch: string };
+    expect(branchesRes.ok).toBe(true);
+    expect(branchList.defaultBranch).toBe("main");
+    expect(branchList.branches).toEqual(expect.arrayContaining(["main", "i1-health"]));
     const emb = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM embeddings`);
     expect((emb.rows[0] as { n: number }).n).toBeGreaterThan(0);
 
@@ -826,11 +831,17 @@ describe("semantic index + Q&A", () => {
       status: string;
       currentCommitSha: string | null;
       indexedCommitSha: string | null;
+      provider: string | null;
+      model: string | null;
+      dimension: number | null;
       canRebuild: boolean;
     };
     expect(statusRes.ok).toBe(true);
     expect(indexStatus.status).toBe("ready");
     expect(indexStatus.currentCommitSha).toBe(indexStatus.indexedCommitSha);
+    expect(indexStatus.provider).toBe("Local hashing");
+    expect(indexStatus.model).toBe("local-hash-v1");
+    expect(indexStatus.dimension).toBe(256);
     expect(indexStatus.canRebuild).toBe(true);
 
     await db.query(`UPDATE embedding_indexes SET status='failed', error='provider response with internal details' WHERE repo_id=(SELECT id FROM repositories WHERE name='fresh') AND branch='i1-health'`);
