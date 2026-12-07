@@ -26,8 +26,8 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
 
   const [diff, commits, ahead] = valid
     ? await Promise.all([
-        diffRevs(gitDir, base, head).catch(() => []),
-        revListCommits(gitDir, `${base}...${head}`, 200).catch(() => []),
+        diffRevs(gitDir, base, head),
+        revListCommits(gitDir, `${base}...${head}`, 200),
         isAncestor(gitDir, base, head),
       ])
     : [[], [], false];

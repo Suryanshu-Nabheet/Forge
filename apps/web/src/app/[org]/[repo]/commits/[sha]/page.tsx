@@ -18,7 +18,7 @@ export default async function CommitPage({ params }: { params: Promise<{ org: st
   if (!commit) return <div className="text-[var(--text-dim)]">commit not found: {sha}</div>;
 
   const [diff, stats] = await Promise.all([
-    diffCommit(gitDir, commit.sha).catch(() => []),
+    diffCommit(gitDir, commit.sha),
     commitStats(gitDir, commit.sha),
   ]);
   const totalAdd = diff.reduce((n, f) => n + f.additions, 0);
@@ -52,7 +52,7 @@ export default async function CommitPage({ params }: { params: Promise<{ org: st
       <div className="space-y-4">
         {diff.length === 0 && (
           <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">
-            No changes (root commit, merge, or diff unavailable).
+            This commit has no file changes.
           </div>
         )}
         {diff.map((f) => (
