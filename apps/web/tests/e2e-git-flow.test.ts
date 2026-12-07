@@ -160,6 +160,8 @@ beforeAll(async () => {
       FORGE_STORAGE_ROOT: DATA,
       FORGE_NEXT_DIST_DIR: NEXT_DIST,
       FORGE_HOOK_TOKEN: HOOK_TOKEN,
+      // Ensure CGI requests without a valid client header cannot inherit this.
+      HTTP_GIT_PROTOCOL: "version=2",
       ANTHROPIC_API_KEY: "",
       FORGE_EMBEDDINGS_URL: "",
     },
@@ -222,7 +224,7 @@ describe("git over HTTP", () => {
     expect(res.ok, responseBody).toBe(true);
 
     freshDir = path.join(work, "fresh");
-    await git(["clone", `${BASE}/git/acme2/fresh.git`, freshDir]);
+    await git(["-c", "protocol.version=2", "clone", `${BASE}/git/acme2/fresh.git`, freshDir]);
     await git(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "init"], { cwd: freshDir });
     await git(["branch", "-M", "main"], { cwd: freshDir });
     await git(["push", `http://ada:${pat}@localhost:${PORT}/git/acme2/fresh.git`, "main"], { cwd: freshDir });
@@ -231,6 +233,56 @@ describe("git over HTTP", () => {
       `SELECT name FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name='fresh')`,
     );
     expect(r.rows).toContainEqual({ name: "main" });
+  });
+
+  it("negotiates protocol v2 for HTTP fetches", async () => {
+    const advertisement = await fetch(
+      `${BASE}/git/acme2/fresh.git/info/refs?service=git-upload-pack`,
+      { headers: { "Git-Protocol": "version=2" } },
+    );
+    expect(advertisement.status).toBe(200);
+    expect(advertisement.headers.get("content-type")).toContain("git-upload-pack-advertisement");
+    expect(await advertisement.text()).toContain("version 2");
+
+    const unsupportedAdvertisement = await fetch(
+      `${BASE}/git/acme2/fresh.git/info/refs?service=git-upload-pack`,
+      { headers: { "Git-Protocol": "version=1" } },
+    );
+    expect(unsupportedAdvertisement.status).toBe(200);
+    expect(await unsupportedAdvertisement.text()).not.toContain("version 2");
+
+    await git(["-c", "protocol.version=2", "fetch", "origin"], { cwd: freshDir });
+    const fetchedMain = await git(["rev-parse", "origin/main"], { cwd: freshDir });
+    expect(fetchedMain.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("denies a Git push made with a read-only personal access token", async () => {
+    const tokenResponse = await sfetch("/api/pats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "read-only-git-flow", scopes: ["repo:read"] }),
+    });
+    expect(tokenResponse.ok).toBe(true);
+    const { token } = (await tokenResponse.json()) as { token: string };
+
+    const pushAdvertisement = await fetch(
+      `${BASE}/git/acme2/fresh.git/info/refs?service=git-receive-pack`,
+      { headers: { Authorization: `Basic ${Buffer.from(`ada:${token}`).toString("base64")}` } },
+    );
+    expect(pushAdvertisement.status).toBe(403);
+    expect(await pushAdvertisement.text()).toContain("missing scope: repo:write");
+
+    const pushRejected = await git([
+      "-c", "credential.helper=", "push",
+      `http://ada:${token}@localhost:${PORT}/git/acme2/fresh.git`,
+      "HEAD:denied-read-only",
+    ], { cwd: freshDir }).then(() => false, () => true);
+    expect(pushRejected).toBe(true);
+
+    const branch = await db.query(
+      `SELECT 1 FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name='fresh') AND name='denied-read-only'`,
+    );
+    expect(branch.rows).toHaveLength(0);
   });
 
   it("creates an intent via the API (number 1 in repo fresh)", async () => {

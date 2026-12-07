@@ -55,7 +55,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Recover branch metadata and queued jobs after process failure during locked post-receive work.
 - [x] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
 - [x] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
-- [ ] Exercise Git smart HTTP protocol-v2 negotiation, fetch behavior, and denied push behavior in integration tests.
+- [x] Exercise Git smart HTTP protocol-v2 negotiation, fetch behavior, and denied push behavior in integration tests.
 - [ ] Return consistent 400 responses for malformed JSON when creating personal access tokens or SSH keys, with route tests.
 - [ ] Authorize release-list API reads for public and read-role users; cover reader access and private-repository denial.
 - [ ] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.

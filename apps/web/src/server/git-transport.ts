@@ -190,6 +190,9 @@ async function pipeCgi(
     GATEWAY_INTERFACE: "CGI/1.1",
     REQUEST_URI: url.pathname + (url.search || ""),
     HTTP_ACCEPT: (req.headers.accept ?? "*/*") as string,
+    // Git carries protocol v2 negotiation in this HTTP header. Only forward
+    // the version we support, and clear any value inherited from the process.
+    HTTP_GIT_PROTOCOL: req.headers["git-protocol"] === "version=2" ? "version=2" : "",
     // Never inherit the merge route's private protected-branch bypass marker.
     FORGE_ALLOW_PROTECTED_BRANCH_PUSH: "",
   };
