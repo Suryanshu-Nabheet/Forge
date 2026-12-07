@@ -52,6 +52,36 @@ interface CgiOutputResponse {
   once(event: "drain", listener: () => void): unknown;
 }
 
+interface CgiResponseState {
+  headersDone: boolean;
+  responseDone: boolean;
+}
+
+interface CgiFinalResponse {
+  destroyed: boolean;
+  writeHead(statusCode: number, headers: Record<string, string>): unknown;
+  end(body?: string): unknown;
+  destroy(): unknown;
+}
+
+interface CgiChildEvents {
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+}
+
+interface CgiDisconnectRequest {
+  on(event: "aborted", listener: () => void): unknown;
+}
+
+interface CgiDisconnectResponse {
+  writableEnded: boolean;
+  on(event: "close", listener: () => void): unknown;
+}
+
+interface CgiKillableChild {
+  kill(signal: "SIGKILL"): unknown;
+}
+
 /** Pause CGI output until the downstream HTTP response can accept more data. */
 export function writeCgiBodyChunk(
   stdout: CgiOutputReader,
@@ -61,6 +91,62 @@ export function writeCgiBodyChunk(
   if (res.write(chunk)) return;
   stdout.pause();
   res.once("drain", () => stdout.resume());
+}
+
+/** End successful CGI responses, or fail them without leaking backend detail. */
+export function finishCgiResponse(
+  res: CgiFinalResponse,
+  state: CgiResponseState,
+  code: number | null,
+): void {
+  if (state.responseDone || res.destroyed) return;
+  state.responseDone = true;
+
+  if (code === 0 && state.headersDone) {
+    res.end();
+    return;
+  }
+
+  if (!state.headersDone) {
+    res.writeHead(502, { "Content-Type": "text/plain" });
+    res.end(code === 0 ? "git backend returned no response" : "git backend failed");
+    return;
+  }
+
+  // Once Git protocol bytes have started, an error status or text body would
+  // corrupt the stream; close the connection instead.
+  res.destroy();
+}
+
+/** Finish only after the child and its stdio streams have closed. */
+export function bindCgiBackendExitHandlers(
+  child: CgiChildEvents,
+  res: CgiFinalResponse,
+  state: CgiResponseState,
+): void {
+  child.on("error", () => finishCgiResponse(res, state, null));
+  child.on("close", (code) => finishCgiResponse(res, state, code));
+}
+
+/** Stop the CGI process once if the HTTP client disconnects mid-request. */
+export function bindCgiClientDisconnectHandlers(
+  req: CgiDisconnectRequest,
+  res: CgiDisconnectResponse,
+  child: CgiKillableChild,
+  onDisconnect: () => void,
+): void {
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    onDisconnect();
+    child.kill("SIGKILL");
+  };
+
+  req.on("aborted", stop);
+  res.on("close", () => {
+    if (!res.writableEnded) stop();
+  });
 }
 
 export interface GitAuthResult {
@@ -229,13 +315,13 @@ async function pipeCgi(
 
   // Parse CGI response: headers then body. First chunk may contain partial headers.
   let headerBuf = Buffer.alloc(0);
-  let headersDone = false;
-  let responseDone = false;
+  const responseState: CgiResponseState = { headersDone: false, responseDone: false };
   let status = 200;
   const responseHeaders: Record<string, string> = {};
 
   child.stdout.on("data", (chunk: Buffer) => {
-    if (headersDone) {
+    if (responseState.responseDone || res.destroyed || res.writableEnded) return;
+    if (responseState.headersDone) {
       writeCgiBodyChunk(child.stdout, res, chunk);
       return;
     }
@@ -258,36 +344,16 @@ async function pipeCgi(
     res.writeHead(status, responseHeaders);
     const body = headerBuf.subarray(sep + 4);
     if (body.length) writeCgiBodyChunk(child.stdout, res, body);
-    headersDone = true;
+    responseState.headersDone = true;
   });
 
-  child.stdout.on("end", () => {
-    if (responseDone || res.destroyed) return;
-    if (!headersDone) {
-      // No headers received — treat as error
-      res.writeHead(502, { "Content-Type": "text/plain" });
-    }
-    responseDone = true;
-    res.end();
+  child.stdout.on("error", () => {
+    child.kill("SIGKILL");
+    finishCgiResponse(res, responseState, null);
   });
 
   child.stderr.on("data", () => {/* log only */});
 
-  child.on("error", (err) => {
-    if (responseDone || res.destroyed) return;
-    responseDone = true;
-    if (!headersDone) {
-      res.writeHead(500, { "Content-Type": "text/plain" });
-      res.end(`git transport error: ${err.message}`);
-      return;
-    }
-    // The CGI response already started; it cannot be replaced with an error
-    // status or an appended text body without corrupting the Git protocol.
-    res.destroy(err);
-  });
-
-  req.on("aborted", () => child.kill("SIGKILL"));
-  res.on("close", () => {
-    if (!res.writableEnded) child.kill("SIGKILL");
-  });
+  bindCgiBackendExitHandlers(child, res, responseState);
+  bindCgiClientDisconnectHandlers(req, res, child, () => { responseState.responseDone = true; });
 }

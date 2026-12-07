@@ -59,7 +59,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Return consistent 400 responses for malformed JSON when creating personal access tokens or SSH keys, with route tests.
 - [x] Authorize release-list API reads for public and read-role users; cover reader access and private-repository denial.
 - [x] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.
-- [ ] Verify Git CGI processes are stopped after client disconnects and report backend failures safely before and after headers.
+- [x] Verify Git CGI processes are stopped after client disconnects and report backend failures safely before and after headers.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
