@@ -267,6 +267,9 @@ describe("authorization perimeter", () => {
   });
 
   it("read role can fetch a private repo but cannot create repos or push", async () => {
+    const anonymousReleases = await fetch(`${BASE}/api/secorg/secret/releases`);
+    expect(anonymousReleases.status).toBe(404);
+
     // Seed the lowest role directly to cover the policy independently of the UI.
     await db.query(
       `INSERT INTO org_members (org_id, user_id, role)
@@ -275,6 +278,10 @@ describe("authorization perimeter", () => {
     );
     const res = await jarFetch(mallory)("/secorg/secret");
     expect(res.status).toBe(200);
+
+    const readableReleases = await jarFetch(mallory)("/api/secorg/secret/releases");
+    expect(readableReleases.status).toBe(200);
+    expect(await readableReleases.json()).toEqual({ releases: [] });
 
     const publishRelease = await jarFetch(mallory)("/api/secorg/secret/releases", {
       method: "POST",

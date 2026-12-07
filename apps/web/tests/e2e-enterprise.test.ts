@@ -1133,7 +1133,12 @@ describe("releases", () => {
     const aud = await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'release.create' AND target_id = 'corp/grep-repo@v1.0.0'`);
     expect((aud.rows[0] as { n: number }).n).toBe(1);
 
-    // Anonymous users can read the releases page (public repo).
+    // Anonymous users can read releases for a public repository.
+    const publicApi = await fetch(`${BASE}/api/corp/grep-repo/releases`);
+    expect(publicApi.status).toBe(200);
+    expect(await publicApi.json()).toMatchObject({ releases: [expect.objectContaining({ tagName: "v1.0.0" })] });
+
+    // Anonymous users can also read the public releases page.
     const anon = await fetch(`${BASE}/corp/grep-repo/releases`);
     expect(anon.ok).toBe(true);
   });

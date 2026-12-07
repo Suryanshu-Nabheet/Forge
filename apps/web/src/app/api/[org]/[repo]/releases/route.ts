@@ -1,12 +1,12 @@
 // GET/POST /api/[org]/[repo]/releases — list and create releases.
 // POST creates the git tag (annotated, on the bare repo) and the release
-// row in one step; write-gated like every repo mutation.
+// row in one step. Reads follow repo visibility; mutations require write access.
 
 import { NextResponse } from "next/server";
 import { and, desc, eq } from "drizzle-orm";
 import { db, releases, activities, recordAudit } from "@forge/db";
 import { createTag, revParse, repoGitDir } from "@forge/git";
-import { requireWritableRepo } from "@/server/authz";
+import { findVisibleRepo, requireWritableRepo } from "@/server/authz";
 import { dispatchWebhookEvent } from "@forge/jobs";
 
 const TAG_NAME_RE = /^v?[0-9A-Za-z._][0-9A-Za-z._-]{0,39}$/;
@@ -24,12 +24,12 @@ function tagGuards(tagName: string): string | null {
 
 export async function GET(_req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
   const { org, repo } = await params;
-  const gate = await requireWritableRepo(org, repo);
-  if (!gate.ok) return gate.response;
+  const visible = await findVisibleRepo(org, repo);
+  if (!visible) return NextResponse.json({ error: "repo not found" }, { status: 404 });
   const rows = await db
     .select()
     .from(releases)
-    .where(eq(releases.repoId, gate.repo.repoId))
+    .where(eq(releases.repoId, visible.repoId))
     .orderBy(desc(releases.id))
     .limit(50);
   return NextResponse.json({ releases: rows });

@@ -57,7 +57,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
 - [x] Exercise Git smart HTTP protocol-v2 negotiation, fetch behavior, and denied push behavior in integration tests.
 - [ ] Return consistent 400 responses for malformed JSON when creating personal access tokens or SSH keys, with route tests.
-- [ ] Authorize release-list API reads for public and read-role users; cover reader access and private-repository denial.
+- [x] Authorize release-list API reads for public and read-role users; cover reader access and private-repository denial.
 - [ ] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.
 - [ ] Verify Git CGI processes are stopped after client disconnects and report backend failures safely before and after headers.
 
