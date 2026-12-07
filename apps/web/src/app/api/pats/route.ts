@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { db, personalAccessTokens, createPat, revokePat, recordAudit } from "@forge/db";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { requireUser, unauthorized } from "@/server/session";
+import { readJsonObject } from "@/server/request-json";
 
 export async function GET() {
   const user = await requireUser();
@@ -27,7 +28,15 @@ export async function GET() {
 export async function POST(req: Request) {
   const user = await requireUser();
   if (!user) return unauthorized();
-  const body = (await req.json()) as { name?: string; scopes?: string[] };
+  const parsed = await readJsonObject(req);
+  if (!parsed.ok) {
+    const message = parsed.status === 413 ? "request body too large" : "invalid JSON request body";
+    return NextResponse.json({ error: message }, { status: parsed.status });
+  }
+  const body = parsed.payload;
+  if (body.name !== undefined && typeof body.name !== "string") {
+    return NextResponse.json({ error: "name must be a string" }, { status: 400 });
+  }
   const name = (body.name ?? "").trim();
   if (!name) return NextResponse.json({ error: "name required" }, { status: 400 });
   const scopes = Array.isArray(body.scopes) && body.scopes.length > 0

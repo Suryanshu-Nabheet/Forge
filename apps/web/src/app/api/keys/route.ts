@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { listSshKeys, addSshKey, deleteSshKey, recordAudit } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
+import { readJsonObject } from "@/server/request-json";
 
 export async function GET() {
   const user = await requireUser();
@@ -14,14 +15,26 @@ export async function GET() {
 export async function POST(req: Request) {
   const user = await requireUser();
   if (!user) return unauthorized();
-  const body = (await req.json()) as { title?: string; publicKey?: string };
-  const key = (body.publicKey ?? "").trim();
+  const parsed = await readJsonObject(req);
+  if (!parsed.ok) {
+    const message = parsed.status === 413 ? "request body too large" : "invalid JSON request body";
+    return NextResponse.json({ error: message }, { status: parsed.status });
+  }
+  const body = parsed.payload;
+  if (body.title != null && typeof body.title !== "string") {
+    return NextResponse.json({ error: "title must be a string" }, { status: 400 });
+  }
+  if (body.publicKey != null && typeof body.publicKey !== "string") {
+    return NextResponse.json({ error: "publicKey must be a string" }, { status: 400 });
+  }
+  const key = typeof body.publicKey === "string" ? body.publicKey.trim() : "";
   if (!key) return NextResponse.json({ error: "publicKey required" }, { status: 400 });
   if (!/^(ssh-(rsa|ed25519)|ecdsa-[a-z0-9-]+) [A-Za-z0-9+/]+=*( .*)?$/.test(key)) {
     return NextResponse.json({ error: "not a valid SSH public key" }, { status: 400 });
   }
-  await addSshKey(user.id, body.title?.trim() || "untitled", key);
-  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "ssh_key.add", targetType: "ssh_key", data: { title: body.title ?? "untitled" } });
+  const title = typeof body.title === "string" ? body.title.trim() : "untitled";
+  await addSshKey(user.id, title, key);
+  await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "ssh_key.add", targetType: "ssh_key", data: { title } });
   return NextResponse.json({ ok: true });
 }
 

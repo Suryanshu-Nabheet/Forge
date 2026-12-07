@@ -1,15 +1,15 @@
-const MAX_AUTH_BODY_BYTES = 16 * 1024;
+const MAX_JSON_BODY_BYTES = 16 * 1024;
 
-export type AuthPayloadResult =
+export type JsonObjectResult =
   | { ok: true; payload: Record<string, unknown> }
   | { ok: false; status: 400 | 413 };
 
-/** Read a small JSON auth payload without buffering an unbounded request body. */
-export async function readAuthPayload(request: Request): Promise<AuthPayloadResult> {
+/** Read a small JSON request object without buffering an unbounded body. */
+export async function readJsonObject(request: Request): Promise<JsonObjectResult> {
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     if (!/^\d+$/.test(contentLength)) return { ok: false, status: 400 };
-    if (Number(contentLength) > MAX_AUTH_BODY_BYTES) return { ok: false, status: 413 };
+    if (Number(contentLength) > MAX_JSON_BODY_BYTES) return { ok: false, status: 413 };
   }
 
   if (!request.body) return { ok: false, status: 400 };
@@ -22,7 +22,7 @@ export async function readAuthPayload(request: Request): Promise<AuthPayloadResu
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_AUTH_BODY_BYTES) {
+      if (size > MAX_JSON_BODY_BYTES) {
         await reader.cancel().catch(() => {});
         return { ok: false, status: 413 };
       }
@@ -36,7 +36,7 @@ export async function readAuthPayload(request: Request): Promise<AuthPayloadResu
   let offset = 0;
   for (const chunk of chunks) {
     bytes.set(chunk, offset);
-    offset += chunk.byteLength;
+    offset += chunk.length;
   }
 
   try {

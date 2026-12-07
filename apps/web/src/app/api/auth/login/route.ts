@@ -14,12 +14,12 @@ import {
 } from "@forge/db";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { db, users } from "@forge/db";
-import { readAuthPayload } from "@/server/auth-input";
+import { readJsonObject } from "@/server/request-json";
 import { sessionCookieOptions } from "@/server/session-cookie";
 import { clientIpFromRequest } from "@/server/client-ip";
 
 export async function POST(req: Request) {
-  const parsed = await readAuthPayload(req);
+  const parsed = await readJsonObject(req);
   if (!parsed.ok) {
     const message = parsed.status === 413 ? "request body too large" : "invalid JSON request body";
     return NextResponse.json({ error: message }, { status: parsed.status });

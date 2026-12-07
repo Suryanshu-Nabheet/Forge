@@ -217,6 +217,27 @@ describe("auth flows", () => {
     expect((await sql("select id from users where email='long-password@test.dev'")).length).toBe(0);
   });
 
+  it("returns structured client errors for malformed PAT and SSH key payloads", async () => {
+    const malformedPat = await f()("/api/pats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{",
+    });
+    expect(malformedPat.status).toBe(400);
+    expect(await malformedPat.json()).toEqual({ error: "invalid JSON request body" });
+
+    const malformedKey = await f()("/api/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{",
+    });
+    expect(malformedKey.status).toBe(400);
+    expect(await malformedKey.json()).toEqual({ error: "invalid JSON request body" });
+
+    expect(((await (await f()("/api/pats")).json()) as { pats: unknown[] }).pats).toEqual([]);
+    expect(((await (await f()("/api/keys")).json()) as { keys: unknown[] }).keys).toEqual([]);
+  });
+
   it("session scopes keys and PATs to the user", async () => {
     const keysRes = await f()("/api/keys");
     const keys = (await keysRes.json()) as { keys: unknown[] };
