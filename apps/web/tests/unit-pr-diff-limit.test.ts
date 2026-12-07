@@ -87,6 +87,10 @@ describe("pull request diff limits", () => {
     const html = renderToStaticMarkup(await PrPage({ params: Promise.resolve({ org: "acme", repo: "widget", number: "4" }) }));
     expect(html).toContain("Diff is too large to display.");
     expect(html).toContain("diff exceeds display limits");
+    expect(html).toContain("The autonomous reviewer uses the same limits and could not process this pull request.");
+    expect(html).toContain(`git diff --stat ${"a".repeat(40)}...${"b".repeat(40)}`);
+    expect(html).toContain(`git diff ${"a".repeat(40)}...${"b".repeat(40)}`);
+    expect(html).toContain("Split the change into smaller pull requests to run an in-app review.");
     expect(html).not.toContain("No file changes.");
     expect(html).not.toContain("0+ 0−");
   });

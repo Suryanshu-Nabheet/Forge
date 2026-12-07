@@ -88,7 +88,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
 - [x] Expose each branch index's indexed commit, provider, safe failure guidance, and retry state to repository readers.
 - [x] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
-- [ ] Show actionable local-inspection guidance when an AI review cannot process a change because its diff exceeds the shared limits.
+- [x] Show oversized pull-request guidance with exact local Git diff commands when shared limits prevent an autonomous review.
 
 ## Reliability, Performance & Test Coverage
 

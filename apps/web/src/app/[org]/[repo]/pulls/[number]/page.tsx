@@ -41,6 +41,9 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
   ]);
   const diff = diffResult.files;
   const diffTooLargeReason = diffResult.tooLargeReason;
+  const localInspection = pr.baseSha && pr.headSha && /^[0-9a-f]{40}$/i.test(pr.baseSha) && /^[0-9a-f]{40}$/i.test(pr.headSha)
+    ? { baseSha: pr.baseSha, headSha: pr.headSha }
+    : undefined;
   // Conflict badge: base←head merges cleanly? (Only meaningful while open.)
   const mergeable = pr.status === "open" && pr.baseSha && pr.headSha
     ? await isMergeable(gitDir, pr.baseSha, pr.headSha)
@@ -159,7 +162,7 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
 
       {/* Diff */}
       <div className="space-y-4">
-        {diffTooLargeReason && <DiffLimitNotice reason={diffTooLargeReason} />}
+        {diffTooLargeReason && <DiffLimitNotice reason={diffTooLargeReason} localInspection={localInspection} />}
         {!diffTooLargeReason && diff.length === 0 && <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">No file changes.</div>}
         {diff.map((f) => (
           <DiffFileCard key={f.path} file={f} comments={aiComments.concat(humanComments)} org={org} repo={repo} number={pr.number} />
