@@ -1337,10 +1337,48 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto("/" + org);
     const organizationSearch = page.getByRole("searchbox", { name: "Search repositories" });
+    const organizationQuery = "Global repository search fixture";
+    await organizationSearch.fill(organizationQuery);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.locator(".org-repository-row")).toHaveCount(30);
+    const organizationFirstPage = new URL(page.url());
+    expect(organizationFirstPage.searchParams.get("q")).toBe(organizationQuery);
+    expect(organizationFirstPage.searchParams.has("cursor")).toBe(false);
+    await page.getByRole("link", { name: "Older repositories" }).click();
+    await expect(page.locator(".org-repository-row")).toHaveCount(1);
+    await expect(page.getByRole("searchbox", { name: "Search repositories" })).toHaveValue(organizationQuery);
+    const organizationOlderPage = new URL(page.url());
+    expect(organizationOlderPage.searchParams.get("q")).toBe(organizationQuery);
+    expect(organizationOlderPage.searchParams.get("direction")).toBe("older");
+    expect(organizationOlderPage.searchParams.has("cursor")).toBe(true);
+    await expectClientHistoryNavigation(page, "back", async () => {
+      const url = new URL(page.url());
+      expect(url.searchParams.get("q")).toBe(organizationQuery);
+      expect(url.searchParams.has("cursor")).toBe(false);
+      await expect(page.locator(".org-repository-row")).toHaveCount(30);
+    });
+    await expectClientHistoryNavigation(page, "forward", async () => {
+      const url = new URL(page.url());
+      expect(url.searchParams.get("q")).toBe(organizationQuery);
+      expect(url.searchParams.has("cursor")).toBe(true);
+      await expect(page.locator(".org-repository-row")).toHaveCount(1);
+    });
+    await page.getByRole("link", { name: "Newer repositories" }).click();
+    await expect(page.locator(".org-repository-row")).toHaveCount(30);
+
     await organizationSearch.fill("Browser coverage repository");
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.locator(".org-repository-row")).toHaveCount(1);
     await expect(page.locator(".org-repository-row")).toContainText(repo);
+
+    await organizationSearch.fill("no-organization-match");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "No repositories match this search" })).toBeVisible();
+    await expect(page.getByText("Try a different repository name or description.")).toBeVisible();
+    await page.locator(".org-repository-toolbar").getByRole("link", { name: "Clear repository search" }).click();
+    await expect(page).toHaveURL(new RegExp(`/${org}$`));
+    await expect(page.getByRole("searchbox", { name: "Search repositories" })).toHaveValue("");
+    await expect(page.locator(".org-repository-row")).toHaveCount(30);
 
     await page.goto("/search");
     const searchSubmit = page.getByRole("button", { name: "Search", exact: true });
