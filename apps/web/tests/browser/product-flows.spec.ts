@@ -774,6 +774,32 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText("v0.1.0", { exact: true })).toBeVisible();
     await expect(page.getByText("Corrected release notes after retry.", { exact: true })).toBeVisible();
     await expect(page.getByText("pre-release", { exact: true })).toBeVisible();
+
+    await page.goto(`/${org}`);
+    const reviewerRole = page.getByLabel(`Role for @${reviewer.handle}`);
+    await reviewerRole.selectOption("read");
+    await expect(reviewerRole).toHaveValue("read");
+
+    await reviewerPage.goto(`/${org}/${repo}/releases/new`);
+    await reviewerPage.getByLabel("Tag").fill("v0.2.0");
+    await reviewerPage.getByLabel("Target (branch or sha, default: main)").fill("main");
+    await reviewerPage.getByLabel("Release title").fill("Read-only release attempt");
+    await reviewerPage.getByLabel("Notes (Markdown)").fill("These notes must remain after permission is denied.");
+    await reviewerPage.getByRole("checkbox", { name: "pre-release" }).check();
+    const deniedRelease = reviewerPage.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/releases`),
+    );
+    await reviewerPage.getByRole("button", { name: "Publish release" }).click();
+    const denied = await deniedRelease;
+    expect(denied.status()).toBe(403);
+    expect(await denied.json()).toEqual({ error: "no write access to this org" });
+    await expect(reviewerPage).toHaveURL(new RegExp(`/${org}/${repo}/releases/new$`));
+    await expect(reviewerPage.locator(".new-release-error")).toHaveText("no write access to this org");
+    await expect(reviewerPage.getByLabel("Tag")).toHaveValue("v0.2.0");
+    await expect(reviewerPage.getByLabel("Target (branch or sha, default: main)")).toHaveValue("main");
+    await expect(reviewerPage.getByLabel("Release title")).toHaveValue("Read-only release attempt");
+    await expect(reviewerPage.getByLabel("Notes (Markdown)")).toHaveValue("These notes must remain after permission is denied.");
+    await expect(reviewerPage.getByRole("checkbox", { name: "pre-release" })).toBeChecked();
   });
 
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {

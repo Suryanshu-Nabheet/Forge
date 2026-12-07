@@ -276,6 +276,21 @@ describe("authorization perimeter", () => {
     const res = await jarFetch(mallory)("/secorg/secret");
     expect(res.status).toBe(200);
 
+    const publishRelease = await jarFetch(mallory)("/api/secorg/secret/releases", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName: "v1.0.0", name: "Unauthorized release" }),
+    });
+    expect(publishRelease.status).toBe(403);
+    expect(await publishRelease.json()).toEqual({ error: "no write access to this org" });
+    const releaseCount = await db.query(
+      `SELECT count(*)::int AS n FROM releases r
+       JOIN repositories p ON p.id = r.repo_id
+       JOIN organizations o ON o.id = p.org_id
+       WHERE o.slug = 'secorg' AND p.name = 'secret'`,
+    );
+    expect((releaseCount.rows[0] as { n: number }).n).toBe(0);
+
     const create = await jarFetch(mallory)("/api/repos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

@@ -34,7 +34,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Add retry and empty states when code Q&A cannot load repository branches or the selected branch disappears.
 - [x] Announce issue, pull-request, and release submission failures while preserving form values; cover correction and retry.
 - [x] Render pull-request descriptions as Markdown on the detail page and verify formatting in the browser.
-- [ ] Add a browser flow for publishing a release and verifying its tag target, notes, prerelease state, and permission denial.
+- [x] Add a browser flow for publishing a release and verifying its tag target, notes, prerelease state, and permission denial.
 - [ ] Cover a release retry after the tag was created but the browser lost the response, and keep the result clear without duplicating the release.
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 

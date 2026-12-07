@@ -1080,15 +1080,17 @@ describe("releases", () => {
     const res = await sfetch(`/api/corp/grep-repo/releases`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tagName: "v1.0.0", name: "Version 1.0", notes: "## Changes\n- first **stable** release", prerelease: false }),
+      body: JSON.stringify({ tagName: "v1.0.0", targetRef: "main", name: "Version 1.0", notes: "## Changes\n- first **stable** release", prerelease: false }),
     });
     const body = (await res.json()) as { ok?: boolean; tagName?: string; error?: string };
     expect(res.ok).toBe(true);
     expect(body.tagName).toBe("v1.0.0");
 
-    // Tag exists in git on the default branch head.
-    const tagSha = (await git(["--git-dir", path.join(DATA, "repos", "corp", "grep-repo.git"), "rev-parse", "v1.0.0"])).stdout.trim();
+    // Tag exists in git and resolves to the selected target branch tip.
+    const tagSha = (await git(["--git-dir", path.join(DATA, "repos", "corp", "grep-repo.git"), "rev-parse", "v1.0.0^{commit}"])).stdout.trim();
     expect(tagSha).toMatch(/^[0-9a-f]{40}$/);
+    const targetSha = (await git(["--git-dir", path.join(DATA, "repos", "corp", "grep-repo.git"), "rev-parse", "refs/heads/main"])).stdout.trim();
+    expect(tagSha).toBe(targetSha);
 
     // Duplicate release rejected.
     const dupe = await sfetch(`/api/corp/grep-repo/releases`, {
