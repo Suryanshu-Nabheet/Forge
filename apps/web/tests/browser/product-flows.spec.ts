@@ -291,7 +291,43 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" }).locator(".file-tree-commit"))
       .toHaveText("Seed browser search content");
 
+    const settingsLoadCounts = { keys: 0, pats: 0, twoFactor: 0 };
+    let failInitialKeysLoad = true;
+    await page.route("**/api/keys", async (route) => {
+      if (route.request().method() === "GET") {
+        settingsLoadCounts.keys += 1;
+        if (failInitialKeysLoad) {
+          failInitialKeysLoad = false;
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "key service temporarily unavailable" }) });
+          return;
+        }
+      }
+      await route.continue();
+    });
+    await page.route("**/api/pats", async (route) => {
+      if (route.request().method() === "GET") settingsLoadCounts.pats += 1;
+      await route.continue();
+    });
+    await page.route("**/api/2fa", async (route) => {
+      if (route.request().method() === "GET") settingsLoadCounts.twoFactor += 1;
+      await route.continue();
+    });
     await page.goto("/settings");
+    await expect(page.locator("p[role=alert]")).toHaveText("Could not load account settings (503).");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "SSH keys" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Personal access tokens" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Two-factor authentication" })).toHaveCount(0);
+    expect(settingsLoadCounts).toEqual({ keys: 1, pats: 1, twoFactor: 1 });
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("heading", { name: "Two-factor authentication" })).toBeVisible();
+    await expect(page.getByText("No SSH keys added")).toBeVisible();
+    await expect(page.getByText("browser-git-seed", { exact: true })).toBeVisible();
+    await expect(page.getByText("Not enabled", { exact: true })).toBeVisible();
+    expect(settingsLoadCounts).toEqual({ keys: 2, pats: 2, twoFactor: 2 });
+    await page.unroute("**/api/keys");
+    await page.unroute("**/api/pats");
+    await page.unroute("**/api/2fa");
     await captureResponsiveUi(page, "account-settings");
     await page.getByRole("button", { name: "Enable 2FA" }).click();
     const twoFactorSection = page.getByRole("heading", { name: "Two-factor authentication" }).locator("xpath=../../..");

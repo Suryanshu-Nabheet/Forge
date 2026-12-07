@@ -49,7 +49,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
 - [x] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
 - [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
-- [ ] Exercise partial initial account-settings API failures and verify retry loads a consistent set of keys, tokens, and two-factor state.
+- [x] Exercise a partial account-settings load failure and verify retry refetches keys, tokens, and two-factor state together in Chromium.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
