@@ -21,6 +21,7 @@ export default function NewReleasePage() {
     if (!tagName.trim() || busy) return;
     setBusy(true);
     setError(null);
+    let navigationStarted = false;
     try {
       const res = await fetch(`/api/${orgSlug}/${repoName}/releases`, {
         method: "POST",
@@ -35,14 +36,21 @@ export default function NewReleasePage() {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `Could not publish release (${res.status}).`);
-      router.push(`/${orgSlug}/${repoName}/releases`);
-      router.refresh();
+      navigationStarted = true;
+      const releasePath = `/${orgSlug}/${repoName}/releases`;
+      router.push(releasePath);
+      // A stale RSC refresh can cancel the client navigation after a replayed
+      // release succeeds. Recover with a document navigation if the URL did
+      // not move after the client transition has had time to settle.
+      window.setTimeout(() => {
+        if (window.location.pathname !== releasePath) window.location.assign(releasePath);
+      }, 2_000);
     } catch (e) {
       setError(e instanceof TypeError
         ? "Could not publish this release. Check your connection and try again."
         : e instanceof Error ? e.message : "Could not publish this release. Check your connection and try again.");
     } finally {
-      setBusy(false);
+      if (!navigationStarted) setBusy(false);
     }
   }
 

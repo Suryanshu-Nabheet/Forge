@@ -133,19 +133,40 @@ export function RepoTabs({ org, repo, openCounts }: {
     setAnnouncement(`Open pull request count is now ${nextCount}.`);
   }, [pathname]);
   useEffect(() => {
-    let lastRefresh = 0;
+    let wasHidden = document.visibilityState === "hidden";
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelRefresh = () => {
+      if (!refreshTimer) return;
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    };
     const refreshWhenVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      const now = Date.now();
-      if (now - lastRefresh < 1000) return;
-      lastRefresh = now;
-      router.refresh();
+      if (document.visibilityState === "hidden") {
+        wasHidden = true;
+        cancelRefresh();
+        return;
+      }
+      if (!wasHidden) return;
+      wasHidden = false;
+      // Defer revalidation until the user has a chance to continue a pending
+      // client navigation. Cancel it on a route change or direct interaction.
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (document.visibilityState === "visible") router.refresh();
+      }, 250);
     };
     document.addEventListener("visibilitychange", refreshWhenVisible);
+    document.addEventListener("pointerdown", cancelRefresh);
+    document.addEventListener("keydown", cancelRefresh);
+    document.addEventListener("submit", cancelRefresh);
     return () => {
+      cancelRefresh();
       document.removeEventListener("visibilitychange", refreshWhenVisible);
+      document.removeEventListener("pointerdown", cancelRefresh);
+      document.removeEventListener("keydown", cancelRefresh);
+      document.removeEventListener("submit", cancelRefresh);
     };
-  }, [router]);
+  }, [pathname, router]);
   const base = "/" + org + "/" + repo;
   return (
     <nav aria-label="Repository navigation" className="repo-tabs" data-issue-count={counts.issues} data-pull-request-count={counts.pullRequests}>

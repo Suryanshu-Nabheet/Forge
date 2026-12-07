@@ -49,6 +49,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Render pull-request descriptions as Markdown on the detail page and verify formatting in the browser.
 - [x] Add a browser flow for publishing a release and verifying its tag target, notes, prerelease state, and permission denial.
 - [x] Cover a release retry after the tag was created but the browser lost the response, and keep the result clear without duplicating the release.
+- [x] Keep release publishing navigation reliable after normal success and a successful retry when the response was lost; verify the browser route and release list.
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
