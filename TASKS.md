@@ -29,7 +29,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
 - [x] Let code Q&A select a branch and bind status, rebuild, and answers to that branch; cover a non-default branch.
-- [ ] Add retry and empty states when code Q&A cannot load repository branches or the selected branch disappears.
+- [x] Add retry and empty states when code Q&A cannot load repository branches or the selected branch disappears.
 - [ ] Announce issue, pull-request, and release submission failures while preserving form values; cover correction and retry.
 - [ ] Add a browser flow for publishing a release and verifying its tag target, notes, prerelease state, and permission denial.
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.

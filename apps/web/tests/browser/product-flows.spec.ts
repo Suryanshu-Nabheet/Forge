@@ -289,6 +289,7 @@ test.describe("Forge browser product flows", () => {
     }, { timeout: 60_000, intervals: [500, 1000, 2000] }).toBe("ready");
 
     await verifySemanticIndexRecovery(page);
+    await verifySemanticBranchLoadRecovery(page);
 
     await page.goto("/search");
     await captureResponsiveUi(page, "search");
@@ -1270,6 +1271,58 @@ async function verifySemanticIndexRecovery(page: Page): Promise<void> {
     await page.unroute(branchesEndpoint, branchesRoute);
     await page.unroute(indexEndpoint, handleIndexRequest);
     await page.unroute(askEndpoint, handleAskRequest);
+  }
+}
+
+async function verifySemanticBranchLoadRecovery(page: Page): Promise<void> {
+  const branchesEndpoint = `**/api/${org}/${repo}/branches`;
+  let requests = 0;
+  const handleBranchesRequest = async (route: Route) => {
+    requests++;
+    if (requests === 1 || requests === 5) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "branch service is temporarily unavailable" }),
+      });
+      return;
+    }
+    const branches = requests === 2
+      ? []
+      : requests === 4
+        ? ["main", "feature/gone"]
+        : ["main"];
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ branches, defaultBranch: "main" }),
+    });
+  };
+
+  await page.route(branchesEndpoint, handleBranchesRequest);
+  try {
+    await page.goto(`/${org}/${repo}/ask`);
+    await expect(page.getByText("Branch list unavailable")).toBeVisible();
+    await expect(page.getByRole("alert").getByText("branch service is temporarily unavailable")).toBeVisible();
+    await page.getByRole("button", { name: "Retry branch list" }).click();
+    await expect(page.getByText("No branches yet")).toBeVisible();
+    await expect(page.getByRole("status").getByText("This repository has no branches to index yet.")).toBeVisible();
+    await page.getByRole("button", { name: "Reload branches" }).click();
+    await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 10_000 });
+    expect(requests).toBe(3);
+
+    await page.goto(`/${org}/${repo}/ask?branch=feature%2Fgone`);
+    await expect(page.getByText("Branch list unavailable")).toBeVisible();
+    await expect(page.getByRole("alert").getByText("branch service is temporarily unavailable")).toBeVisible();
+    await expect(page.getByLabel("Branch")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Ask", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: "Retry branch list" }).click();
+    await expect(page.getByRole("status").getByText(/Branch “feature\/gone” is no longer available/)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/ask$`));
+    await expect(page.getByText("Index is up to date")).toBeVisible();
+    expect(requests).toBe(6);
+  } finally {
+    await page.unroute(branchesEndpoint, handleBranchesRequest);
   }
 }
 

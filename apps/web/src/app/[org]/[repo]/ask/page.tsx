@@ -27,47 +27,70 @@ export default function AskPage() {
   const [branch, setBranch] = useState("");
   const selectedBranch = useRef("");
   const [branchesLoaded, setBranchesLoaded] = useState(false);
+  const [branchesLoading, setBranchesLoading] = useState(true);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
+  const [branchNotice, setBranchNotice] = useState<string | null>(null);
+  const branchLoadRequest = useRef(0);
+  const missingBranchRefresh = useRef<string | null>(null);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<QaAnswer | null>(null);
   const [busy, setBusy] = useState(false);
   const [index, setIndex] = useState<IndexState | null>(null);
   const [indexError, setIndexError] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
-  const shouldPollIndex = !branchesLoaded || index === null || index.status === "queued" || index.status === "indexing";
+  const shouldPollIndex = !branchesLoaded || branchesLoading || index === null || index.status === "queued" || index.status === "indexing";
+
+  const loadBranches = useCallback(async (preferredBranch?: string, fromMissingBranch = false) => {
+    const requestId = ++branchLoadRequest.current;
+    if (!fromMissingBranch) missingBranchRefresh.current = null;
+    setBranchesLoading(true);
+    setBranchesError(null);
+    setBranchNotice(null);
+    try {
+      const res = await fetch(`/api/${org}/${repo}/branches`, { cache: "no-store" });
+      const data = (await res.json().catch(() => ({}))) as { branches?: unknown; defaultBranch?: string; error?: string };
+      if (!res.ok || !Array.isArray(data.branches)) throw new Error(data.error ?? `could not load repository branches (${res.status})`);
+      const names = data.branches.filter((name): name is string => typeof name === "string");
+      const requestedDefault = typeof data.defaultBranch === "string" ? data.defaultBranch : "";
+      const fallback = names.includes(requestedDefault) ? requestedDefault : names[0] ?? "";
+      const requested = preferredBranch ?? new URLSearchParams(window.location.search).get("branch");
+      const selected = requested && names.includes(requested) ? requested : fallback;
+      if (requestId !== branchLoadRequest.current) return;
+
+      const previousBranch = selectedBranch.current;
+      setBranchOptions(names);
+      setDefaultBranch(fallback);
+      selectedBranch.current = selected;
+      setBranch(selected);
+      setBranchesLoaded(true);
+      setIndexError(null);
+      if (previousBranch !== selected) {
+        setIndex(null);
+        setAnswer(null);
+      }
+      if (selected !== requested) missingBranchRefresh.current = null;
+      if (requested && requested !== selected) {
+        const query = selected && selected !== fallback ? `?branch=${encodeURIComponent(selected)}` : "";
+        const notice = selected
+          ? `Branch “${requested}” is no longer available. Switched to “${selected}”.`
+          : `Branch “${requested}” is no longer available. This repository has no branches.`;
+        setBranchNotice(notice);
+        router.replace(`/${org}/${repo}/ask${query}`, { scroll: false });
+      }
+    } catch (error) {
+      if (requestId === branchLoadRequest.current) {
+        setBranchesError(error instanceof Error ? error.message : String(error));
+        setBranchesLoaded(true);
+      }
+    } finally {
+      if (requestId === branchLoadRequest.current) setBranchesLoading(false);
+    }
+  }, [org, repo, router]);
 
   useEffect(() => {
-    let active = true;
-    async function loadBranches() {
-      try {
-        const res = await fetch(`/api/${org}/${repo}/branches`);
-        const data = (await res.json().catch(() => ({}))) as { branches?: unknown; defaultBranch?: string; error?: string };
-        if (!res.ok || !Array.isArray(data.branches)) throw new Error(data.error ?? `could not load repository branches (${res.status})`);
-        const names = data.branches.filter((name): name is string => typeof name === "string");
-        const fallback = data.defaultBranch ?? names[0] ?? "";
-        const requested = new URLSearchParams(window.location.search).get("branch");
-        const selected = requested && names.includes(requested) ? requested : fallback;
-        if (active) {
-          setBranchOptions(names);
-          setDefaultBranch(fallback);
-          selectedBranch.current = selected;
-          setBranch(selected);
-          setIndexError(null);
-          setBranchesLoaded(true);
-          if (requested && requested !== selected) {
-            const query = selected && selected !== fallback ? `?branch=${encodeURIComponent(selected)}` : "";
-            router.replace(`/${org}/${repo}/ask${query}`, { scroll: false });
-          }
-        }
-      } catch (error) {
-        if (active) {
-          setIndexError(error instanceof Error ? error.message : String(error));
-          setBranchesLoaded(true);
-        }
-      }
-    }
     void loadBranches();
-    return () => { active = false; };
-  }, [org, repo, router]);
+    return () => { branchLoadRequest.current += 1; };
+  }, [loadBranches]);
 
   const refreshIndexStatus = useCallback(async () => {
     if (!branch) throw new Error("Select a repository branch before checking its index.");
@@ -82,19 +105,23 @@ export default function AskPage() {
   }, [org, repo, branch]);
 
   useEffect(() => {
-    if (!branchesLoaded || !branch) return;
+    if (!branchesLoaded || branchesLoading || !branch) return;
     let active = true;
     const poll = async () => {
       try {
         const res = await fetch(`/api/${org}/${repo}/index?branch=${encodeURIComponent(branch)}`);
         const data = (await res.json().catch(() => ({}))) as IndexState & { error?: string };
         if (!res.ok) throw new Error(data.error ?? `could not load index status (${res.status})`);
-        if (active) {
+        if (active && selectedBranch.current === branch) {
           setIndex(data);
           setIndexError(null);
+          if (data.status === "missing" && !data.currentCommitSha && missingBranchRefresh.current !== branch) {
+            missingBranchRefresh.current = branch;
+            void loadBranches(branch, true);
+          }
         }
       } catch (error) {
-        if (active) setIndexError(error instanceof Error ? error.message : String(error));
+        if (active && selectedBranch.current === branch) setIndexError(error instanceof Error ? error.message : String(error));
       }
     };
     void poll();
@@ -102,11 +129,12 @@ export default function AskPage() {
       if (shouldPollIndex) void poll();
     }, 2000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [org, repo, branch, branchesLoaded, shouldPollIndex]);
+  }, [org, repo, branch, branchesLoaded, branchesLoading, shouldPollIndex, loadBranches]);
 
   function selectBranch(nextBranch: string) {
     if (!nextBranch || nextBranch === branch) return;
     selectedBranch.current = nextBranch;
+    missingBranchRefresh.current = null;
     setBranch(nextBranch);
     setIndex(null);
     setIndexError(null);
@@ -177,21 +205,29 @@ export default function AskPage() {
         {branchOptions.length > 1 && (
           <label className="flex items-center gap-2 text-[11px] text-[var(--text-dim)]">
             <span>Branch</span>
-            <select className="input text-xs" style={{ width: "auto", minWidth: "170px" }} value={branch} onChange={(event) => selectBranch(event.target.value)}>
+            <select className="input text-xs" style={{ width: "auto", minWidth: "170px" }} value={branch} disabled={branchesLoading || Boolean(branchesError)} onChange={(event) => selectBranch(event.target.value)}>
               {branchOptions.map((name) => <option key={name} value={name}>{name}{name === defaultBranch ? " (default)" : ""}</option>)}
             </select>
           </label>
         )}
         <div className="flex-1 min-w-[220px]">
           <div className="text-[12px] font-medium">
-            {index?.status === "ready" ? "Index is up to date" :
+            {branchesLoading || !branchesLoaded ? "Loading repository branches…" :
+              branchesError ? "Branch list unavailable" :
+              !branch && branchOptions.length === 0 ? "No branches yet" :
+              !branch ? "Select a branch" :
+              index?.status === "ready" ? "Index is up to date" :
               index?.status === "queued" || index?.status === "indexing" ? "Indexing this branch…" :
               index?.status === "failed" ? "Index rebuild failed" :
               index?.status === "stale" ? "Index needs rebuilding" :
               index?.status === "missing" ? "No current index" : "Checking index status…"}
           </div>
           <div className="text-[11px] text-[var(--text-dim)] mt-0.5">
-            {index?.status === "missing" && !index.currentCommitSha
+            {branchesError
+              ? "Retry loading branches before checking index status or asking questions."
+              : branchesLoaded && !branch && branchOptions.length === 0
+                ? "Push a commit to create the first branch, then reload the branch list."
+                : index?.status === "missing" && !index.currentCommitSha
               ? "Push a commit to this branch before building its index."
               : index?.status === "failed"
                 ? `Last build failed. ${index.failureReason ?? "Retry the index, and check worker logs and provider settings if it fails again."}`
@@ -229,17 +265,33 @@ export default function AskPage() {
           <span className="text-xs text-[var(--text-dim)]">A repository member can rebuild it.</span>
         )}
       </div>
+      {branchesError && (
+        <div role="alert" className="mb-3 flex items-center gap-3 text-[13px] text-[var(--red)]">
+          <span>{branchesError}</span>
+          <button className="btn text-xs" onClick={() => void loadBranches()} disabled={branchesLoading}>
+            {branchesLoading ? "Loading branches…" : "Retry branch list"}
+          </button>
+        </div>
+      )}
+      {branchNotice && <div role="status" className="mb-3 text-[13px] text-[var(--text-dim)]">{branchNotice}</div>}
+      {branchesLoaded && !branchesLoading && !branchesError && !branch && branchOptions.length === 0 && (
+        <div role="status" className="mb-3 flex items-center gap-3 text-[13px] text-[var(--text-dim)]">
+          <span>This repository has no branches to index yet.</span>
+          <button className="btn text-xs" onClick={() => void loadBranches()} disabled={branchesLoading}>Reload branches</button>
+        </div>
+      )}
       {indexError && <div role="alert" className="text-[13px] text-[var(--red)] mb-3">{indexError}</div>}
 
       <div className="flex gap-2 mb-4">
         <input
           className="input"
           value={question}
+          disabled={!branch || branchesLoading || Boolean(branchesError)}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && ask()}
           placeholder="Where is auth handled and how does it fail?"
         />
-        <button className="btn btn-primary" onClick={ask} disabled={busy || !question.trim() || index?.status !== "ready"}>
+        <button className="btn btn-primary" onClick={ask} disabled={busy || !branch || branchesLoading || Boolean(branchesError) || !question.trim() || index?.status !== "ready"}>
           {busy ? "Thinking…" : "Ask"}
         </button>
       </div>
