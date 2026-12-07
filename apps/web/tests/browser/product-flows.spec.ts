@@ -691,7 +691,24 @@ test.describe("Forge browser product flows", () => {
     );
     await captureResponsiveUi(page, "issue-list");
 
+    let failInboxLoad = true;
+    let failMarkRead = true;
+    const notificationsEndpoint = "**/api/notifications";
+    await page.route(notificationsEndpoint, async (route) => {
+      if (route.request().method() === "GET" && failInboxLoad) {
+        failInboxLoad = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "inbox temporarily unavailable" }) });
+      } else if (route.request().method() === "POST" && failMarkRead) {
+        failMarkRead = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "read service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
     await page.goto("/notifications");
+    await expect(page.getByRole("heading", { name: "Inbox unavailable" })).toBeVisible();
+    await expect(page.locator(".inbox-empty [role=alert]")).toContainText("Could not load your inbox (503)");
+    await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await captureResponsiveUi(page, "inbox");
     const issueNotifications = page.locator(".inbox-notification-row").filter({ hasText: "Browser-created issue" });
@@ -713,8 +730,22 @@ test.describe("Forge browser product flows", () => {
       await expect(page.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "true");
       await expect(issueNotifications).toHaveCount(7);
     });
+    const unreadBadge = page.locator(".notification-count");
+    await expect(unreadBadge).toBeVisible();
+    const unreadBadgeBefore = (await unreadBadge.textContent())?.trim();
+    await page.getByRole("button", { name: "Mark all read" }).click();
+    await expect(page.locator(".inbox-action-error")).toContainText("read service temporarily unavailable");
+    await expect(page.getByRole("button", { name: "Unread" })).toHaveAttribute("aria-pressed", "true");
+    await expect(issueNotifications).toHaveCount(7);
+    await expect(unreadBadge).toHaveText(unreadBadgeBefore ?? "");
     await page.getByRole("button", { name: "Mark all read" }).click();
     await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
+    await expect(unreadBadge).toHaveCount(0);
+    await page.unroute(notificationsEndpoint);
+    await page.goto("/notifications?filter=unread");
+    await expect(page.getByRole("heading", { name: "No unread notifications" })).toBeVisible();
+    await expect(page.locator(".inbox-notification-row")).toHaveCount(0);
+    await expect(page.locator(".notification-count")).toHaveCount(0);
 
     const webhookEndpoint = `**/api/${org}/${repo}/hooks`;
     let webhookRetryAllowed = false;

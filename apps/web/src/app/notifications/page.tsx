@@ -183,9 +183,9 @@ export default function NotificationsPage() {
 
       {actionError && <div className="inbox-action-error" role="alert"><X size={14} aria-hidden="true" />{actionError}</div>}
 
-      <div className="inbox-notifications card">
+      <div className="inbox-notifications card" aria-busy={!loaded}>
         {!loaded && (
-          <div className="inbox-loading" aria-label="Loading notifications">
+          <div className="inbox-loading" role="status" aria-label="Loading notifications">
             {[0, 1, 2].map((index) => (
               <div key={index} className="inbox-skeleton-row">
                 <div className="skeleton h-8 w-8 rounded-lg" />
@@ -206,7 +206,7 @@ export default function NotificationsPage() {
           <div className="inbox-empty">
             <span className="inbox-empty-icon is-error"><X size={20} aria-hidden="true" /></span>
             <h2>Inbox unavailable</h2>
-            <p>{loadError}</p>
+            <p role="alert">{loadError}</p>
             <button className="btn" onClick={() => { setLoaded(false); void loadInbox(); }}>Try again</button>
           </div>
         )}

@@ -39,7 +39,15 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Announce repository social-action failures to assistive technology and cover the error recovery path.
 - [x] Cover organization member role changes and removals in Chromium, including protections for the organization owner.
 - [x] Verify organization repository search and cursor pagination retain filters across navigation and show empty/error states clearly.
-- [ ] Cover inbox loading failure recovery and ensure marking notifications read keeps the unread filter and badge counts synchronized.
+- [x] Cover inbox loading failure recovery and ensure marking notifications read keeps the unread filter and badge counts synchronized.
+- [ ] Announce pull-request merge, status, review, and comment failures to assistive technology; cover recovery after each failed action.
+- [ ] Announce issue sidebar mutation failures and verify retry preserves issue edits and selected labels.
+- [ ] Reset issue edit drafts when client navigation reuses the sidebar for a different issue number.
+- [ ] Reconcile repository star, watch, and fork state when client navigation reuses the repository layout for another repository.
+- [ ] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
+- [ ] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
+- [ ] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
+- [ ] Exercise partial initial account-settings API failures and verify retry loads a consistent set of keys, tokens, and two-factor state.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
