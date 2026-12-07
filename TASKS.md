@@ -27,6 +27,10 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep client route transitions intact while carrying new pull-request counts into the destination and announcing them accessibly.
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 - [ ] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
+- [ ] Cover personal access token creation, one-time token display, revocation, and rejection of a revoked token in Chromium.
+- [ ] Cover SSH key validation and removal in the browser, then clone a repository through the newly registered key.
+- [ ] Cover browser-based TOTP enrollment, challenged login, and recovery-code use from end to end.
+- [ ] Add browser coverage for commit history, commit detail, branch comparison, and blame navigation.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
@@ -52,6 +56,10 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
 - [x] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
 - [ ] Exercise Git smart HTTP protocol-v2 negotiation, fetch behavior, and denied push behavior in integration tests.
+- [ ] Return consistent 400 responses for malformed JSON when creating personal access tokens or SSH keys, with route tests.
+- [ ] Authorize release-list API reads for public and read-role users; cover reader access and private-repository denial.
+- [ ] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.
+- [ ] Verify Git CGI processes are stopped after client disconnects and report backend failures safely before and after headers.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
@@ -67,6 +75,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
 - [ ] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
+- [ ] Pin third-party GitHub Actions to verified full commit SHAs and document how maintainers update those pins.
 - [x] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 - [x] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
 
