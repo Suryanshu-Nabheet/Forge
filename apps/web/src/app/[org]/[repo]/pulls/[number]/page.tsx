@@ -144,7 +144,7 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
       />
 
       {/* Actions */}
-      <PrActions org={org} repo={repo} number={pr.number} status={pr.status} statusVersion={`${pr.status}:${pr.updatedAt.toISOString()}`} approvals={approvals} />
+      <PrActions org={org} repo={repo} number={pr.number} status={pr.status} statusVersion={pr.updatedAt.toISOString()} approvals={approvals} />
 
       {/* Diff */}
       <div className="space-y-4">

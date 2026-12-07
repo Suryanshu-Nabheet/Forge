@@ -23,9 +23,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   if (!pr) return NextResponse.json({ error: "pr not found" }, { status: 404 });
   if (pr.status === "merged") return NextResponse.json({ error: "merged PRs cannot change status" }, { status: 409 });
 
-  await db.update(pullRequests)
-    .set({ status: next, updatedAt: new Date() })
-    .where(eq(pullRequests.id, pr.id));
+  const updatedAt = new Date(Math.max(Date.now(), pr.updatedAt.getTime() + 1));
+  const [updatedPr] = await db.update(pullRequests)
+    .set({ status: next, updatedAt })
+    .where(eq(pullRequests.id, pr.id))
+    .returning({ status: pullRequests.status, updatedAt: pullRequests.updatedAt });
+  if (!updatedPr) return NextResponse.json({ error: "pr not found" }, { status: 404 });
 
   // Keep the linked intent's pipeline in sync with PR lifecycle.
   if (pr.intentId) {
@@ -40,5 +43,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     data: { number: num, title: pr.title },
   });
   if (next === "closed") await stopPullRequestPreviews(pr.id);
-  return NextResponse.json({ ok: true, status: next });
+  return NextResponse.json({ ok: true, status: updatedPr.status, statusVersion: updatedPr.updatedAt.toISOString() });
 }

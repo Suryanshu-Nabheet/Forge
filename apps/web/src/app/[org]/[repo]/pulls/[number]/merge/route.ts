@@ -129,12 +129,15 @@ async function mergePullRequest({
       env: { ...process.env, FORGE_ALLOW_PROTECTED_BRANCH_PUSH: "1" },
     });
 
-    await database.update(pullRequests).set({
+    const mergedAt = new Date(Math.max(Date.now(), pr.updatedAt.getTime() + 1));
+    const [mergedPr] = await database.update(pullRequests).set({
       status: "merged",
       mergedCommitSha: mergeSha,
-      mergedAt: new Date(),
-      updatedAt: new Date(),
-    }).where(eq(pullRequests.id, pr.id));
+      mergedAt,
+      updatedAt: mergedAt,
+    }).where(eq(pullRequests.id, pr.id))
+      .returning({ status: pullRequests.status, updatedAt: pullRequests.updatedAt });
+    if (!mergedPr) return NextResponse.json({ error: "pull request disappeared during merge" }, { status: 409 });
     await stopPullRequestPreviews(pr.id, database);
 
     const baseSha = await revParse(gitDir, pr.baseBranch);
@@ -196,7 +199,13 @@ async function mergePullRequest({
     }).catch(() => {});
 
     await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "pr.merge", targetType: "pr", targetId: `${org}/${repo}#${pr.number}`, data: { strategy } }, database);
-    return NextResponse.json({ ok: true, merged: mergeSha, strategy });
+    return NextResponse.json({
+      ok: true,
+      merged: mergeSha,
+      strategy,
+      status: mergedPr.status,
+      statusVersion: mergedPr.updatedAt.toISOString(),
+    });
   } catch (err) {
     if (isBaseBranchPushConflict(err)) {
       return NextResponse.json({

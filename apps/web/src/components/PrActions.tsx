@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { isOptimisticPrStatusAhead } from "./pr-status-reconciliation";
 
 export function PrActions({ org, repo, number, status, statusVersion, approvals }: {
   org: string; repo: string; number: number;
@@ -21,14 +22,14 @@ export function PrActions({ org, repo, number, status, statusVersion, approvals 
   const [optimisticStatus, setOptimisticStatus] = useState<{
     number: number;
     status: "open" | "merged" | "closed";
-    baseVersion: string;
+    statusVersion: string;
   } | null>(null);
   const [optimisticApproval, setOptimisticApproval] = useState<{
     number: number;
     handle: string;
     approval: typeof approvals[number] | null;
   } | null>(null);
-  const currentStatus = optimisticStatus?.number === number && optimisticStatus.baseVersion === statusVersion
+  const currentStatus = optimisticStatus?.number === number && isOptimisticPrStatusAhead(optimisticStatus.statusVersion, statusVersion)
     ? optimisticStatus.status
     : status;
   const currentApprovals = optimisticApproval?.number === number
@@ -40,7 +41,7 @@ export function PrActions({ org, repo, number, status, statusVersion, approvals 
 
   useEffect(() => setInteractive(true), []);
   useEffect(() => {
-    if (optimisticStatus && (optimisticStatus.number !== number || optimisticStatus.baseVersion !== statusVersion)) {
+    if (optimisticStatus && (optimisticStatus.number !== number || !isOptimisticPrStatusAhead(optimisticStatus.statusVersion, statusVersion))) {
       setOptimisticStatus(null);
     }
   }, [number, optimisticStatus, statusVersion]);
@@ -53,34 +54,34 @@ export function PrActions({ org, repo, number, status, statusVersion, approvals 
     if (reconciled) setOptimisticApproval(null);
   }, [approvals, number, optimisticApproval]);
 
-  function publishStatus(next: "open" | "merged" | "closed") {
+  function publishStatus(next: "open" | "merged" | "closed", nextStatusVersion: string) {
     const previousStatus = currentStatus;
-    setOptimisticStatus((current) => ({
+    setOptimisticStatus({
       number,
       status: next,
-      baseVersion: current?.number === number ? current.baseVersion : statusVersion,
-    }));
+      statusVersion: nextStatusVersion,
+    });
     window.dispatchEvent(new CustomEvent("forge:pull-status-changed", {
       detail: { org, repo, number, previousStatus, status: next },
     }));
   }
 
-  async function post(path: string, body?: unknown) {
+  async function post<T extends object = { error?: string }>(path: string, body?: unknown): Promise<T> {
     const res = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
     if (!res.ok) throw new Error(data.error ?? `request failed (${res.status})`);
-    return data;
+    return data as T;
   }
 
   async function merge() {
     setBusy("merge"); setError(null);
     try {
-      await post(`/${org}/${repo}/pulls/${number}/merge`, { strategy });
-      publishStatus("merged");
+      const result = await post<{ statusVersion: string }>(`/${org}/${repo}/pulls/${number}/merge`, { strategy });
+      publishStatus("merged", result.statusVersion);
       router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
@@ -89,8 +90,8 @@ export function PrActions({ org, repo, number, status, statusVersion, approvals 
   async function setStatus(next: "open" | "closed") {
     setBusy(next); setError(null);
     try {
-      await post(`/api/${org}/${repo}/pulls/${number}/status`, { status: next });
-      publishStatus(next);
+      const result = await post<{ statusVersion: string }>(`/api/${org}/${repo}/pulls/${number}/status`, { status: next });
+      publishStatus(next, result.statusVersion);
       router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
