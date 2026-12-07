@@ -2,16 +2,26 @@
 // everything on repos owned by their orgs. POST marks all read.
 
 import { NextResponse } from "next/server";
-import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { db, activities, organizations, repositories, orgMembers, users, pullRequests, prReviewRequests } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
 import { countPendingReviewRequests } from "@/server/api";
 
 const PAGE_SIZE = 50;
 
-export async function GET() {
+export async function GET(request: Request) {
   const user = await requireUser();
   if (!user) return unauthorized();
+
+  const beforeParam = new URL(request.url).searchParams.get("before");
+  let before: number | null = null;
+  if (beforeParam !== null) {
+    const parsedBefore = Number(beforeParam);
+    if (!/^\d+$/.test(beforeParam) || !Number.isSafeInteger(parsedBefore) || parsedBefore < 1) {
+      return NextResponse.json({ error: "before must be a positive notification cursor" }, { status: 400 });
+    }
+    before = parsedBefore;
+  }
 
   // Orgs the user belongs to (owned or member).
   const myOrgs = await db
@@ -22,10 +32,12 @@ export async function GET() {
       db.select({ orgId: orgMembers.orgId }).from(orgMembers).where(eq(orgMembers.userId, user.id)),
     )));
   if (myOrgs.length === 0) {
-    return NextResponse.json({ notifications: [], unread: 0 });
+    return NextResponse.json({ notifications: [], unread: 0, hasMore: false, nextCursor: null });
   }
   const orgIds = myOrgs.map((o) => o.orgId);
 
+  const filters = [inArray(repositories.orgId, orgIds)];
+  if (before !== null) filters.push(lt(activities.id, before));
   const rows = await db
     .select({
       id: activities.id,
@@ -40,9 +52,12 @@ export async function GET() {
     .innerJoin(repositories, eq(repositories.id, activities.repoId))
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
     .leftJoin(users, eq(users.id, activities.userId))
-    .where(inArray(repositories.orgId, orgIds))
+    .where(and(...filters))
     .orderBy(desc(activities.id))
-    .limit(PAGE_SIZE);
+    .limit(PAGE_SIZE + 1);
+
+  const hasMore = rows.length > PAGE_SIZE;
+  const pageRows = hasMore ? rows.slice(0, PAGE_SIZE) : rows;
 
   const readRes = await db
     .select({ readAt: users.notificationsReadAt })
@@ -61,7 +76,7 @@ export async function GET() {
   ]);
 
   return NextResponse.json({
-    notifications: rows.map((r) => ({
+    notifications: pageRows.map((r) => ({
       id: r.id,
       type: r.type,
       data: r.data,
@@ -70,6 +85,9 @@ export async function GET() {
       createdAt: r.createdAt?.toISOString() ?? null,
       unread: r.createdAt ? r.createdAt > readAt : false,
     })),
+    hasMore,
+    nextCursor: hasMore ? String(pageRows[pageRows.length - 1]!.id) : null,
+    unreadActivity: Number(unread[0]?.n ?? 0),
     needsReview: reviewQueue.map((q) => ({
       repo: `${q.orgSlug}/${q.repoName}`,
       number: q.number,

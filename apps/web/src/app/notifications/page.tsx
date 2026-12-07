@@ -41,9 +41,15 @@ export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [needsReview, setNeedsReview] = useState<ReviewRequest[]>([]);
   const [unread, setUnread] = useState(0);
+  const [unreadActivity, setUnreadActivity] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadOlderError, setLoadOlderError] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [paginationAnnouncement, setPaginationAnnouncement] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
   const [filter, setFilter] = useState<"all" | "unread">("all");
@@ -80,16 +86,59 @@ export default function NotificationsPage() {
       const data = (await res.json()) as {
         notifications: Notification[];
         unread: number;
+        unreadActivity?: number;
         needsReview?: ReviewRequest[];
+        hasMore?: boolean;
+        nextCursor?: string | null;
       };
       setNotifications(data.notifications);
       setNeedsReview(data.needsReview ?? []);
       setUnread(data.unread);
+      setUnreadActivity(data.unreadActivity ?? data.unread);
+      setHasMore(Boolean(data.hasMore));
+      setNextCursor(data.nextCursor ?? null);
+      setLoadOlderError(null);
       setAuthRequired(false);
     } catch {
       setLoadError("Could not load your inbox. Check your connection and try again.");
     } finally {
       setLoaded(true);
+    }
+  }
+
+  async function loadOlderNotifications() {
+    if (!nextCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setLoadOlderError(null);
+    try {
+      const res = await fetch(`/api/notifications?before=${encodeURIComponent(nextCursor)}`);
+      if (res.status === 401) {
+        setAuthRequired(true);
+        return;
+      }
+      if (!res.ok) throw new Error(`Could not load older notifications (${res.status}).`);
+      const data = (await res.json()) as {
+        notifications: Notification[];
+        unread: number;
+        unreadActivity?: number;
+        needsReview?: ReviewRequest[];
+        hasMore?: boolean;
+        nextCursor?: string | null;
+      };
+      setNotifications((current) => {
+        const seen = new Set(current.map((notification) => notification.id));
+        return [...current, ...data.notifications.filter((notification) => !seen.has(notification.id))];
+      });
+      setNeedsReview(data.needsReview ?? []);
+      setUnread(data.unread);
+      setUnreadActivity(data.unreadActivity ?? data.unread);
+      setHasMore(Boolean(data.hasMore));
+      setNextCursor(data.nextCursor ?? null);
+      setPaginationAnnouncement(`Loaded ${data.notifications.length} older notification${data.notifications.length === 1 ? "" : "s"}.`);
+    } catch (error) {
+      setLoadOlderError(error instanceof Error ? error.message : "Could not load older notifications. Try again.");
+    } finally {
+      setLoadingOlder(false);
     }
   }
 
@@ -105,6 +154,7 @@ export default function NotificationsPage() {
       }
       if (!res.ok) throw new Error(data.error ?? `Could not mark notifications as read (${res.status}).`);
       setUnread(data.unread ?? needsReview.length);
+      setUnreadActivity(0);
       setNotifications((previous) => previous.map((notification) => ({ ...notification, unread: false })));
       router.refresh();
     } catch (error) {
@@ -178,12 +228,16 @@ export default function NotificationsPage() {
             Unread<span>{unreadNotifications}</span>
           </button>
         </div>
-        {!authRequired && !loadError && <span className="inbox-latest-note">Latest 50 notifications</span>}
+        {!authRequired && !loadError && (
+          <span className="inbox-latest-note">
+            {hasMore ? `Showing latest ${notifications.length}` : `${notifications.length} notification${notifications.length === 1 ? "" : "s"}`}
+          </span>
+        )}
       </div>
 
       {actionError && <div className="inbox-action-error" role="alert"><X size={14} aria-hidden="true" />{actionError}</div>}
 
-      <div className="inbox-notifications card" aria-busy={!loaded}>
+      <div className="inbox-notifications card" aria-busy={!loaded || loadingOlder}>
         {!loaded && (
           <div className="inbox-loading" role="status" aria-label="Loading notifications">
             {[0, 1, 2].map((index) => (
@@ -213,8 +267,10 @@ export default function NotificationsPage() {
         {loaded && !authRequired && !loadError && visibleNotifications.length === 0 && (
           <div className="inbox-empty">
             <span className="inbox-empty-icon"><CheckCheck size={20} aria-hidden="true" /></span>
-            <h2>{filter === "unread" ? "No unread notifications" : notifications.length === 0 && needsReview.length === 0 ? "All caught up" : "No recent notifications"}</h2>
-            <p>{filter === "unread" ? "You’ve read all recent activity. Review requests stay listed above until they’re handled." : "Activity from your organizations will appear here."}</p>
+            <h2>{filter === "unread" ? unreadActivity > 0 && hasMore ? "No unread notifications in loaded activity" : "No unread notifications" : notifications.length === 0 && needsReview.length === 0 ? "All caught up" : "No recent notifications"}</h2>
+            <p>{filter === "unread"
+              ? unreadActivity > 0 && hasMore ? "Load older notifications to check for unread activity. Review requests stay listed above until they’re handled." : "You’ve read all activity. Review requests stay listed above until they’re handled."
+              : "Activity from your organizations will appear here."}</p>
             {filter === "unread" && notifications.length > 0 && <button className="btn" onClick={() => setNotificationFilter("all")}>View all notifications</button>}
           </div>
         )}
@@ -233,7 +289,16 @@ export default function NotificationsPage() {
             <ArrowRight className="inbox-row-arrow" size={14} aria-hidden="true" />
           </Link>
         ))}
+        {loaded && !authRequired && !loadError && hasMore && (
+          <div className="inbox-pagination">
+            {loadOlderError && <p role="alert">{loadOlderError}</p>}
+            <button className="btn" disabled={loadingOlder} onClick={() => void loadOlderNotifications()}>
+              {loadingOlder ? "Loading older notifications…" : loadOlderError ? "Retry loading older notifications" : "Load older notifications"}
+            </button>
+          </div>
+        )}
       </div>
+      {paginationAnnouncement && <p className="sr-only" role="status" aria-live="polite">{paginationAnnouncement}</p>}
     </div>
   );
 }

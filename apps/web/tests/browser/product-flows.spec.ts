@@ -807,13 +807,77 @@ test.describe("Forge browser product flows", () => {
     );
     await captureResponsiveUi(page, "issue-list");
 
+    const fixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await fixtureDb.connect();
+    let fixtureActivityRows: Array<{ id: number; title: string }> = [];
+    try {
+      const repositoryResult = await fixtureDb.query(
+        `SELECT r.id FROM repositories r JOIN organizations o ON o.id = r.org_id WHERE o.slug = $1 AND r.name = $2`,
+        [org, repo],
+      );
+      expect(repositoryResult.rows).toHaveLength(1);
+      const repositoryId = repositoryResult.rows[0]!.id as number;
+      await fixtureDb.query(
+        `INSERT INTO activities (repo_id, type, data, created_at)
+         SELECT $1, 'intent_created',
+           jsonb_build_object('title', 'Inbox cursor fixture ' || lpad(seed_index::text, 3, '0'), 'number', 1),
+           now() - seed_index * interval '1 second'
+         FROM generate_series(1, 55) AS seed_index
+         ORDER BY seed_index`,
+        [repositoryId],
+      );
+      const fixtureRowsResult = await fixtureDb.query(
+        `SELECT id, data->>'title' AS title FROM activities
+         WHERE repo_id = $1 AND data->>'title' LIKE 'Inbox cursor fixture %' ORDER BY id ASC`,
+        [repositoryId],
+      );
+      fixtureActivityRows = fixtureRowsResult.rows as Array<{ id: number; title: string }>;
+      expect(fixtureActivityRows).toHaveLength(55);
+    } finally {
+      await fixtureDb.end();
+    }
+
+    const invalidInboxCursor = await page.context().request.get(`${baseURL}/api/notifications?before=invalid`);
+    expect(invalidInboxCursor.status()).toBe(400);
+    const latestInboxResponse = await page.context().request.get(`${baseURL}/api/notifications`);
+    expect(latestInboxResponse.ok()).toBe(true);
+    const latestInboxPage = await latestInboxResponse.json() as {
+      notifications: Array<{ id: number; data: Record<string, unknown> }>;
+      hasMore: boolean;
+      nextCursor: string | null;
+    };
+    expect(latestInboxPage.notifications).toHaveLength(50);
+    expect(latestInboxPage.hasMore).toBe(true);
+    expect(latestInboxPage.nextCursor).toMatch(/^\d+$/);
+    expect(latestInboxPage.notifications[0]?.id).toBe(fixtureActivityRows[54]?.id);
+    expect(latestInboxPage.notifications.at(-1)?.id).toBe(fixtureActivityRows[5]?.id);
+    const olderInboxResponse = await page.context().request.get(
+      `${baseURL}/api/notifications?before=${encodeURIComponent(latestInboxPage.nextCursor!)}`,
+    );
+    expect(olderInboxResponse.ok()).toBe(true);
+    const olderInboxPage = await olderInboxResponse.json() as {
+      notifications: Array<{ id: number; data: Record<string, unknown> }>;
+      hasMore: boolean;
+      nextCursor: string | null;
+    };
+    expect(olderInboxPage.hasMore).toBe(false);
+    expect(olderInboxPage.nextCursor).toBeNull();
+    expect(olderInboxPage.notifications.some((notification) => notification.id === fixtureActivityRows[4]?.id)).toBe(true);
+    const pagedNotificationIds = [...latestInboxPage.notifications, ...olderInboxPage.notifications].map((notification) => notification.id);
+    expect(new Set(pagedNotificationIds).size).toBe(pagedNotificationIds.length);
+
     let failInboxLoad = true;
+    let failOlderInboxLoad = true;
     let failMarkRead = true;
-    const notificationsEndpoint = "**/api/notifications";
+    const notificationsEndpoint = "**/api/notifications**";
     await page.route(notificationsEndpoint, async (route) => {
-      if (route.request().method() === "GET" && failInboxLoad) {
+      const requestUrl = new URL(route.request().url());
+      if (route.request().method() === "GET" && !requestUrl.searchParams.has("before") && failInboxLoad) {
         failInboxLoad = false;
         await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "inbox temporarily unavailable" }) });
+      } else if (route.request().method() === "GET" && requestUrl.searchParams.has("before") && failOlderInboxLoad) {
+        failOlderInboxLoad = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "older activity temporarily unavailable" }) });
       } else if (route.request().method() === "POST" && failMarkRead) {
         failMarkRead = false;
         await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "read service temporarily unavailable" }) });
@@ -825,6 +889,25 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Inbox unavailable" })).toBeVisible();
     await expect(page.locator(".inbox-empty [role=alert]")).toContainText("Could not load your inbox (503)");
     await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await expect(page.locator(".inbox-notification-row")).toHaveCount(50);
+    await expect(page.getByText(fixtureActivityRows[4]!.title, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Load older notifications" })).toBeVisible();
+    await page.getByRole("button", { name: "Load older notifications" }).click();
+    await expect(page.locator(".inbox-pagination").getByRole("alert")).toContainText("Could not load older notifications (503)");
+    await expect(page.locator(".inbox-notification-row")).toHaveCount(50);
+    await page.getByRole("button", { name: "Retry loading older notifications" }).click();
+    await expect(page.getByText(fixtureActivityRows[4]!.title, { exact: true })).toBeVisible();
+    await expect(page.locator(".inbox-notification-row")).toHaveCount(pagedNotificationIds.length);
+    await expect(page.getByRole("button", { name: "Load older notifications" })).toHaveCount(0);
+    const cleanupDb = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await cleanupDb.connect();
+    try {
+      await cleanupDb.query("DELETE FROM activities WHERE id = ANY($1::int[])", [fixtureActivityRows.map((activity) => activity.id)]);
+    } finally {
+      await cleanupDb.end();
+    }
+    await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await captureResponsiveUi(page, "inbox");
     const issueNotifications = page.locator(".inbox-notification-row").filter({ hasText: "Browser-created issue" });
