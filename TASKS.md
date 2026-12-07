@@ -66,7 +66,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Rebuild branch rows from bare Git refs after the application misses a post-receive callback.
 - [x] Automatically reconcile branch deletions left pending when clients do not retry after a recoverable persistence failure.
 - [x] Exercise Git smart HTTP protocol-v2 negotiation, fetch behavior, and denied push behavior in integration tests.
-- [ ] Bound commit and compare diff parsing/rendering for very large changes, and test the limit without silently presenting truncated output as complete.
+- [x] Bound commit, compare, pull-request, and AI diff parsing/rendering to 8 MiB, 500 files, and 20,000 lines; show explicit limit errors and test oversized output without partial results.
 - [x] Return consistent 400 responses for malformed JSON when creating personal access tokens or SSH keys, with route tests.
 - [x] Authorize release-list API reads for public and read-role users; cover reader access and private-repository denial.
 - [x] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.
@@ -78,6 +78,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
 - [x] Expose each branch index's indexed commit, provider, safe failure guidance, and retry state to repository readers.
 - [x] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
+- [ ] Show actionable local-inspection guidance when an AI review cannot process a change because its diff exceeds the shared limits.
 
 ## Reliability, Performance & Test Coverage
 

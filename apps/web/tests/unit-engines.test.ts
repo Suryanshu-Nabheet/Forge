@@ -1,7 +1,7 @@
 // Unit tests for the pure engines: diff parser, heuristic review, embedder, scanner.
 
 import { describe, it, expect } from "vitest";
-import { parseUnifiedDiff } from "@forge/git";
+import { DiffTooLargeError, parseUnifiedDiff } from "@forge/git";
 import { heuristicReview } from "@forge/ai";
 import { embedLocal, cosine } from "@forge/ai";
 import { scanPackageJson } from "@forge/sandbox";
@@ -51,6 +51,39 @@ describe("parseUnifiedDiff", () => {
     expect(addLines).toEqual([2, 3, 4]);
     const rmLines = hunk.lines.filter((l) => l.type === "remove").map((l) => l.oldLine);
     expect(rmLines).toEqual([2]);
+  });
+
+  it("rejects output over the byte limit", () => {
+    let error: unknown;
+    try {
+      parseUnifiedDiff(SAMPLE_DIFF, { outputBytes: 1 });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(DiffTooLargeError);
+    expect(error).toMatchObject({ reason: "output" });
+  });
+
+  it("rejects too many files instead of returning a partial diff", () => {
+    let error: unknown;
+    try {
+      parseUnifiedDiff(SAMPLE_DIFF, { files: 1 });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(DiffTooLargeError);
+    expect(error).toMatchObject({ reason: "files" });
+  });
+
+  it("rejects too many hunk lines instead of returning a partial diff", () => {
+    let error: unknown;
+    try {
+      parseUnifiedDiff(SAMPLE_DIFF, { lines: 1 });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(DiffTooLargeError);
+    expect(error).toMatchObject({ reason: "lines" });
   });
 });
 

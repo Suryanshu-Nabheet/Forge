@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DiffTooLargeError } from "@forge/git";
 
 const mocks = vi.hoisted(() => ({
   findVisibleRepo: vi.fn(),
@@ -15,7 +18,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/server/authz", () => ({ findVisibleRepo: mocks.findVisibleRepo }));
 vi.mock("@/server/api", () => ({ listBranchesDb: mocks.listBranchesDb }));
-vi.mock("@forge/git", () => ({
+vi.mock("@forge/git", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@forge/git")>(),
   repoGitDir: mocks.repoGitDir,
   commitInfo: mocks.commitInfo,
   diffCommit: mocks.diffCommit,
@@ -32,6 +36,7 @@ const sha = "a".repeat(40);
 describe("repository commit pages", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubGlobal("React", React);
     mocks.findVisibleRepo.mockResolvedValue({ repoId: 1, defaultBranch: "main" });
     mocks.listBranchesDb.mockResolvedValue(["main", "feature"]);
     mocks.repoGitDir.mockReturnValue("/tmp/acme/widget.git");
@@ -51,6 +56,8 @@ describe("repository commit pages", () => {
     mocks.revListCommits.mockResolvedValue([]);
     mocks.isAncestor.mockResolvedValue(true);
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it("lets commit diff failures reach the repository error boundary", async () => {
     mocks.diffCommit.mockRejectedValue(new Error("git diff failed"));
@@ -74,5 +81,29 @@ describe("repository commit pages", () => {
 
     await expect(ComparePage({ params, searchParams: Promise.resolve({ base: "main", head: "feature" }) }))
       .rejects.toThrow("git history failed");
+  });
+
+  it("shows an explicit commit diff limit state without fallback stats", async () => {
+    mocks.diffCommit.mockRejectedValue(new DiffTooLargeError("output"));
+    const CommitPage = (await import("../src/app/[org]/[repo]/commits/[sha]/page")).default;
+
+    const html = renderToStaticMarkup(await CommitPage({ params: Promise.resolve({ ...await params, sha }) }));
+    expect(html).toContain("Diff is too large to display.");
+    expect(html).toContain("diff exceeds display limits");
+    expect(html).not.toContain("This commit has no file changes.");
+    expect(mocks.commitStats).not.toHaveBeenCalled();
+  });
+
+  it("shows an explicit compare diff limit state without empty change totals", async () => {
+    mocks.diffRevs.mockRejectedValue(new DiffTooLargeError("files"));
+    const ComparePage = (await import("../src/app/[org]/[repo]/compare/page")).default;
+
+    const html = renderToStaticMarkup(await ComparePage({
+      params,
+      searchParams: Promise.resolve({ base: "main", head: "feature" }),
+    }));
+    expect(html).toContain("Diff is too large to display.");
+    expect(html).not.toContain("No file changes.");
+    expect(html).not.toContain(">+0</span>");
   });
 });

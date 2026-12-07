@@ -1,6 +1,8 @@
 import { findVisibleRepo } from "@/server/authz";
 import { listBranchesDb } from "@/server/api";
-import { repoGitDir, revParse, diffRevs, revListCommits, isAncestor } from "@forge/git";
+import { repoGitDir, revParse, diffRevs, revListCommits, isAncestor, DiffTooLargeError } from "@forge/git";
+import type { DiffTooLargeReason } from "@forge/git";
+import { DiffLimitNotice } from "@/components/DiffLimitNotice";
 
 export const dynamic = "force-dynamic";
 
@@ -24,13 +26,21 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
   const headSha = await revParse(gitDir, head);
   const valid = baseSha !== null && headSha !== null && base !== head;
 
-  const [diff, commits, ahead] = valid
+  const [diffResult, commits, ahead] = valid
     ? await Promise.all([
-        diffRevs(gitDir, base, head),
+        diffRevs(gitDir, base, head)
+          .then((files) => ({ files, tooLargeReason: null as DiffTooLargeReason | null }))
+          .catch((error: unknown) => {
+            if (error instanceof DiffTooLargeError) return { files: [], tooLargeReason: error.reason };
+            throw error;
+          }),
         revListCommits(gitDir, `${base}...${head}`, 200),
         isAncestor(gitDir, base, head),
       ])
-    : [[], [], false];
+    : [{ files: [], tooLargeReason: null }, [], false];
+
+  const diff = diffResult.files;
+  const diffTooLargeReason = diffResult.tooLargeReason;
 
   const totalAdd = diff.reduce((n, f) => n + f.additions, 0);
   const totalDel = diff.reduce((n, f) => n + f.deletions, 0);
@@ -74,8 +84,10 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
             <span className="mono">{base}</span>
             <span className="flex-1" />
             <span>{commits.length} commit{commits.length === 1 ? "" : "s"}</span>
-            <span className="text-[var(--green)]">+{totalAdd}</span>
-            <span className="text-[var(--red)]">−{totalDel}</span>
+            {!diffTooLargeReason && <>
+              <span className="text-[var(--green)]">+{totalAdd}</span>
+              <span className="text-[var(--red)]">−{totalDel}</span>
+            </>}
           </div>
 
           {conflict && (
@@ -100,7 +112,8 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
           )}
 
           <div className="space-y-4">
-            {diff.length === 0 && (
+            {diffTooLargeReason && <DiffLimitNotice reason={diffTooLargeReason} />}
+            {!diffTooLargeReason && diff.length === 0 && (
               <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">No file changes.</div>
             )}
             {diff.map((f) => (

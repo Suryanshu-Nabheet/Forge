@@ -12,12 +12,46 @@ const OLD_MODE_RE = /^old mode (\d+)$/;
 const NEW_MODE_RE = /^new mode (\d+)$/;
 const BINARY_RE = /^Binary files .* differ$/;
 
+export const DIFF_LIMITS = {
+  outputBytes: 8 * 1024 * 1024,
+  files: 500,
+  lines: 20_000,
+} as const;
+
+export type DiffTooLargeReason = "output" | "files" | "lines";
+type DiffLimits = typeof DIFF_LIMITS;
+
+export class DiffTooLargeError extends Error {
+  readonly code = "DIFF_TOO_LARGE";
+
+  constructor(readonly reason: DiffTooLargeReason) {
+    super(`Git diff exceeds the ${reason} display limit`);
+    this.name = "DiffTooLargeError";
+  }
+}
+
+async function runDiff(gitDir: string, args: string[]): Promise<string> {
+  try {
+    return await gitIn(gitDir, args, { maxBuffer: DIFF_LIMITS.outputBytes });
+  } catch (error) {
+    if (isMaxBufferError(error)) throw new DiffTooLargeError("output");
+    throw error;
+  }
+}
+
+function isMaxBufferError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; message?: unknown };
+  return candidate.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ||
+    (typeof candidate.message === "string" && /maxBuffer length exceeded/i.test(candidate.message));
+}
+
 /**
  * Build a structured diff between base and head (three-dot: merge-base).
  * Uses `--find-renames` for rename detection.
  */
 export async function diffCommits(gitDir: string, base: string, head: string): Promise<DiffFile[]> {
-  const out = await gitIn(gitDir, [
+  const out = await runDiff(gitDir, [
     "diff", "--find-renames", "--no-color", `${base}...${head}`,
   ]);
   return parseUnifiedDiff(out);
@@ -25,13 +59,12 @@ export async function diffCommits(gitDir: string, base: string, head: string): P
 
 /** Diff between two arbitrary revs, resolved from branch/tag/sha names. */
 export async function diffRevs(gitDir: string, baseRev: string, headRev: string): Promise<DiffFile[]> {
-  const out = await gitIn(gitDir, [
+  const out = await runDiff(gitDir, [
     "diff", "--find-renames", "--no-color", `${baseRev}...${headRev}`,
   ]);
   return parseUnifiedDiff(out);
 }
 
-/** Diff a single file across base..head (used for inline comment anchoring). */
 /** Commit diff against its first parent (single-commit view). */
 export async function diffCommit(gitDir: string, sha: string): Promise<DiffFile[]> {
   const revision = (await gitIn(gitDir, ["rev-list", "--parents", "-n", "1", sha])).trim().split(/\s+/);
@@ -39,16 +72,23 @@ export async function diffCommit(gitDir: string, sha: string): Promise<DiffFile[
   const args = hasParent
     ? ["diff", "--find-renames", "--no-color", `${sha}^..${sha}`]
     : ["diff-tree", "--root", "--no-commit-id", "--no-color", "-r", "-p", "--find-renames", sha];
-  const out = await gitIn(gitDir, args);
+  const out = await runDiff(gitDir, args);
   return parseUnifiedDiff(out);
 }
 
-export function parseUnifiedDiff(out: string): DiffFile[] {
+export function parseUnifiedDiff(out: string, limits: Partial<DiffLimits> = {}): DiffFile[] {
+  const effectiveLimits = { ...DIFF_LIMITS, ...limits };
+  if (Buffer.byteLength(out, "utf8") > effectiveLimits.outputBytes) {
+    throw new DiffTooLargeError("output");
+  }
+
   const files: DiffFile[] = [];
   let cur: DiffFile | null = null;
   let curHunk: DiffHunk | null = null;
   let oldLine = 0;
   let newLine = 0;
+  let fileCount = 0;
+  let lineCount = 0;
 
   const pushHunk = () => {
     if (cur && curHunk) {
@@ -78,6 +118,8 @@ export function parseUnifiedDiff(out: string): DiffFile[] {
     const header = GIT_DIFF_HEADER_RE.exec(line);
     if (header) {
       pushFile();
+      fileCount++;
+      if (fileCount > effectiveLimits.files) throw new DiffTooLargeError("files");
       cur = {
         path: header[2]!,
         oldPath: header[1]!,
@@ -141,15 +183,18 @@ export function parseUnifiedDiff(out: string): DiffFile[] {
     }
     if (curHunk) {
       if (line.startsWith("+")) {
+        if (++lineCount > effectiveLimits.lines) throw new DiffTooLargeError("lines");
         curHunk.lines.push({ type: "add", oldLine: null, newLine: newLine++, content: line.slice(1) });
         cur.additions++;
       } else if (line.startsWith("-")) {
+        if (++lineCount > effectiveLimits.lines) throw new DiffTooLargeError("lines");
         curHunk.lines.push({ type: "remove", oldLine: oldLine++, newLine: null, content: line.slice(1) });
         cur.deletions++;
       } else if (line.startsWith("\\")) {
         // "\ No newline at end of file" — metadata, not a diff line
         continue;
       } else {
+        if (++lineCount > effectiveLimits.lines) throw new DiffTooLargeError("lines");
         curHunk.lines.push({ type: "context", oldLine: oldLine++, newLine: newLine++, content: line });
       }
     }
@@ -162,7 +207,7 @@ export function parseUnifiedDiff(out: string): DiffFile[] {
  * unusable — the two-dot form accepts tree-vs-commit.
  */
 export async function diffFromEmpty(gitDir: string, headRev: string): Promise<DiffFile[]> {
-  const out = await gitIn(gitDir, [
+  const out = await runDiff(gitDir, [
     "diff", "--find-renames", "--no-color", `4b825dc642cb6eb9a060e54bf8d69288fbee4904..${headRev}`,
   ]);
   return parseUnifiedDiff(out);

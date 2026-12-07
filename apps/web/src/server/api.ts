@@ -345,11 +345,7 @@ export async function getPr(repoId: number, number: number) {
 
 export async function prDiff(gitDir: string, baseSha: string | null, headSha: string | null): Promise<DiffFile[]> {
   if (!baseSha || !headSha) return [];
-  try {
-    return await diffCommits(gitDir, baseSha, headSha);
-  } catch {
-    return [];
-  }
+  return diffCommits(gitDir, baseSha, headSha);
 }
 
 export async function prComments(prId: number) {

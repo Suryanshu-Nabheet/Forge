@@ -2,13 +2,15 @@ import { eq } from "drizzle-orm";
 import { db, users, prReviewRequests } from "@forge/db";
 import { findVisibleRepo } from "@/server/authz";
 import { getPr, prDiff, prComments, prPreviews, prJobEvents, listApprovals } from "@/server/api";
-import { repoGitDir, isMergeable } from "@forge/git";
+import { repoGitDir, isMergeable, DiffTooLargeError } from "@forge/git";
+import type { DiffTooLargeReason } from "@forge/git";
 import { prRiskColor, riskLabel } from "@/components/risk";
 import { PrActions } from "@/components/PrActions";
 import { PrStatusBadge } from "@/components/PrStatusBadge";
 import { Markdown } from "@/components/Markdown";
 import { LiveLogs } from "@/components/LiveLogs";
 import { DiffCommentBox, ThreadResolveButton } from "@/components/DiffCommentBox";
+import { DiffLimitNotice } from "@/components/DiffLimitNotice";
 
 export const dynamic = "force-dynamic";
 
@@ -21,8 +23,13 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
   if (!pr) return <div className="text-[var(--text-dim)]">PR #{num} not found</div>;
 
   const gitDir = repoGitDir(org, repo);
-  const [diff, comments, previews, jobEvents, approvals, reviewers] = await Promise.all([
-    prDiff(gitDir, pr.baseSha, pr.headSha),
+  const [diffResult, comments, previews, jobEvents, approvals, reviewers] = await Promise.all([
+    prDiff(gitDir, pr.baseSha, pr.headSha)
+      .then((files) => ({ files, tooLargeReason: null as DiffTooLargeReason | null }))
+      .catch((error: unknown) => {
+        if (error instanceof DiffTooLargeError) return { files: [], tooLargeReason: error.reason };
+        throw error;
+      }),
     prComments(pr.id),
     prPreviews(pr.id),
     prJobEvents(pr.id),
@@ -32,6 +39,8 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
       .innerJoin(users, eq(users.id, prReviewRequests.userId))
       .where(eq(prReviewRequests.prId, pr.id)),
   ]);
+  const diff = diffResult.files;
+  const diffTooLargeReason = diffResult.tooLargeReason;
   // Conflict badge: base←head merges cleanly? (Only meaningful while open.)
   const mergeable = pr.status === "open" && pr.baseSha && pr.headSha
     ? await isMergeable(gitDir, pr.baseSha, pr.headSha)
@@ -74,7 +83,9 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         </div>
       )}
       <div className="text-[13px] text-[var(--text-dim)] mb-4 mono">
-        {pr.headBranch} → {pr.baseBranch} · {totalAdd}+ {totalDel}− · {diff.length} file{diff.length === 1 ? "" : "s"}
+        {pr.headBranch} → {pr.baseBranch} · {diffTooLargeReason
+          ? "diff exceeds display limits"
+          : `${totalAdd}+ ${totalDel}− · ${diff.length} file${diff.length === 1 ? "" : "s"}`}
       </div>
       {pr.description?.trim() && (
         <section className="card p-4 mb-4" aria-labelledby="pr-description-heading">
@@ -148,7 +159,8 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
 
       {/* Diff */}
       <div className="space-y-4">
-        {diff.length === 0 && <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">No changes or diff unavailable.</div>}
+        {diffTooLargeReason && <DiffLimitNotice reason={diffTooLargeReason} />}
+        {!diffTooLargeReason && diff.length === 0 && <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">No file changes.</div>}
         {diff.map((f) => (
           <DiffFileCard key={f.path} file={f} comments={aiComments.concat(humanComments)} org={org} repo={repo} number={pr.number} />
         ))}

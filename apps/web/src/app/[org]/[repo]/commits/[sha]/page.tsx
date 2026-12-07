@@ -1,7 +1,8 @@
 import { findVisibleRepo } from "@/server/authz";
-import { repoGitDir } from "@forge/git";
-import { commitInfo, diffCommit, commitStats } from "@forge/git";
+import { repoGitDir, commitInfo, diffCommit, commitStats, DiffTooLargeError } from "@forge/git";
+import type { DiffTooLargeReason } from "@forge/git";
 import { Markdown } from "@/components/Markdown";
+import { DiffLimitNotice } from "@/components/DiffLimitNotice";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +18,15 @@ export default async function CommitPage({ params }: { params: Promise<{ org: st
   const commit = await commitInfo(gitDir, sha);
   if (!commit) return <div className="text-[var(--text-dim)]">commit not found: {sha}</div>;
 
-  const [diff, stats] = await Promise.all([
-    diffCommit(gitDir, commit.sha),
-    commitStats(gitDir, commit.sha),
-  ]);
+  let diff: Awaited<ReturnType<typeof diffCommit>> = [];
+  let diffTooLargeReason: DiffTooLargeReason | null = null;
+  try {
+    diff = await diffCommit(gitDir, commit.sha);
+  } catch (error) {
+    if (!(error instanceof DiffTooLargeError)) throw error;
+    diffTooLargeReason = error.reason;
+  }
+  const stats = diffTooLargeReason ? null : await commitStats(gitDir, commit.sha);
   const totalAdd = diff.reduce((n, f) => n + f.additions, 0);
   const totalDel = diff.reduce((n, f) => n + f.deletions, 0);
 
@@ -32,8 +38,14 @@ export default async function CommitPage({ params }: { params: Promise<{ org: st
       </div>
       <div className="text-[13px] text-[var(--text-dim)] mb-4">
         {commit.authorName} &lt;{commit.authorEmail}&gt; · {new Date(commit.authoredAt).toLocaleString()} ·{" "}
-        <span className="text-[var(--green)]">+{totalAdd || stats.additions}</span>{" "}
-        <span className="text-[var(--red)]">−{totalDel || stats.deletions}</span>
+        {diffTooLargeReason ? (
+          <span>diff exceeds display limits</span>
+        ) : (
+          <>
+            <span className="text-[var(--green)]">+{totalAdd || stats?.additions}</span>{" "}
+            <span className="text-[var(--red)]">−{totalDel || stats?.deletions}</span>
+          </>
+        )}
         {commit.parentShas.length > 0 && (
           <> · parent{" "}
             {commit.parentShas.map((p) => (
@@ -50,7 +62,8 @@ export default async function CommitPage({ params }: { params: Promise<{ org: st
       )}
 
       <div className="space-y-4">
-        {diff.length === 0 && (
+        {diffTooLargeReason && <DiffLimitNotice reason={diffTooLargeReason} />}
+        {!diffTooLargeReason && diff.length === 0 && (
           <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">
             This commit has no file changes.
           </div>
