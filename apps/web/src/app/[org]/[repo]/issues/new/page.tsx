@@ -47,6 +47,9 @@ export default function NewIntentPage() {
         // Navigation still succeeds when browser storage is unavailable.
       }
       router.push(destination);
+      window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", {
+        detail: { org: orgSlug, repo: repoName, href: destination },
+      }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create this item. Check your connection and try again.");
     } finally {

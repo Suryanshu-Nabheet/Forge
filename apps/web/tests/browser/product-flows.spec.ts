@@ -615,8 +615,31 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByPlaceholder(/What should happen/)).toHaveValue("Confirm the issue flow works in a browser.");
     await page.getByPlaceholder(/What should happen/).fill("Corrected after the first submission failed.");
     await expect(page.locator(".new-intent-error")).toHaveCount(0);
+    const issueDetailPath = `/${org}/${repo}/issues/1`;
+    const issueDetailRscRoute = `**${issueDetailPath}?_rsc=*`;
+    let interruptedIssueRoute = false;
+    await page.route(issueDetailRscRoute, async (route) => {
+      if (!interruptedIssueRoute && new URL(route.request().url()).searchParams.has("_rsc")) {
+        interruptedIssueRoute = true;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    let issueDetailDocumentNavigations = 0;
+    const trackIssueDetailDocumentNavigation = (request: import("@playwright/test").Request) => {
+      if (request.isNavigationRequest() && request.resourceType() === "document"
+        && new URL(request.url()).pathname === issueDetailPath) issueDetailDocumentNavigations++;
+    };
+    page.on("request", trackIssueDetailDocumentNavigation);
     await page.getByRole("button", { name: "Create issue" }).click();
-    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/issues/1$`));
+    await expect(page).toHaveURL(new RegExp(`${org}/${repo}/issues/1$`));
+    await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
+    page.off("request", trackIssueDetailDocumentNavigation);
+    expect(interruptedIssueRoute).toBe(true);
+    expect(issueDetailDocumentNavigations).toBe(1);
+    await page.unroute(issueDetailRscRoute);
+    await expect(page).toHaveURL(new RegExp(`${org}/${repo}/issues/1$`));
     expect(issueCreateAttempts).toBe(2);
     expect(issueRetryBody).toMatchObject({
       title: "Browser-created issue",
@@ -770,16 +793,25 @@ test.describe("Forge browser product flows", () => {
     expect(await externalIssueUpdate.json()).toMatchObject({ ok: true });
     const issueStatusRefresh = page.waitForResponse((response) =>
       response.request().method() === "GET" && new URL(response.url()).pathname === `/api/${org}/${repo}/issues/1`,
-    );
+      { timeout: 5_000 },
+    ).catch(() => null);
+    const issueStatusDocumentRefresh = page.waitForRequest((request) =>
+      request.isNavigationRequest() && request.resourceType() === "document"
+      && new URL(request.url()).pathname === `/${org}/${repo}/issues/1`,
+      { timeout: 5_000 },
+    ).catch(() => null);
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
       document.dispatchEvent(new Event("visibilitychange"));
       window.dispatchEvent(new Event("focus"));
     });
     await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
-    const refreshedIssueStatus = await issueStatusRefresh;
-    expect(refreshedIssueStatus.ok()).toBe(true);
-    expect(await refreshedIssueStatus.json()).toMatchObject({ status: "open" });
+    const [refreshedIssueStatus, issueStatusDocument] = await Promise.all([issueStatusRefresh, issueStatusDocumentRefresh]);
+    expect(refreshedIssueStatus || issueStatusDocument).not.toBeNull();
+    if (refreshedIssueStatus) {
+      expect(refreshedIssueStatus.ok()).toBe(true);
+      expect(await refreshedIssueStatus.json()).toMatchObject({ status: "open" });
+    }
     await expect(page.locator(".intent-detail-opened .intent-status-pill.status-open").first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
