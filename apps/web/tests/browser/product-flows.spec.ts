@@ -264,15 +264,35 @@ test.describe("Forge browser product flows", () => {
     await page.getByLabel("Token name").fill("Browser read-only token");
     await page.getByLabel("Repository access").selectOption("read");
     await page.getByRole("button", { name: "Generate token" }).click();
+    const tokenCreated = page.locator(".account-settings-token-created");
+    await expect(tokenCreated.getByText("Token created")).toBeVisible();
+    const readOnlyPat = (await tokenCreated.locator("code").textContent())?.trim() ?? "";
+    expect(readOnlyPat).toMatch(/^forge_pat_[A-Za-z0-9_-]{32}$/);
     const readOnlyTokenRow = page.locator(".account-settings-token-row").filter({ hasText: "Browser read-only token" });
     await expect(readOnlyTokenRow.getByText("Repository read", { exact: true })).toBeVisible();
     await expect(readOnlyTokenRow.getByText("Repository write", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Copy it now. Forge will only show the full token once.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy token" })).toBeVisible();
 
+    const privateRepo = await page.context().request.post(`${baseURL}/api/repos`, {
+      data: { orgSlug: org, name: "pat-private", visibility: "private" },
+    });
+    expect(privateRepo.ok(), `private PAT fixture repo creation returned HTTP ${privateRepo.status()}`).toBe(true);
+    const privateGitInfo = `${baseURL}/git/${org}/pat-private.git/info/refs?service=git-upload-pack`;
+    expect((await page.context().request.get(privateGitInfo)).status()).toBe(401);
+    const patAuthorization = `Basic ${Buffer.from(`${owner.handle}:${readOnlyPat}`).toString("base64")}`;
+    expect((await page.context().request.get(privateGitInfo, { headers: { Authorization: patAuthorization } })).status()).toBe(200);
+
+    await page.goto("/");
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+    await expect(page.locator(".account-settings-token-created")).toHaveCount(0);
+    await expect(page.getByText(readOnlyPat, { exact: true })).toHaveCount(0);
+
     page.once("dialog", (dialog) => dialog.accept());
     await readOnlyTokenRow.getByRole("button", { name: "Revoke" }).click();
     await expect(readOnlyTokenRow).toHaveCount(0);
+    expect((await page.context().request.get(privateGitInfo, { headers: { Authorization: patAuthorization } })).status()).toBe(401);
     const sshKeyRow = page.locator(".account-settings-row").filter({ hasText: "Browser test laptop" });
     page.once("dialog", (dialog) => dialog.accept());
     await sshKeyRow.getByRole("button", { name: "Remove" }).click();

@@ -27,7 +27,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep client route transitions intact while carrying new pull-request counts into the destination and announcing them accessibly.
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 - [x] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
-- [ ] Cover personal access token creation, one-time token display, revocation, and rejection of a revoked token in Chromium.
+- [x] Cover personal access token creation, one-time token display, revocation, and rejection of a revoked token in Chromium.
 - [ ] Cover SSH key validation and removal in the browser, then clone a repository through the newly registered key.
 - [ ] Cover browser-based TOTP enrollment, challenged login, and recovery-code use from end to end.
 - [ ] Add browser coverage for commit history, commit detail, branch comparison, and blame navigation.
