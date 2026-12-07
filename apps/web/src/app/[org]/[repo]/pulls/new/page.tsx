@@ -88,6 +88,9 @@ function NewPullForm() {
         // Navigation still succeeds when browser storage is unavailable.
       }
       router.push(destination);
+      window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", {
+        detail: { org: orgSlug, repo: repoName, href: destination },
+      }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create pull request. Check your connection and try again.");
     } finally {
