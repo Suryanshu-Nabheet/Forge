@@ -66,6 +66,11 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
         const nextLabels = [...new Set(body.labels.map((label) => String(label).trim()).filter(Boolean))];
         setOptimisticLabels({ number, labels: nextLabels, baseVersion: statusVersion });
       }
+      if (tag === "edit" && typeof body.title === "string" && typeof body.description === "string") {
+        window.dispatchEvent(new CustomEvent("forge:repo-issue-details-changed", {
+          detail: { org, repo, number, title: body.title.trim(), description: body.description.trim() },
+        }));
+      }
       if (tag === "status" && nextStatus) {
         setOptimisticStatus((current) => ({
           number,

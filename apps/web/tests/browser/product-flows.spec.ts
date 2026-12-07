@@ -689,6 +689,9 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
     await expect(detailsEditor.locator("input")).toHaveCount(0);
     await expect(page.getByText("Issue details saved after retry.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible();
+    await expect(page.getByText("Issue details saved after retry.", { exact: true })).toBeVisible();
     expect(labelUpdateAttempts).toBe(2);
     expect(detailsUpdateAttempts).toBe(2);
     await page.unroute(issueMutationEndpoint);

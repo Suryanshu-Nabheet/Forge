@@ -46,7 +46,17 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Key issue sidebar state by repository and issue identity; verify each issue renders its own title, description, and labels after navigation.
 - [ ] Provide adjacent issue navigation and verify unsaved edits do not leak across same-segment client transitions.
 - [x] Reconcile repository star/watch state when client navigation reuses the repository layout; verify fork-to-upstream navigation and counts in Chromium.
-- [ ] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
+- [x] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
+- [x] Recover manual pull-request creation when a valid RSC response does not commit; emit the repository navigation intent and retain the bounded document fallback.
+- [ ] Recover successful issue creation with a bounded document fallback when the client route does not commit.
+- [ ] Recover successful repository creation with a bounded document fallback when the client route does not commit.
+- [x] Keep issue title and description views in sync after a successful edit even when the refreshed server snapshot is stale; verify the saved values survive reload.
+- [ ] Add cursor pagination to issue lists beyond the current 500-item API cap while retaining state and search filters.
+- [ ] Paginate profile repository lists without filtering private repositories after the page limit and hiding older visible repositories.
+- [ ] Add cursor pagination to profile activity beyond the latest 20 events.
+- [ ] Add cursor pagination to the personal audit feed beyond the latest 200 events.
+- [ ] Paginate pending review requests beyond the current 20-item inbox cap and keep the review count accurate.
+- [ ] Tell users when global literal search scans only the most recently updated repository window and provide a way to continue.
 - [x] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
 - [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
 - [x] Exercise a partial account-settings load failure and verify retry refetches keys, tokens, and two-factor state together in Chromium.

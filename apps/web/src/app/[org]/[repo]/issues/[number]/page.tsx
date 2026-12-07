@@ -7,7 +7,7 @@ import { PlanActionsClient } from "@/components/PlanActionsClient";
 import { IntentSidebar } from "@/components/IntentSidebar";
 import { IntentDiscussion, type IntentComment } from "@/components/IntentDiscussion";
 import { IntentStatusPill } from "@/components/IntentStatusPill";
-import { Markdown } from "@/components/Markdown";
+import { IntentDescriptionView, IntentTitleView } from "@/components/IntentDetailsView";
 import { GitBranch, GitPullRequest, Sparkles } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -60,10 +60,13 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
       <div className="lg:col-span-2">
       <header className="intent-detail-header">
         <a className="intent-detail-back" href={`/${org}/${repo}/issues`}>Issues <span aria-hidden="true">/</span> #{intent.number}</a>
-        <div className="intent-detail-title-row">
-          <h1>{intent.title}</h1>
-          <span>#{intent.number}</span>
-        </div>
+        <IntentTitleView
+          org={org}
+          repo={repo}
+          number={intent.number}
+          title={intent.title}
+          description={intent.description ?? ""}
+        />
         <div className="intent-detail-opened">
           <IntentStatusPill
             org={org}
@@ -91,10 +94,15 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
         )}
       </header>
 
-      <section className="intent-description-card card" aria-label="Issue description">
-        <div className="intent-description-heading"><span>{author?.name ?? author?.handle ?? "Deleted user"}</span><span>opened this {kindLabel(intent.kind).toLowerCase()}</span></div>
-        <Markdown text={intent.description || "No description was provided."} className="intent-description-body" />
-      </section>
+      <IntentDescriptionView
+        org={org}
+        repo={repo}
+        number={intent.number}
+        title={intent.title}
+        description={intent.description ?? ""}
+        authorName={author?.name ?? author?.handle ?? "Deleted user"}
+        kind={kindLabel(intent.kind)}
+      />
 
       {/* AI plan */}
       <div className="mb-4">
