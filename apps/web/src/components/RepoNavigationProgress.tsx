@@ -54,6 +54,24 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
   }, [defaultBranch, hide, org, repo, routeKey, start]);
 
   useEffect(() => {
+    const scheduleRouteRecovery = (destination: URL) => {
+      const destinationRoute = `${destination.pathname}?${new URLSearchParams(destination.search).toString()}`;
+      const expectedBranch = destination.searchParams.get("ref") ?? defaultBranch;
+      const expectedPath = destination.searchParams.get("path") ?? "";
+      const expectedContent = `${expectedBranch}\0${expectedPath}`;
+      if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
+      routeRecoveryRef.current = window.setTimeout(() => {
+        const current = new URL(window.location.href);
+        const currentRoute = `${current.pathname}?${new URLSearchParams(current.search).toString()}`;
+        const fileRouteDidNotRender = destination.pathname === `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`
+          && renderedContentRef.current !== expectedContent;
+        if (currentRoute !== destinationRoute || fileRouteDidNotRender) {
+          window.location.assign(destination.toString());
+        }
+        routeRecoveryRef.current = null;
+      }, 2_000);
+    };
+
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const target = event.target;
@@ -71,6 +89,7 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       // Update the indicator in place: a React state update in this shared
       // layout can interrupt the Next.js route transition started by the link.
       start();
+      scheduleRouteRecovery(destination);
     };
     const onProgrammaticNavigation = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; href?: string }>).detail;
@@ -79,19 +98,7 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       if (!detail.href) return;
 
       const destination = new URL(detail.href, window.location.href);
-      const destinationRoute = `${destination.pathname}?${new URLSearchParams(destination.search).toString()}`;
-      const expectedBranch = destination.searchParams.get("ref") ?? defaultBranch;
-      const expectedPath = destination.searchParams.get("path") ?? "";
-      const expectedContent = `${expectedBranch}\0${expectedPath}`;
-      if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
-      routeRecoveryRef.current = window.setTimeout(() => {
-        const current = new URL(window.location.href);
-        const currentRoute = `${current.pathname}?${new URLSearchParams(current.search).toString()}`;
-        if (currentRoute !== destinationRoute || renderedContentRef.current !== expectedContent) {
-          window.location.assign(destination.toString());
-        }
-        routeRecoveryRef.current = null;
-      }, 2_000);
+      scheduleRouteRecovery(destination);
     };
     const onRouteRendered = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; branch?: string; path?: string }>).detail;

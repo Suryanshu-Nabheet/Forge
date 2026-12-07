@@ -1023,12 +1023,34 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".pull-list-empty")).toContainText("No pull requests match these filters");
     await page.getByRole("link", { name: "Clear pull request filters" }).click();
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
+    let interruptedPrRoute = false;
+    const interruptPrRoute = async (route: Route) => {
+      const requestUrl = new URL(route.request().url());
+      if (!interruptedPrRoute && requestUrl.pathname === `/${org}/${repo}/pulls/1` && requestUrl.searchParams.has("_rsc")) {
+        interruptedPrRoute = true;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route("**/*", interruptPrRoute);
+    let prDetailDocumentNavigations = 0;
+    const trackPrDetailDocumentNavigation = (request: import("@playwright/test").Request) => {
+      if (request.isNavigationRequest() && request.resourceType() === "document") prDetailDocumentNavigations++;
+    };
+    page.on("request", trackPrDetailDocumentNavigation);
     await expectClientRouteTransition(
       page,
       page.locator(".pull-list-row"),
       (url) => url.pathname === `/${org}/${repo}/pulls/1` && url.searchParams.has("_rsc"),
       async () => expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible(),
+      undefined,
+      false,
     );
+    page.off("request", trackPrDetailDocumentNavigation);
+    expect(interruptedPrRoute).toBe(true);
+    expect(prDetailDocumentNavigations).toBe(1);
+    await page.unroute("**/*", interruptPrRoute);
 
     await reviewerPage.goto(`/${org}/${repo}/pulls/1`);
     await expect(reviewerPage.locator('[data-pr-actions-ready="true"]')).toBeAttached();

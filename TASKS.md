@@ -20,7 +20,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify keyboard help on narrow viewports and with keyboard-only navigation.
 - [x] Show confirmed pull-request reviews immediately and announce approval changes accessibly.
 - [x] Show confirmed issue comments and replies immediately after posting.
-- [x] Test repository progress behavior for browser back/forward and interrupted navigation.
+- [x] Test repository progress behavior for browser back/forward and interrupted navigation; fall back to one bounded document load when a repository link does not commit.
+- [ ] Diagnose why pull-request list detail links can receive a valid RSC response without committing the client route; retain the bounded document fallback until client navigation is reliable.
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [x] Reconcile optimistic issue and pull-request status after refresh errors or external updates.
