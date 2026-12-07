@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import pg from "pg";
 import { expect, test, type Page, type BrowserContext, type Locator, type Route } from "@playwright/test";
+import { browserDatabaseUrl } from "./database";
 
 const exec = promisify(execFile);
 const baseURL = process.env.FORGE_BROWSER_TEST_BASE_URL ?? "http://127.0.0.1:3100";
@@ -92,6 +94,23 @@ test.describe("Forge browser product flows", () => {
     expect(tokenResponse.ok()).toBe(true);
     ownerPat = ((await tokenResponse.json()) as { token: string }).token;
     await seedDefaultBranch();
+    await verifyRouteErrorRecovery(page, {
+      table: "branches",
+      route: `/${org}/${repo}`,
+      title: "This repository page could not be loaded",
+      description: "Your changes are safe.",
+      assertRecovered: async () => expect(page.getByText("search-target.txt")).toBeVisible(),
+    });
+    await verifyRouteErrorRecovery(page, {
+      table: "organizations",
+      route: `/${org}`,
+      title: "This page could not be loaded",
+      description: "Something went wrong while loading this page.",
+      assertRecovered: async () => {
+        await expect(page.locator(".org-repository-list")).toBeVisible();
+        await expect(page.getByRole("link", { name: new RegExp(repo) })).toBeVisible();
+      },
+    });
     await page.goto(`/${org}/${repo}`);
     await expect(page.getByText("search-target.txt")).toBeVisible();
     await expect(page.locator(".latest-commit-summary")).toContainText("Add browser project overview");
@@ -1535,6 +1554,41 @@ async function seedDefaultBranch(): Promise<void> {
   await exec("git", ["-C", workDir, "add", "README.md"]);
   await exec("git", ["-C", workDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Add browser project overview"]);
   await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:main"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+}
+
+async function verifyRouteErrorRecovery(page: Page, scenario: {
+  table: "branches" | "organizations";
+  route: string;
+  title: string;
+  description: string;
+  assertRecovered: () => Promise<void>;
+}): Promise<void> {
+  const blocker = new pg.Client({ connectionString: browserDatabaseUrl() });
+  await blocker.connect();
+  const backupTable = `${scenario.table}_retry_fixture`;
+  let renamed = false;
+
+  try {
+    await blocker.query(`ALTER TABLE "${scenario.table}" RENAME TO "${backupTable}"`);
+    renamed = true;
+    await page.goto(scenario.route, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: scenario.title })).toBeVisible();
+    await expect(page.getByRole("alert", { name: scenario.title })).toContainText(scenario.description);
+    await expect(page.getByRole("heading", { name: scenario.title })).toBeFocused();
+  } finally {
+    try {
+      if (renamed) {
+        await blocker.query(`ALTER TABLE "${backupTable}" RENAME TO "${scenario.table}"`);
+        await blocker.query(`SELECT count(*) FROM "${scenario.table}"`);
+      }
+    } finally {
+      await blocker.end();
+    }
+  }
+
+  await page.getByRole("button", { name: "Try again" }).click();
+  await scenario.assertRecovered();
+  await expect(page.getByRole("heading", { name: scenario.title })).toHaveCount(0);
 }
 
 async function pushFeatureBranch(): Promise<void> {

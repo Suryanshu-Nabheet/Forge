@@ -28,20 +28,26 @@ export function RouteLoadingFallback() {
 export function RouteErrorFallback({
   onRetry,
   onHome,
+  eyebrow = "Page error",
+  title = "This page could not be loaded",
+  description = "Something went wrong while loading this page. Try again, or return to your dashboard.",
+  homeLabel = "Back to dashboard",
 }: {
   onRetry: () => void;
   onHome: () => void;
+  eyebrow?: string;
+  title?: string;
+  description?: string;
+  homeLabel?: string;
 }) {
   return (
     <section className="card mx-auto max-w-[720px] p-6 sm:p-8" role="alert" aria-labelledby="route-error-title">
-      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--red)]">Page error</p>
-      <h1 id="route-error-title" className="mt-2 text-xl font-semibold">This page could not be loaded</h1>
-      <p className="mt-2 max-w-prose text-sm text-[var(--text-dim)]">
-        Something went wrong while loading this page. Try again, or return to your dashboard.
-      </p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--red)]">{eyebrow}</p>
+      <h1 id="route-error-title" tabIndex={-1} className="mt-2 text-xl font-semibold">{title}</h1>
+      <p className="mt-2 max-w-prose text-sm text-[var(--text-dim)]">{description}</p>
       <div className="mt-5 flex flex-wrap gap-2">
         <button type="button" className="btn btn-primary" onClick={onRetry}>Try again</button>
-        <button type="button" className="btn" onClick={onHome}>Back to dashboard</button>
+        <button type="button" className="btn" onClick={onHome}>{homeLabel}</button>
       </div>
     </section>
   );

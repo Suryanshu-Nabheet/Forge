@@ -26,7 +26,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Refresh issue status and sidebar controls from the read-authorized issue API when a repository tab regains focus; cover external updates after an aborted RSC refresh.
 - [x] Keep client route transitions intact while carrying new pull-request counts into the destination and announcing them accessibly.
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
-- [ ] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
+- [x] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
 - [ ] Cover personal access token creation, one-time token display, revocation, and rejection of a revoked token in Chromium.
 - [ ] Cover SSH key validation and removal in the browser, then clone a repository through the newly registered key.
 - [ ] Cover browser-based TOTP enrollment, challenged login, and recovery-code use from end to end.
