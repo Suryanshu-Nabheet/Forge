@@ -5,6 +5,7 @@ import { currentUser } from "@/server/session";
 import { RepoSocialButtons } from "@/components/RepoSocialButtons";
 import { RepoTabs } from "@/components/RepoTabs";
 import { RepoNavigationProgress } from "@/components/RepoNavigationProgress";
+import Link from "next/link";
 import { Globe2, LockKeyhole } from "lucide-react";
 
 export default async function RepoLayout({
@@ -41,6 +42,7 @@ export default async function RepoLayout({
           </h1>
           <span className="flex-1" />
           <RepoSocialButtons
+            key={`${org}/${repo}`}
             org={org}
             repo={repo}
             social={social}
@@ -51,9 +53,9 @@ export default async function RepoLayout({
         {forkedFrom && (
           <p className="text-[12px] text-[var(--text-faint)] mt-1">
             forked from{" "}
-            <a className="text-[var(--accent)]" href={`/${forkedFrom.orgSlug}/${forkedFrom.name}`}>
+            <Link className="text-[var(--accent)]" href={`/${forkedFrom.orgSlug}/${forkedFrom.name}`}>
               {forkedFrom.orgSlug}/{forkedFrom.name}
-            </a>
+            </Link>
           </p>
         )}
         {info.description && <p className="text-[13px] text-[var(--text-dim)] mt-2">{info.description}</p>}

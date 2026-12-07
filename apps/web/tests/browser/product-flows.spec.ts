@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import pg from "pg";
-import { expect, test, type Page, type BrowserContext, type Locator, type Route } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { browserDatabaseUrl } from "./database";
 
 const exec = promisify(execFile);
@@ -518,6 +518,26 @@ test.describe("Forge browser product flows", () => {
     await expect(page).toHaveURL(new RegExp(`/${owner.handle}/${repo}$`));
     await expect(page.getByText(`forked from ${org}/${repo}`)).toBeVisible();
     await page.unroute(forkEndpoint);
+
+    const forkStar = page.getByRole("button", { name: /^Star\b/ });
+    await forkStar.click();
+    await expect(page.getByRole("button", { name: /^Starred\b/ })).toHaveText(/^Starred\s*1$/);
+    const forkWatch = page.getByRole("button", { name: /^Watch\b/ });
+    await forkWatch.click();
+    await expect(page.getByRole("button", { name: /^Watching\b/ })).toHaveText(/^Watching\s*1$/);
+
+    let documentNavigations = 0;
+    const countDocumentNavigation = (request: Request) => {
+      if (request.isNavigationRequest() && request.resourceType() === "document") documentNavigations += 1;
+    };
+    page.on("request", countDocumentNavigation);
+    await page.getByRole("link", { name: `${org}/${repo}`, exact: true }).click();
+    await expect(page).toHaveURL(repoPath);
+    await expect(page.getByRole("heading", { name: new RegExp(`${org}\\s+${repo}`) })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Star\b/ })).toHaveText(/^Star\s*0$/);
+    await expect(page.getByRole("button", { name: /^Watch\b/ })).toHaveText(/^Watch\s*0$/);
+    expect(documentNavigations).toBe(0);
+    page.off("request", countDocumentNavigation);
 
     await page.goto(repoPath);
     await expect(page.locator(".repo-social button").nth(2)).toHaveText(/^Fork\s*1$/);

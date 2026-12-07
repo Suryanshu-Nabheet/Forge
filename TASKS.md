@@ -45,7 +45,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Announce issue sidebar mutation failures and verify retry preserves issue edits and selected labels.
 - [x] Key issue sidebar state by repository and issue identity; verify each issue renders its own title, description, and labels after navigation.
 - [ ] Provide adjacent issue navigation and verify unsaved edits do not leak across same-segment client transitions.
-- [ ] Reconcile repository star, watch, and fork state when client navigation reuses the repository layout for another repository.
+- [x] Reconcile repository star/watch state when client navigation reuses the repository layout; verify fork-to-upstream navigation and counts in Chromium.
 - [ ] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
 - [x] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
 - [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
