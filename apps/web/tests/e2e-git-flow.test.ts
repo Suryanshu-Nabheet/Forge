@@ -47,7 +47,13 @@ async function waitForServer(timeoutMs = 90_000): Promise<void> {
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`${BASE}/login`);
-      if (res.ok) return;
+      if (res.ok) {
+        // Drain the SSR response before returning so undici can safely reuse
+        // its connection after the test's long-running Git transfers.
+        await res.arrayBuffer();
+        return;
+      }
+      await res.body?.cancel();
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 500));
   }
