@@ -62,9 +62,25 @@ function cursorPageUrl(html: string, path: string, direction: "older" | "newer")
 }
 
 function mainContent(html: string): string {
-  const match = /<main\b[^>]*>([\s\S]*?)<\/main>/.exec(html);
-  if (!match) throw new Error("rendered page is missing its main content");
-  return match[1]!;
+  // Next streams pages behind loading.tsx fallbacks. Inspect the completed
+  // route subtree instead of only the first <main> chunk, which may be the
+  // initial loading shell.
+  const root = /<div\b[^>]*\bclass="(?:org-page|workspace-page)"[^>]*>/.exec(html);
+  if (root) {
+    const divTags = /<\/?div\b[^>]*>/g;
+    divTags.lastIndex = root.index;
+    let depth = 0;
+    let tag: RegExpExecArray | null;
+    while ((tag = divTags.exec(html))) {
+      depth += tag[0].startsWith("</") ? -1 : 1;
+      if (depth === 0) return html.slice(root.index, divTags.lastIndex);
+    }
+    throw new Error("rendered workspace container is not closed");
+  }
+
+  const main = /<main\b[^>]*>([\s\S]*?)<\/main>/.exec(html);
+  if (!main) throw new Error("rendered page is missing its main content");
+  return main[1]!;
 }
 
 async function waitForServer(timeoutMs = 90_000): Promise<void> {
