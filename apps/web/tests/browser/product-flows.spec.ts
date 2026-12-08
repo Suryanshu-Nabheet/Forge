@@ -940,11 +940,12 @@ test.describe("Forge browser product flows", () => {
       await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe(visibilityState);
     };
     try {
+      await expect(page.locator(".intent-status-pill")).toHaveAttribute("data-refresh-ready", "true");
       expect(await page.evaluate(() => document.visibilityState)).toBe("visible");
       // Headless Chromium does not reliably transfer native focus between pages.
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await setIssuePageVisibility("hidden");
       await setIssuePageVisibility("visible");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect.poll(() => ({ requests: issueStatusRequests.length, intercepted: issueStatusRefreshes }))
         .toEqual({ requests: 1, intercepted: 1 });
 
@@ -952,9 +953,9 @@ test.describe("Forge browser product flows", () => {
         data: { status: "open" },
       });
       expect(externalIssueReopen.ok()).toBe(true);
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await setIssuePageVisibility("hidden");
       await setIssuePageVisibility("visible");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       const releaseStaleResponse = () => releaseStaleIssueStatusResponse();
       releaseStaleResponse();
       await expect.poll(() => issueStatusRefreshes).toBeGreaterThanOrEqual(2);

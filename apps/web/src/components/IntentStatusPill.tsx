@@ -20,6 +20,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
   const currentStatusRef = useRef(currentStatus);
   currentStatusRef.current = currentStatus;
   const statusVersionRef = useRef(statusVersion);
+  const statusMonitorRef = useRef<HTMLSpanElement | null>(null);
   statusVersionRef.current = statusVersion;
 
   useEffect(() => {
@@ -100,7 +101,9 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     window.addEventListener("forge:repo-issue-status-changed", onStatusChanged);
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    if (statusMonitorRef.current) statusMonitorRef.current.dataset.refreshReady = "true";
     return () => {
+      if (statusMonitorRef.current) statusMonitorRef.current.dataset.refreshReady = "false";
       active = false;
       if (refreshSignalTimer !== undefined) window.clearTimeout(refreshSignalTimer);
       refreshAbort?.abort();
@@ -111,7 +114,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
   }, [org, repo, number]);
 
   return (
-    <span className={`intent-status-pill status-${currentStatus}`}>
+    <span className={`intent-status-pill status-${currentStatus}`} ref={statusMonitorRef} data-refresh-ready="false">
       <CircleDot size={12} aria-hidden="true" />{statusLabel(currentStatus)}
     </span>
   );
