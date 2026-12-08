@@ -2492,7 +2492,6 @@ test.describe("Forge browser product flows", () => {
     const accountWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(accountWidth.document, `account settings overflow at ${accountWidth.viewport}px`).toBeLessThanOrEqual(accountWidth.viewport + 1);
 
-    const logoMark = page.locator(".forge-mark").first();
     const darkThemeColors = await page.evaluate(() => {
       const mark = document.querySelector(".forge-mark rect");
       return {
