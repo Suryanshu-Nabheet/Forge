@@ -107,7 +107,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.
 - [x] Verify Git CGI processes are stopped after client disconnects and report backend failures safely before and after headers.
 
-- [ ] Paginate repository branch listings in the server page and branch-list API so large repositories do not render or serialize every ref; test continuation and default-branch behavior.
+- [x] Paginate repository branch listings in the server page and branch-list API so large repositories do not render or serialize every ref; test continuation and default-branch behavior (CI run 232 passed).
+- [ ] Replace unbounded branch arrays passed to repository code and compare pages with bounded searchable selectors; verify branches outside the initial page remain selectable without serializing every ref in server props.
 - [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
