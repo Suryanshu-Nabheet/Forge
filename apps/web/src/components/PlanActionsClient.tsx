@@ -20,6 +20,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
   );
   const planButtonRef = useRef<HTMLButtonElement>(null);
   const scaffoldButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef<"plan" | "scaffold" | null>(null);
 
   useEffect(() => {
     if (refreshUntil === null) return;
@@ -71,9 +72,18 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
     };
   }, [number, org, refreshUntil, repo, router]);
 
+  useEffect(() => {
+    if (busy !== null) return;
+    const action = restoreFocusRef.current;
+    if (action === null) return;
+    restoreFocusRef.current = null;
+    const button = action === "plan" ? planButtonRef.current : scaffoldButtonRef.current;
+    if (button && !button.disabled && document.activeElement === document.body) button.focus();
+  }, [busy]);
+
   async function run(action: "plan" | "scaffold") {
     const actionButton = action === "plan" ? planButtonRef : scaffoldButtonRef;
-    const shouldRestoreFocus = document.activeElement === actionButton.current;
+    if (document.activeElement === actionButton.current) restoreFocusRef.current = action;
     setBusy(action);
     setError(null);
     setCanRetryPlanStatus(false);
@@ -113,11 +123,6 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
-      if (shouldRestoreFocus) {
-        window.requestAnimationFrame(() => {
-          if (document.activeElement === document.body) actionButton.current?.focus();
-        });
-      }
     }
   }
 
