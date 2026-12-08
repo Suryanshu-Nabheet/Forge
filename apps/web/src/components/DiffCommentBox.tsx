@@ -3,7 +3,7 @@
 // Inline comment composer anchored to a diff line (path/line/side), with
 // optional threading (inReplyTo for replies).
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MessageSquare } from "lucide-react";
 
@@ -71,11 +71,16 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const restoreTriggerFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (open || !restoreTriggerFocusRef.current) return;
+    restoreTriggerFocusRef.current = false;
+    if (document.activeElement === document.body) triggerRef.current?.focus();
+  }, [open]);
 
   function restoreTriggerFocus() {
-    window.requestAnimationFrame(() => {
-      if (document.activeElement === document.body) triggerRef.current?.focus();
-    });
+    restoreTriggerFocusRef.current = true;
   }
 
   async function submit() {
