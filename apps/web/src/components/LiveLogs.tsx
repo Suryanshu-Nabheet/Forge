@@ -56,21 +56,20 @@ export function LiveLogs({ org, repo, prNumber, initial, defaultOpen = false }: 
     es.addEventListener("log", (ev) => {
       try {
         const data = JSON.parse((ev as MessageEvent).data) as Record<string, unknown>;
+        const id = data.id;
+        const level = data.level;
+        const message = data.message;
         if (
-          typeof data.id !== "number" ||
-          !Number.isSafeInteger(data.id) ||
-          data.id <= 0 ||
-          (data.level !== "info" && data.level !== "warn" && data.level !== "error") ||
-          typeof data.message !== "string"
+          typeof id !== "number" ||
+          !Number.isSafeInteger(id) ||
+          id <= 0 ||
+          (level !== "info" && level !== "warn" && level !== "error") ||
+          typeof message !== "string"
         ) {
           refreshPage();
           return;
         }
-        setEvents((previous) => mergeLogEvents(previous, [{
-          id: data.id,
-          level: data.level,
-          message: data.message,
-        }]));
+        setEvents((previous) => mergeLogEvents(previous, [{ id, level, message }]));
       } catch { /* malformed frame */ }
     });
     es.addEventListener("tick", () => {
