@@ -3,6 +3,7 @@
 import { and, count, eq } from "drizzle-orm";
 import { db, organizations, repositories } from "@forge/db";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import {
   ArrowRight, Building2, FolderGit2, GitBranch, GitPullRequest, Globe2,
   LockKeyhole, Plus, Search,
@@ -31,9 +32,7 @@ export default async function OrgPage({ params, searchParams }: {
   const pageParams = await searchParams;
   const orgRows = await db.select().from(organizations).where(eq(organizations.slug, orgSlug)).limit(1);
   const org = orgRows[0];
-  if (!org) {
-    return <div className="p-8 text-center text-[var(--text-dim)]">Organization not found: {orgSlug}</div>;
-  }
+  if (!org) notFound();
 
   const user = await currentUser();
   const you = user ? await roleInOrg(org.id, user.id) : "none";

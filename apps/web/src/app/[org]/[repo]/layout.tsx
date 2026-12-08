@@ -6,6 +6,7 @@ import { RepoSocialButtons } from "@/components/RepoSocialButtons";
 import { RepoTabs } from "@/components/RepoTabs";
 import { RepoNavigationProgress } from "@/components/RepoNavigationProgress";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Globe2, LockKeyhole } from "lucide-react";
 
 export default async function RepoLayout({
@@ -17,9 +18,7 @@ export default async function RepoLayout({
 }) {
   const { org, repo } = await params;
   const info = await findVisibleRepo(org, repo);
-  if (!info) {
-    return <div className="p-8 text-center text-[var(--text-dim)]">Repository not found: {org}/{repo}</div>;
-  }
+  if (!info) notFound();
   const user = await currentUser();
   const [social, forkedFrom, openCounts] = await Promise.all([
     repoSocial(info.repoId, user?.id ?? null),
