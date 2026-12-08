@@ -1688,6 +1688,69 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Add member" }).click();
     await expect(page.getByText(`@${reviewer.handle}`, { exact: true })).toBeVisible();
 
+    await page.addInitScript((targetPath) => {
+      const NativeEventSource = window.EventSource;
+      type LogHarnessSource = {
+        open: () => void;
+        fail: () => void;
+        emitLog: (data: { id: number; level: "info" | "warn" | "error"; message: string }) => void;
+      };
+      const sources: LogHarnessSource[] = [];
+      class InterceptedEventSource {
+        url: string;
+        readyState = NativeEventSource.CONNECTING;
+        onerror: ((event: Event) => unknown) | null = null;
+        private listeners = new Map<string, Array<EventListenerOrEventListenerObject>>();
+        constructor(url: string | URL, init?: EventSourceInit) {
+          this.url = String(url);
+          if (new URL(this.url, window.location.href).pathname !== targetPath) {
+            return new NativeEventSource(url, init) as unknown as InterceptedEventSource;
+          }
+          this.readyState = NativeEventSource.CONNECTING;
+          sources.push(this as unknown as LogHarnessSource);
+        }
+        addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+          const registered = this.listeners.get(type) ?? [];
+          registered.push(listener);
+          this.listeners.set(type, registered);
+        }
+        close() {
+          this.readyState = NativeEventSource.CLOSED;
+        }
+        open() {
+          this.readyState = NativeEventSource.OPEN;
+          this.fire("open");
+        }
+        fail() {
+          this.readyState = NativeEventSource.CONNECTING;
+          this.fire("error");
+          this.onerror?.(new Event("error"));
+        }
+        emitLog(data: { id: number; level: "info" | "warn" | "error"; message: string }) {
+          this.fire("log", data);
+        }
+        private fire(type: string, data?: unknown) {
+          const event = type === "log"
+            ? new MessageEvent(type, { data: JSON.stringify(data) })
+            : new Event(type);
+          for (const listener of this.listeners.get(type) ?? []) {
+            if (typeof listener === "function") listener.call(this as unknown as EventTarget, event);
+            else listener.handleEvent(event);
+          }
+        }
+      }
+      Object.assign(InterceptedEventSource, {
+        CONNECTING: NativeEventSource.CONNECTING,
+        OPEN: NativeEventSource.OPEN,
+        CLOSED: NativeEventSource.CLOSED,
+      });
+      Object.defineProperty(window, "EventSource", {
+        configurable: true,
+        writable: true,
+        value: InterceptedEventSource as unknown as typeof EventSource,
+      });
+      (window as Window & { __forgeLogEventSources?: LogHarnessSource[] }).__forgeLogEventSources = sources;
+    }, `/api/sse/${org}/${repo}/pr-1`);
     await page.goto(`/${org}/${repo}/pulls/new?base=main&head=feature-browser`);
     await captureResponsiveUi(page, "new-pull-request");
     await expect(page.locator("select").nth(1)).toHaveValue("feature-browser");
@@ -1951,6 +2014,90 @@ test.describe("Forge browser product flows", () => {
     await expect(buildLogs).not.toHaveAttribute("open");
     await buildLogs.locator("summary").click();
     await expect(buildLogs).toHaveAttribute("open", "");
+
+    const logFixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await logFixtureDb.connect();
+    let logFixtureRunId: number | undefined;
+    try {
+      const pullRequestResult = await logFixtureDb.query(
+        `SELECT pr.id, pr.repo_id
+         FROM pull_requests pr
+         JOIN repositories r ON r.id = pr.repo_id
+         JOIN organizations o ON o.id = r.org_id
+         WHERE o.slug = $1 AND r.name = $2 AND pr.number = 1`,
+        [org, repo],
+      );
+      expect(pullRequestResult.rows).toHaveLength(1);
+      const pullRequestId = pullRequestResult.rows[0]!.id as number;
+      const repositoryId = pullRequestResult.rows[0]!.repo_id as number;
+      const runResult = await logFixtureDb.query(
+        `INSERT INTO job_runs (type, repo_id, pr_id, status, payload, started_at)
+         VALUES ('pr_review', $1, $2, 'running', '{}'::jsonb, now())
+         RETURNING id`,
+        [repositoryId, pullRequestId],
+      );
+      logFixtureRunId = runResult.rows[0]!.id as number;
+
+      await page.waitForFunction(() => (
+        (window as Window & { __forgeLogEventSources?: unknown[] }).__forgeLogEventSources?.length === 1
+      ));
+      const logStatus = buildLogs.locator(".live-logs-status");
+      await expect(logStatus).toContainText("Connecting");
+      await page.evaluate(() => {
+        const sources = (window as Window & { __forgeLogEventSources?: Array<{ open: () => void }> }).__forgeLogEventSources;
+        sources?.[0]?.open();
+      });
+      await expect(logStatus).toContainText("Live");
+
+      const liveLogResult = await logFixtureDb.query(
+        `INSERT INTO job_events (job_run_id, level, message)
+         VALUES ($1, 'info', 'Live reconnect fixture') RETURNING id`,
+        [logFixtureRunId],
+      );
+      const liveLogId = liveLogResult.rows[0]!.id as number;
+      await page.evaluate((id) => {
+        const sources = (window as Window & { __forgeLogEventSources?: Array<{
+          emitLog: (data: { id: number; level: "info"; message: string }) => void;
+        }> }).__forgeLogEventSources;
+        sources?.[0]?.emitLog({ id, level: "info", message: "Live reconnect fixture" });
+      }, liveLogId);
+      await expect(buildLogs.getByText("Live reconnect fixture", { exact: true })).toHaveCount(1);
+
+      await page.evaluate(() => {
+        const sources = (window as Window & { __forgeLogEventSources?: Array<{ fail: () => void }> }).__forgeLogEventSources;
+        sources?.[0]?.fail();
+      });
+      await expect(logStatus).toContainText("Reconnecting");
+
+      const recoveredLogResult = await logFixtureDb.query(
+        `INSERT INTO job_events (job_run_id, level, message)
+         VALUES ($1, 'warn', 'Recovered reconnect fixture') RETURNING id`,
+        [logFixtureRunId],
+      );
+      const recoveredLogId = recoveredLogResult.rows[0]!.id as number;
+      await page.evaluate(() => {
+        const sources = (window as Window & { __forgeLogEventSources?: Array<{ open: () => void }> }).__forgeLogEventSources;
+        sources?.[0]?.open();
+      });
+      await expect(buildLogs.getByText("Recovered reconnect fixture", { exact: true })).toHaveCount(1);
+      await expect(logStatus).toContainText("Live");
+      await page.evaluate((id) => {
+        const sources = (window as Window & { __forgeLogEventSources?: Array<{
+          emitLog: (data: { id: number; level: "warn"; message: string }) => void;
+        }> }).__forgeLogEventSources;
+        sources?.[0]?.emitLog({ id, level: "warn", message: "Recovered reconnect fixture" });
+      }, recoveredLogId);
+      await expect(buildLogs.getByText("Recovered reconnect fixture", { exact: true })).toHaveCount(1);
+      await expect(buildLogs.getByText("Live reconnect fixture", { exact: true })).toHaveCount(1);
+    } finally {
+      try {
+        if (logFixtureRunId !== undefined) {
+          await logFixtureDb.query("DELETE FROM job_runs WHERE id = $1", [logFixtureRunId]);
+        }
+      } finally {
+        await logFixtureDb.end();
+      }
+    }
 
     let failStatus = true;
     const statusEndpoint = `**/api/${org}/${repo}/pulls/1/status`;

@@ -484,8 +484,9 @@ export async function prJobEvents(prId: number) {
   if (runs.length === 0) return [];
   const events = await db.select().from(jobEvents)
     .where(sql`${jobEvents.jobRunId} IN (${sql.join(runs.map((r) => sql`${r.id}`), sql`, `)})`)
-    .orderBy(jobEvents.id);
-  return events;
+    .orderBy(desc(jobEvents.id))
+    .limit(200);
+  return events.reverse();
 }
 
 // ---------- notifications ----------

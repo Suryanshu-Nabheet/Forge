@@ -70,7 +70,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Announce implementation-plan and scaffold action success, failure, and pending state accessibly; cover keyboard-only feedback.
 - [x] Prevent simultaneous plan requests from queuing duplicate workers or consuming multiple AI quota slots; cover active and concurrent retries.
 - [ ] Announce plan-polling timeouts with a clear recovery path and refresh the issue page only when the plan reaches a terminal state.
-- [ ] Expose connecting and reconnecting states for pull-request job logs; verify reconnects do not lose or duplicate displayed lines.
+- [x] Expose connecting and reconnecting states for pull-request job logs; verify reconnects do not lose or duplicate displayed lines.
 - [x] Restore keyboard focus to the originating inline-comment control after canceling or posting a comment.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.

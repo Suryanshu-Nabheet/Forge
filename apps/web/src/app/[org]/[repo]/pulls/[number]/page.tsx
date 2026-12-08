@@ -150,6 +150,7 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         </section>
       )}
       <LiveLogs
+        key={`${org}/${repo}/${pr.number}`}
         org={org}
         repo={repo}
         prNumber={pr.number}

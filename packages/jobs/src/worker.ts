@@ -420,9 +420,13 @@ async function logEvent(
   message: string,
   prRef?: { id: number; number: number; org: string; repo: string },
 ): Promise<void> {
-  await db.insert(jobEvents).values({ jobRunId: runId, level, message });
-  ssePublish(`job-${runId}`, "log", { level, message });
-  if (prRef) ssePublish(`${prRef.org}/${prRef.repo}/pr-${prRef.number}`, "log", { level, message });
+  const [event] = await db.insert(jobEvents)
+    .values({ jobRunId: runId, level, message })
+    .returning({ id: jobEvents.id });
+  if (!event) throw new Error("job event insert did not return an id");
+  const payload = { id: event.id, level, message };
+  ssePublish(`job-${runId}`, "log", payload);
+  if (prRef) ssePublish(`${prRef.org}/${prRef.repo}/pr-${prRef.number}`, "log", payload);
   const activitySignal = createPublicActivitySignal();
   ssePublish(`pr-activity`, activitySignal.event, activitySignal.data);
 }
