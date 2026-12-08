@@ -14,6 +14,17 @@ export interface LogEvent {
 
 const MAX_VISIBLE_LOG_EVENTS = 200;
 
+function isLogEvent(value: unknown): value is LogEvent {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  const id = candidate.id;
+  const level = candidate.level;
+  const message = candidate.message;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+    && (level === "info" || level === "warn" || level === "error")
+    && typeof message === "string";
+}
+
 type ConnectionStatus = "connecting" | "live" | "reconnecting" | "disconnected";
 
 function mergeLogEvents(current: LogEvent[], incoming: LogEvent[]): LogEvent[] {
@@ -43,6 +54,18 @@ export function LiveLogs({ org, repo, prNumber, initial, defaultOpen = false }: 
     const es = new EventSource(`/api/sse/${org}/${repo}/pr-${prNumber}`);
     let hasConnected = false;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const replayLogs = async () => {
+      try {
+        const response = await fetch(`/api/${org}/${repo}/pulls/${prNumber}/logs`, { cache: "no-store" });
+        if (!response.ok) return;
+        const payload: unknown = await response.json();
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+        const rows = (payload as Record<string, unknown>).events;
+        if (!Array.isArray(rows)) return;
+        const recovered = rows.filter(isLogEvent);
+        setEvents((previous) => mergeLogEvents(previous, recovered));
+      } catch { /* the next reconnect or heartbeat will retry */ }
+    };
     const refreshPage = () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => router.refresh(), 250);
@@ -51,25 +74,16 @@ export function LiveLogs({ org, repo, prNumber, initial, defaultOpen = false }: 
       const isReconnect = hasConnected;
       hasConnected = true;
       setConnectionStatus("live");
-      if (isReconnect) refreshPage();
+      if (isReconnect) void replayLogs();
     });
     es.addEventListener("log", (ev) => {
       try {
-        const data = JSON.parse((ev as MessageEvent).data) as Record<string, unknown>;
-        const id = data.id;
-        const level = data.level;
-        const message = data.message;
-        if (
-          typeof id !== "number" ||
-          !Number.isSafeInteger(id) ||
-          id <= 0 ||
-          (level !== "info" && level !== "warn" && level !== "error") ||
-          typeof message !== "string"
-        ) {
-          refreshPage();
+        const data = JSON.parse((ev as MessageEvent).data) as unknown;
+        if (!isLogEvent(data)) {
+          void replayLogs();
           return;
         }
-        setEvents((previous) => mergeLogEvents(previous, [{ id, level, message }]));
+        setEvents((previous) => mergeLogEvents(previous, [data]));
       } catch { /* malformed frame */ }
     });
     es.addEventListener("tick", () => {

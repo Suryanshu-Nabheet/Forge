@@ -2075,9 +2075,21 @@ test.describe("Forge browser product flows", () => {
         [logFixtureRunId],
       );
       const recoveredLogId = recoveredLogResult.rows[0]!.id as number;
+      const replayPath = `/api/${org}/${repo}/pulls/1/logs`;
+      const replayResponsePromise = page.waitForResponse((response) => new URL(response.url()).pathname === replayPath);
       await page.evaluate(() => {
         const sources = (window as Window & { __forgeLogEventSources?: Array<{ open: () => void }> }).__forgeLogEventSources;
         sources?.[0]?.open();
+      });
+      const replayResponse = await replayResponsePromise;
+      expect(replayResponse.status()).toBe(200);
+      const replayBody = await replayResponse.json() as {
+        events: Array<{ id: number; level: string; message: string }>;
+      };
+      expect(replayBody.events).toContainEqual({
+        id: recoveredLogId,
+        level: "warn",
+        message: "Recovered reconnect fixture",
       });
       await expect(buildLogs.getByText("Recovered reconnect fixture", { exact: true })).toHaveCount(1);
       await expect(logStatus).toContainText("Live");
