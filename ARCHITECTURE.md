@@ -186,7 +186,7 @@ Intent page → "Draft Implementation Plan" → queued AI plan job → structure
 
 Postgres-backed queue: `job_queue` table, atomic claim via a single `UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED)` statement, 500ms polling, exponential-backoff retries, bounded in-flight concurrency (8), and a reaper that requeues jobs left `active` by a dead worker (>10 min).
 
-Job types: `semantic_index`, `pr_review`, `qa_answer`, `intent_plan`, `preview_build`. Every job writes log lines to `job_events` (streamed to the UI over SSE) and a `job_runs` row for status.
+Known job queues: `semantic_index`, `pr_review`, `qa_answer`, `intent_plan`, `preview_build`, and `branch_delete_reconcile`. Before dispatch, the worker validates each persisted queue name and its required payload fields. Unknown queues and malformed payloads fail immediately with an error recorded on both the queue row and its `job_runs` diagnostic row; unknown names use the `unknown` run type. Transient handler failures continue through the normal retry policy. Each claimed attempt gets a `job_runs` row, and handlers emit progress to `job_events` where applicable (streamed to the UI over SSE for pull-request jobs).
 
 ## 6b. Webhooks (`packages/jobs/src/webhooks.ts`)
 

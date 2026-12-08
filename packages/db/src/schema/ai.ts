@@ -14,7 +14,7 @@ import {
   primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { JobType, JobStatus, PreviewStatus } from "@forge/shared";
+import type { JobRunType, JobStatus, PreviewStatus } from "@forge/shared";
 import { repositories } from "./repos";
 import { pullRequests } from "./collab";
 import { users } from "./auth";
@@ -117,7 +117,7 @@ export const jobRuns = pgTable(
   {
     id: serial("id").primaryKey(),
     jobQueueId: integer("job_queue_id").references(() => jobQueue.id, { onDelete: "cascade" }),
-    type: text("type").$type<JobType>().notNull(),
+    type: text("type").$type<JobRunType>().notNull(),
     repoId: integer("repo_id").references(() => repositories.id, { onDelete: "cascade" }),
     prId: integer("pr_id").references(() => pullRequests.id, { onDelete: "cascade" }),
     status: text("status").$type<JobStatus>().notNull().default("queued"),

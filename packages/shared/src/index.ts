@@ -5,7 +5,8 @@ export type Visibility = "public" | "private";
 export type PrStatus = "open" | "merged" | "closed";
 export type IntentStatus = "open" | "in_progress" | "in_review" | "merge_ready" | "done" | "closed";
 export type IntentKind = "issue" | "spec" | "intent";
-export type JobType = "semantic_index" | "pr_review" | "qa_answer" | "intent_plan" | "preview_build";
+export type JobType = keyof JobPayloadMap;
+export type JobRunType = JobType | "unknown";
 export type JobStatus = "queued" | "running" | "done" | "failed";
 export type PreviewStatus = "queued" | "building" | "running" | "succeeded" | "failed" | "exited";
 export type CommentKind = "ai_review" | "ai_plan" | "human";
@@ -122,6 +123,16 @@ export interface JobPayloadMap {
   qa_answer: { repoId: number; branch: string; question: string; askerId: number | null };
   intent_plan: { repoId: number; intentId: number };
   preview_build: { repoId: number; prId: number; commitSha: string; branch: string };
+  branch_delete_reconcile: {
+    repoId: number;
+    org: string;
+    repo: string;
+    branch: string;
+    expectedSha: string;
+    actorId: number;
+    actorHandle: string;
+    recoveryId: string;
+  };
 }
 
 export type JobPayload<T extends keyof JobPayloadMap> = JobPayloadMap[T];

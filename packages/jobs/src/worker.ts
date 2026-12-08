@@ -10,6 +10,7 @@ import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQ
 import { diffCommits, revParse, catFileText, lsTree } from "@forge/git";
 import type { DiffFile, CodeChunk } from "@forge/shared";
 import { recoverBranchDeletion } from "./branch-deletion";
+import { InvalidQueuedJobError, jobRunType, parseQueuedJob, type QueuedJob } from "./queued-job";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -169,7 +170,7 @@ async function sleep(ms: number): Promise<void> {
 interface ClaimedJob {
   id: number;
   queue: string;
-  payload: Record<string, unknown>;
+  payload: unknown;
   attempts: number;
   maxAttempts: number;
 }
@@ -243,10 +244,21 @@ async function runJobWithLease(job: ClaimedJob): Promise<void> {
 
 async function runJob(job: Job): Promise<void> {
   const { id, queue, payload, attempts, maxAttempts } = job;
+  let queuedJob: QueuedJob | null = null;
+  let validationError: InvalidQueuedJobError | null = null;
+  try {
+    queuedJob = parseQueuedJob(queue, payload);
+  } catch (error) {
+    if (error instanceof InvalidQueuedJobError) validationError = error;
+    else throw error;
+  }
+
+  const payloadRecord = asPayloadRecord(payload);
   // job_run row for observability. repoId/prId come from the payload so
   // the run can be scoped for SSE authz and per-PR log lookups.
-  const repoId = typeof payload.repoId === "number" ? payload.repoId : null;
-  const prId = typeof payload.prId === "number" ? payload.prId : null;
+  const repoId = safePositiveId(payloadRecord?.repoId);
+  const prId = safePositiveId(payloadRecord?.prId);
+  const runPayload = payloadRecord ?? { invalidPayload: payload };
   // The repo/PR may have been deleted between enqueue and run — the FK
   // would crash the job. Insert without them first when they're stale.
   let run: { id: number } | undefined;
@@ -254,20 +266,20 @@ async function runJob(job: Job): Promise<void> {
   try {
     [run] = await db.insert(jobRuns).values({
       jobQueueId: id,
-      type: queue as never,
+      type: jobRunType(queue),
       repoId,
       prId,
-      payload,
+      payload: runPayload,
       status: "running",
       startedAt: runStartedAt,
     }).returning({ id: jobRuns.id });
   } catch {
     [run] = await db.insert(jobRuns).values({
       jobQueueId: id,
-      type: queue as never,
+      type: jobRunType(queue),
       repoId: null,
       prId: null,
-      payload,
+      payload: runPayload,
       status: "running",
       startedAt: runStartedAt,
     }).returning({ id: jobRuns.id });
@@ -277,7 +289,9 @@ async function runJob(job: Job): Promise<void> {
 
   const startedAt = Date.now();
   try {
-    const result = await dispatch(queue, payload, runId, id);
+    if (validationError) throw validationError;
+    if (!queuedJob) throw new InvalidQueuedJobError("queue payload validation did not produce a job");
+    const result = await dispatch(queuedJob, runId, id);
     if (result?.deferred === true) {
       await db.transaction(async (tx) => {
         const deferred = await tx.update(jobQueue).set({
@@ -317,7 +331,7 @@ async function runJob(job: Job): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[worker] job ${id} (${queue}) failed:`, message);
-    const willRetry = attempts < maxAttempts;
+    const willRetry = !(err instanceof InvalidQueuedJobError) && attempts < maxAttempts;
     await db.transaction(async (tx) => {
       await tx.update(jobQueue).set({
         status: willRetry ? "queued" : "failed",
@@ -344,23 +358,31 @@ type Job = ClaimedJob;
 
 interface JobResult { [k: string]: unknown }
 
-async function dispatch(queue: string, payload: Record<string, unknown>, runId: number, jobId: number): Promise<JobResult | null> {
-  switch (queue) {
+async function dispatch(job: QueuedJob, runId: number, jobId: number): Promise<JobResult | null> {
+  switch (job.queue) {
     case "pr_review":
-      return runPrReview(payload as { repoId: number; prId: number }, runId);
+      return runPrReview(job.payload, runId);
     case "semantic_index":
-      return runSemanticIndex(payload as { repoId: number; branch: string; commitSha: string }, runId, jobId);
+      return runSemanticIndex(job.payload, runId, jobId);
     case "qa_answer":
-      return runQaAnswer(payload as { repoId: number; branch: string; question: string; askerId: number | null }, runId);
+      return runQaAnswer(job.payload, runId);
     case "intent_plan":
-      return runIntentPlan(payload as { repoId: number; intentId: number }, runId);
+      return runIntentPlan(job.payload, runId);
     case "preview_build":
-      return runPreviewBuild(payload as { repoId: number; prId: number; commitSha: string; branch: string }, runId);
+      return runPreviewBuild(job.payload, runId);
     case "branch_delete_reconcile":
-      return recoverBranchDeletion(payload);
-    default:
-      throw new Error(`unknown queue: ${queue}`);
+      return recoverBranchDeletion(job.payload);
   }
+}
+
+function asPayloadRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function safePositiveId(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 /**

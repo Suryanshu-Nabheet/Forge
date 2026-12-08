@@ -189,11 +189,14 @@ describe("production recovery paths", () => {
     expect(recovered.rows[0]?.runs).toBeGreaterThanOrEqual(1);
     await stopWorker(replacement);
 
-    const multiQueue = `recovery_multi_${suffix}`;
+    const multiQueue = "qa_answer";
     const multiMarker = `multi-${suffix}`;
     await workerDb.query(`
       INSERT INTO job_queue (queue, payload, max_attempts)
-      SELECT $1, jsonb_build_object('marker', $2::text, 'sequence', n), 1
+      SELECT $1, jsonb_build_object(
+        'repoId', 999999, 'branch', 'main', 'question', 'recovery probe',
+        'askerId', NULL, 'marker', $2::text, 'sequence', n
+      ), 1
       FROM generate_series(1, 24) AS n
     `, [multiQueue, multiMarker]);
     const workerA = startWorker(leaseMs);
@@ -221,12 +224,12 @@ describe("production recovery paths", () => {
     `, [multiQueue, multiMarker]);
     expect(multiResult.rows[0]).toEqual({ jobs: 24, attempts: 24, runs: 24, unclaimed: 0 });
 
-    const retryQueue = `recovery_retry_${suffix}`;
+    const retryQueue = "qa_answer";
     const retryMarker = `retry-${suffix}`;
     const retry = await workerDb.query<{ id: number }>(`
       INSERT INTO job_queue (queue, payload, max_attempts)
       VALUES ($1, $2, 2) RETURNING id
-    `, [retryQueue, { marker: retryMarker }]);
+    `, [retryQueue, { repoId: 999999, branch: "main", question: "retry probe", askerId: null, marker: retryMarker }]);
     await waitFor(async () => {
       const row = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [retry.rows[0]!.id]);
       return row.rows[0]?.status;
@@ -247,6 +250,52 @@ describe("production recovery paths", () => {
     await stopWorker(workerA);
     await stopWorker(workerB);
   }, 90_000);
+
+  it("fails malformed and unknown persisted jobs once with observable diagnostics", async () => {
+    const invalidQueue = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('intent_plan', $1, 5) RETURNING id
+    `, [{ repoId: "not-an-id", intentId: 2 }]);
+    const unknownQueue = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('unrecognized_queue', '{}', 5) RETURNING id
+    `);
+    const worker = startWorker(3_000);
+    try {
+      const ids = [invalidQueue.rows[0]!.id, unknownQueue.rows[0]!.id];
+      await waitFor(async () => {
+        const result = await workerDb.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM job_queue WHERE id = ANY($1::int[]) AND status = 'failed' AND error IS NOT NULL",
+          [ids],
+        );
+        return result.rows[0]?.count;
+      }, (count) => count === 2, "invalid and unknown queue jobs to fail", 30_000);
+
+      const jobs = await workerDb.query<{ id: number; queue: string; attempts: number; error: string | null }>(
+        "SELECT id, queue, attempts, error FROM job_queue WHERE id = ANY($1::int[]) ORDER BY id",
+        [ids],
+      );
+      expect(jobs.rows).toMatchObject([
+        { queue: "intent_plan", attempts: 1 },
+        { queue: "unrecognized_queue", attempts: 1 },
+      ]);
+      expect(jobs.rows[0]?.error).toContain("repoId must be a positive integer");
+      expect(jobs.rows[1]?.error).toContain("unknown job queue");
+
+      const runs = await workerDb.query<{ type: string; status: string; error: string | null }>(
+        "SELECT type, status, error FROM job_runs WHERE job_queue_id = ANY($1::int[]) ORDER BY job_queue_id",
+        [ids],
+      );
+      expect(runs.rows).toMatchObject([
+        { type: "intent_plan", status: "failed" },
+        { type: "unknown", status: "failed" },
+      ]);
+      expect(runs.rows[0]?.error).toContain("repoId must be a positive integer");
+      expect(runs.rows[1]?.error).toContain("unknown job queue");
+    } finally {
+      await stopWorker(worker);
+    }
+  }, 45_000);
 
   it("keeps a newer provider index when an outdated worker finishes behind it", async () => {
     const storageRoot = path.join(tempRoot, "worker-storage");

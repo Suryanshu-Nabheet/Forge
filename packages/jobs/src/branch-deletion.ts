@@ -2,17 +2,9 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, withAdvisoryLock, type DbSession } from "@forge/db";
 import { activities, auditLog, branches, jobQueue, organizations, repositories } from "@forge/db";
 import { listBranchRefs, repoGitDir } from "@forge/git";
+import type { JobPayload } from "@forge/shared";
 
-export interface BranchDeletionRecovery {
-  repoId: number;
-  org: string;
-  repo: string;
-  branch: string;
-  expectedSha: string;
-  actorId: number;
-  actorHandle: string;
-  recoveryId: string;
-}
+export type BranchDeletionRecovery = JobPayload<"branch_delete_reconcile">;
 
 const RECOVERY_QUEUE = "branch_delete_reconcile";
 const MAX_RECOVERY_ATTEMPTS = 12;
@@ -98,8 +90,7 @@ export async function recordBranchDeletion(
 }
 
 /** Finish a Git deletion whose request process could not commit its metadata. */
-export async function recoverBranchDeletion(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const recovery = parseRecovery(payload);
+export async function recoverBranchDeletion(recovery: BranchDeletionRecovery): Promise<Record<string, unknown>> {
   const repoRows = await db.select({ repoId: repositories.id }).from(repositories)
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
     .where(and(
@@ -119,17 +110,21 @@ export async function recoverBranchDeletion(payload: Record<string, unknown>): P
   });
 }
 
-function parseRecovery(payload: Record<string, unknown>): BranchDeletionRecovery {
-  const { repoId, org, repo, branch, expectedSha, actorId, actorHandle, recoveryId } = payload;
-  if (!Number.isSafeInteger(repoId) || (repoId as number) <= 0
+export function parseBranchDeletionRecovery(payload: unknown): BranchDeletionRecovery {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("invalid branch deletion recovery payload");
+  }
+  const record = payload as Record<string, unknown>;
+  const { repoId, org, repo, branch, expectedSha, actorId, actorHandle, recoveryId } = record;
+  if (typeof repoId !== "number" || !Number.isSafeInteger(repoId) || repoId <= 0
     || typeof org !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(org)
     || typeof repo !== "string" || !/^[a-z0-9][a-z0-9_.-]{0,99}$/.test(repo)
     || typeof branch !== "string" || !branch
     || typeof expectedSha !== "string" || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(expectedSha)
-    || !Number.isSafeInteger(actorId) || (actorId as number) <= 0
+    || typeof actorId !== "number" || !Number.isSafeInteger(actorId) || actorId <= 0
     || typeof actorHandle !== "string" || !actorHandle
     || typeof recoveryId !== "string" || !recoveryId) {
     throw new Error("invalid branch deletion recovery payload");
   }
-  return { repoId: repoId as number, org, repo, branch, expectedSha, actorId: actorId as number, actorHandle, recoveryId };
+  return { repoId, org, repo, branch, expectedSha, actorId, actorHandle, recoveryId };
 }
