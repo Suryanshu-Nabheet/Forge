@@ -1925,7 +1925,8 @@ test.describe("Forge browser product flows", () => {
     });
     await reviewerPage.unroute(approvalEndpoint);
     await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
-    await expect(reviewerPage.getByRole("status")).toHaveText("Your review was recorded as approved.");
+    await expect(reviewerPage.getByRole("status").filter({ hasText: "Your review was recorded as approved." }))
+      .toHaveText("Your review was recorded as approved.");
 
     await expect(page.getByRole("region", { name: "Pull request checks" })).toBeVisible();
     const buildLogs = page.locator("details.live-logs");
