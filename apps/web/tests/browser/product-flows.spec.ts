@@ -2011,6 +2011,67 @@ test.describe("Forge browser product flows", () => {
     await expect(searchSubmit).toHaveCSS("background-color", "rgb(31, 111, 235)");
     const searchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(searchWidth.document, `search overflow at ${searchWidth.viewport}px`).toBeLessThanOrEqual(searchWidth.viewport + 1);
+    const olderRepoCursor = "cursor-older-repository-window";
+    let failOlderRepositoryWindow = true;
+    const literalSearchRequests: Array<{ q: string; mode: string; repoCursor?: string }> = [];
+    await page.route("**/api/search", async (route) => {
+      const body = route.request().postDataJSON() as { q: string; mode: string; repoCursor?: string };
+      literalSearchRequests.push(body);
+      if (body.repoCursor === olderRepoCursor && failOlderRepositoryWindow) {
+        failOlderRepositoryWindow = false;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "search service temporarily unavailable" }),
+        });
+      } else if (body.repoCursor === olderRepoCursor) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            matches: [{ repo: "older/legacy-repo", path: "src/legacy.ts", line: 8, content: "older repository match" }],
+            scannedRepos: 20,
+            repoWindowSize: 20,
+            truncated: false,
+            hasMoreRepos: false,
+            nextRepoCursor: null,
+          }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            matches: [
+              { repo: "recent/current-repo", path: "src/current.ts", line: 3, content: "recent repository match" },
+              { repo: "recent/another-repo", path: "src/another.ts", line: 5, content: "another recent match" },
+            ],
+            scannedRepos: 20,
+            repoWindowSize: 20,
+            truncated: false,
+            hasMoreRepos: true,
+            nextRepoCursor: olderRepoCursor,
+          }),
+        });
+      }
+    });
+    await page.getByRole("button", { name: "Literal / regex" }).click();
+    await page.getByRole("textbox", { name: "Search code" }).fill("window needle");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const literalScope = page.getByRole("region", { name: "Literal search repository scope" });
+    await expect(literalScope).toContainText("Searched 20 repositories so far. Older repositories have not been searched yet.");
+    await expect(page.getByText("src/current.ts", { exact: true })).toBeVisible();
+    await expect(page.getByText("src/legacy.ts", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Search older repositories" }).click();
+    await expect(literalScope.getByRole("alert")).toHaveText("search service temporarily unavailable");
+    await expect(page.getByText("src/current.ts", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Retry searching older repositories" }).click();
+    await expect(page.getByText("src/legacy.ts", { exact: true })).toBeVisible();
+    await expect(literalScope).toContainText("Searched 40 repositories. No older repository window remains.");
+    await expect(literalScope.getByRole("button", { name: "Search older repositories" })).toHaveCount(0);
+    await expect(literalScope.locator('[role="status"]')).toHaveText("Searched 20 more repositories.");
+    expect(literalSearchRequests.map((request) => request.repoCursor)).toEqual([undefined, olderRepoCursor, olderRepoCursor]);
+    await page.unroute("**/api/search");
     await page.keyboard.press("Control+k");
     const palette = page.getByPlaceholder(/Jump to/);
     await expect(palette).toBeFocused();

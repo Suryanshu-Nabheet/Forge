@@ -5,6 +5,7 @@ import { ArrowRight, Code2, Search, Sparkles } from "lucide-react";
 import { groupSearchHits, type GroupedSearchHit, type SearchHit } from "@/server/search-results";
 
 interface GrepMatch {
+  repo?: string;
   path: string;
   line: number;
   content: string;
@@ -24,6 +25,12 @@ export default function SearchPage() {
   const [matches, setMatches] = useState<GrepMatch[] | null>(null);
   const [matchRepo, setMatchRepo] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
+  const [scannedRepos, setScannedRepos] = useState(0);
+  const [hasMoreRepos, setHasMoreRepos] = useState(false);
+  const [nextRepoCursor, setNextRepoCursor] = useState<string | null>(null);
+  const [loadingMoreRepos, setLoadingMoreRepos] = useState(false);
+  const [loadMoreReposError, setLoadMoreReposError] = useState<string | null>(null);
+  const [literalSearchAnnouncement, setLiteralSearchAnnouncement] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchSequence = useRef(0);
@@ -47,6 +54,12 @@ export default function SearchPage() {
     setMatches(null);
     setMatchRepo(null);
     setTruncated(false);
+    setScannedRepos(0);
+    setHasMoreRepos(false);
+    setNextRepoCursor(null);
+    setLoadingMoreRepos(false);
+    setLoadMoreReposError(null);
+    setLiteralSearchAnnouncement("");
   }
 
   function updateQuery(nextQuery: string) {
@@ -62,10 +75,21 @@ export default function SearchPage() {
     const regex = isRegex;
     const requestId = ++searchSequence.current;
     activeSearch.current?.abort();
+    setLoadingMoreRepos(false);
+    setLoadMoreReposError(null);
     const controller = new AbortController();
     activeSearch.current = controller;
     setBusy(true);
     setError(null);
+    setResults(null);
+    setMatches(null);
+    setMatchRepo(null);
+    setTruncated(false);
+    setScannedRepos(0);
+    setHasMoreRepos(false);
+    setNextRepoCursor(null);
+    setLoadMoreReposError(null);
+    setLiteralSearchAnnouncement("");
     try {
       if (searchMode === "semantic") {
         const res = await fetch("/api/search", {
@@ -105,16 +129,23 @@ export default function SearchPage() {
           matches?: GrepMatch[];
           repo?: string;
           truncated?: boolean;
+          scannedRepos?: number;
+          hasMoreRepos?: boolean;
+          nextRepoCursor?: string | null;
           error?: string;
         };
         if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
         if (searchSequence.current !== requestId) return;
-        setMatches(data.matches ?? []);
+        setMatches((data.matches ?? []).map((match) => ({ ...match, repo: match.repo ?? data.repo })));
         setIndexWarnings([]);
         setStaleIndexCount(0);
         setRetrievalInfo(`Literal${isRegex ? " regex" : " text"} search`);
         setMatchRepo(data.repo ?? null);
         setTruncated(Boolean(data.truncated));
+        setScannedRepos(data.scannedRepos ?? 0);
+        setHasMoreRepos(Boolean(data.hasMoreRepos));
+        setNextRepoCursor(data.nextRepoCursor ?? null);
+        setLiteralSearchAnnouncement("");
         setResults(null);
       }
     } catch (e) {
@@ -125,6 +156,59 @@ export default function SearchPage() {
       if (searchSequence.current === requestId) {
         if (activeSearch.current === controller) activeSearch.current = null;
         setBusy(false);
+      }
+    }
+  }
+
+  async function searchOlderRepositories() {
+    if (mode !== "literal" || !q.trim() || !nextRepoCursor || busy || loadingMoreRepos || matches === null) return;
+    const query = q;
+    const regex = isRegex;
+    const cursor = nextRepoCursor;
+    const requestId = ++searchSequence.current;
+    activeSearch.current?.abort();
+    const controller = new AbortController();
+    activeSearch.current = controller;
+    setLoadingMoreRepos(true);
+    setLoadMoreReposError(null);
+    try {
+      const res = await fetch("/api/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ q: query, mode: "literal", regex, repoCursor: cursor }),
+        signal: controller.signal,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        matches?: GrepMatch[];
+        repo?: string;
+        truncated?: boolean;
+        scannedRepos?: number;
+        hasMoreRepos?: boolean;
+        nextRepoCursor?: string | null;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      if (searchSequence.current !== requestId) return;
+
+      const olderMatches = (data.matches ?? []).map((match) => ({ ...match, repo: match.repo ?? data.repo }));
+      setMatches((current) => {
+        const existing = new Set((current ?? []).map(matchKey));
+        return [...(current ?? []), ...olderMatches.filter((match) => !existing.has(matchKey(match)))];
+      });
+      setMatchRepo(data.repo ?? null);
+      setScannedRepos((current) => current + (data.scannedRepos ?? 0));
+      setTruncated((current) => current || Boolean(data.truncated));
+      setHasMoreRepos(Boolean(data.hasMoreRepos));
+      setNextRepoCursor(data.nextRepoCursor ?? null);
+      setLiteralSearchAnnouncement(`Searched ${data.scannedRepos ?? 0} more repositories.`);
+    } catch (e) {
+      if (searchSequence.current === requestId && !controller.signal.aborted) {
+        setLoadMoreReposError(e instanceof Error ? e.message : "Could not search older repositories. Try again.");
+      }
+    } finally {
+      if (searchSequence.current === requestId) {
+        if (activeSearch.current === controller) activeSearch.current = null;
+        setLoadingMoreRepos(false);
       }
     }
   }
@@ -175,7 +259,7 @@ export default function SearchPage() {
             />
             {q && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => updateQuery("")}>Clear</button>}
           </div>
-          <button className="btn btn-primary search-submit" type="submit" disabled={busy || !q.trim()}>
+          <button className="btn btn-primary search-submit" type="submit" disabled={busy || loadingMoreRepos || !q.trim()}>
             <Search size={15} aria-hidden="true" />{busy ? "Searching…" : "Search"}
           </button>
         </form>
@@ -187,13 +271,29 @@ export default function SearchPage() {
             }} />
             <span>Use regular expression</span>
           </label>
-          <span>Searches the current branch of the most recently updated repository.</span>
+          <span>Searches recent repositories first. Load older repositories to continue.</span>
         </div>
       )}
       </section>
 
       {error && <div className="search-error" role="alert"><strong>Search couldn’t finish.</strong><span>{error}</span></div>}
       {retrievalInfo && <div className="search-retrieval" role="status"><span className="search-retrieval-dot" />{retrievalInfo}</div>}
+      {mode === "literal" && matches !== null && (
+        <section className="card p-4" aria-label="Literal search repository scope">
+          <p className="text-[13px] text-[var(--text-dim)]">
+            {hasMoreRepos
+              ? `Searched ${scannedRepos} repositories so far. Older repositories have not been searched yet.`
+              : `Searched ${scannedRepos} repositories. No older repository window remains.`}
+          </p>
+          {loadMoreReposError && <p className="text-[13px] text-[var(--danger)] mt-2" role="alert">{loadMoreReposError}</p>}
+          {hasMoreRepos && nextRepoCursor && (
+            <button className="btn mt-3" disabled={loadingMoreRepos} onClick={() => void searchOlderRepositories()}>
+              {loadingMoreRepos ? "Searching older repositories…" : loadMoreReposError ? "Retry searching older repositories" : "Search older repositories"}
+            </button>
+          )}
+          {literalSearchAnnouncement && <p className="sr-only" role="status" aria-live="polite">{literalSearchAnnouncement}</p>}
+        </section>
+      )}
 
       {results === null && matches === null && !error && !q.trim() && (
         <section className="search-start card" aria-label="Search tips">
@@ -238,11 +338,18 @@ export default function SearchPage() {
           <p>No indexed code matched. Rebuild any indexes listed above, try another phrasing, or switch to literal search.</p>
         </div>
       )}
-      {matches !== null && matches.length === 0 && (
+      {matches !== null && matches.length === 0 && !hasMoreRepos && (
         <div className="search-result-empty card">
           <span className="search-empty-icon"><Search size={20} aria-hidden="true" /></span>
           <h2>No matches on the current branch</h2>
           <p>Check the pattern or spelling, then try another repository or search mode.</p>
+        </div>
+      )}
+      {matches !== null && matches.length === 0 && hasMoreRepos && (
+        <div className="search-result-empty card">
+          <span className="search-empty-icon"><Search size={20} aria-hidden="true" /></span>
+          <h2>No matches in the repositories searched so far</h2>
+          <p>Continue with older repositories to extend the search.</p>
         </div>
       )}
 
@@ -264,21 +371,28 @@ export default function SearchPage() {
             <pre className="text-[12px] mono text-[var(--text-dim)] overflow-x-auto">{r.snippet}</pre>
           </div>
         ))}
-        {matches?.map((m, i) => (
-          <div key={i} className="card p-4">
-            <div className="flex items-center gap-2 text-[13px] mb-1.5">
-              <span className="mono">{m.path}</span>
-              <span className="mono text-xs text-[var(--text-faint)]">:{m.line}</span>
-              <span className="flex-1" />
-              {matchRepo && <a href={`/${matchRepo}`} className="text-[var(--accent)] mono text-xs">{matchRepo}</a>}
+        {matches?.map((m, i) => {
+          const resultRepo = m.repo ?? matchRepo;
+          return (
+            <div key={`${resultRepo ?? "repo"}:${m.path}:${m.line}:${i}`} className="card p-4">
+              <div className="flex items-center gap-2 text-[13px] mb-1.5">
+                <span className="mono">{m.path}</span>
+                <span className="mono text-xs text-[var(--text-faint)]">:{m.line}</span>
+                <span className="flex-1" />
+                {resultRepo && <a href={`/${resultRepo}`} className="text-[var(--accent)] mono text-xs">{resultRepo}</a>}
+              </div>
+              <pre className="text-[12px] mono text-[var(--text-dim)] overflow-x-auto">{m.content}</pre>
             </div>
-            <pre className="text-[12px] mono text-[var(--text-dim)] overflow-x-auto">{m.content}</pre>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {truncated && (
-        <div className="mt-3 text-xs text-[var(--text-faint)]">Showing the first 200 matches — refine the pattern.</div>
+        <div className="mt-3 text-xs text-[var(--text-faint)]">A search pass reached the 200-match limit. Narrow the pattern to see more matches in those repositories.</div>
       )}
     </div>
   );
+}
+
+function matchKey(match: GrepMatch): string {
+  return `${match.repo ?? ""}:${match.path}:${match.line}:${match.content}`;
 }

@@ -16,6 +16,10 @@ const configuredNeighbors = Number(process.env.FORGE_SEARCH_NEIGHBORS ?? 300);
 const MAX_NEIGHBORS = Number.isSafeInteger(configuredNeighbors) && configuredNeighbors > 0
   ? Math.min(configuredNeighbors, 2000)
   : 300;
+const configuredGrepRepos = Number(process.env.FORGE_GREP_REPOS ?? 20);
+const GREP_REPOS_PER_PAGE = Number.isSafeInteger(configuredGrepRepos) && configuredGrepRepos > 0
+  ? Math.min(configuredGrepRepos, 100)
+  : 20;
 const MAX_ANON_PER_MIN = Number(process.env.FORGE_SEARCH_ANON_PER_MIN ?? 10);
 
 // Tiny in-process limiter for anonymous searches (per-process, like the
@@ -46,40 +50,112 @@ function visFilterFor(user: Awaited<ReturnType<typeof currentUser>>) {
     : eq(repositories.visibility, "public");
 }
 
-/** Grep the N most recently updated visible repos (bounded work per request). */
-async function grepAcrossVisible(q: string, regex: boolean, visFilter: ReturnType<typeof visFilterFor>, repoId?: number) {
+interface RepoSearchCursor { id: number; updatedAt: string }
+
+function decodeRepoSearchCursor(value: string): RepoSearchCursor | null {
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(value)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<RepoSearchCursor> | null;
+    if (
+      !parsed
+      || typeof parsed.id !== "number"
+      || !Number.isSafeInteger(parsed.id)
+      || parsed.id < 1
+      || typeof parsed.updatedAt !== "string"
+      || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(parsed.updatedAt)
+      || !isValidRepoCursorTimestamp(parsed.updatedAt)
+    ) return null;
+    return { id: parsed.id, updatedAt: parsed.updatedAt };
+  } catch {
+    return null;
+  }
+}
+
+function isValidRepoCursorTimestamp(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{6})Z$/.exec(value);
+  if (!match) return false;
+  const [, year, month, day, hour, minute, second] = match;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  return date.getUTCFullYear() === Number(year)
+    && date.getUTCMonth() === Number(month) - 1
+    && date.getUTCDate() === Number(day)
+    && Number(hour) <= 23
+    && Number(minute) <= 59
+    && Number(second) <= 59;
+}
+
+function encodeRepoSearchCursor(cursor: RepoSearchCursor): string {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+/** Grep one stable window of the most recently updated visible repositories. */
+async function grepAcrossVisible(
+  q: string,
+  regex: boolean,
+  visFilter: ReturnType<typeof visFilterFor>,
+  repoId?: number,
+  cursor?: RepoSearchCursor,
+) {
   const { grepTree, revParse, repoGitDir } = await import("@forge/git");
   const scoped = repoId ? and(eq(repositories.id, repoId), visFilter) : visFilter;
-  const repos = await db
-    .select({ orgSlug: organizations.slug, name: repositories.name, defaultBranch: repositories.defaultBranch })
+  const cursorFilter = cursor
+    ? sql`(${repositories.updatedAt}, ${repositories.id}) < (${cursor.updatedAt}::timestamptz, ${cursor.id})`
+    : undefined;
+  const repoRows = await db
+    .select({
+      id: repositories.id,
+      orgSlug: organizations.slug,
+      name: repositories.name,
+      defaultBranch: repositories.defaultBranch,
+      updatedAtCursor: sql<string>`to_char(${repositories.updatedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+    })
     .from(repositories)
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
-    .where(scoped)
-    .orderBy(desc(repositories.updatedAt))
-    .limit(Number(process.env.FORGE_GREP_REPOS ?? 20));
+    .where(and(scoped, cursorFilter))
+    .orderBy(desc(repositories.updatedAt), desc(repositories.id))
+    .limit(GREP_REPOS_PER_PAGE + 1);
+
+  const hasMoreRepoRows = repoRows.length > GREP_REPOS_PER_PAGE;
+  const repos = repoRows.slice(0, GREP_REPOS_PER_PAGE);
 
   const matches: Array<GrepMatch & { repo: string }> = [];
   let scannedRepos = 0;
+  let lastScannedRepo: typeof repoRows[number] | undefined;
   for (const r of repos) {
+    lastScannedRepo = r;
+    scannedRepos++;
     const gitDir = repoGitDir(r.orgSlug, r.name);
     const sha = await revParse(gitDir, r.defaultBranch);
     if (!sha) continue;
-    scannedRepos++;
     const found = await grepTree(gitDir, sha, q, { regex, maxResults: 50 });
     for (const m of found) matches.push({ ...m, repo: `${r.orgSlug}/${r.name}` });
     if (matches.length >= 200) break;
   }
+  const stoppedBeforeWindowEnd = scannedRepos < repos.length;
+  const hasMoreRepos = Boolean(lastScannedRepo && (stoppedBeforeWindowEnd || hasMoreRepoRows));
+  const nextRepoCursor = hasMoreRepos && lastScannedRepo
+    ? encodeRepoSearchCursor({ id: lastScannedRepo.id, updatedAt: lastScannedRepo.updatedAtCursor })
+    : null;
   return NextResponse.json({
     matches: matches.slice(0, 200),
     truncated: matches.length >= 200,
     scannedRepos,
+    repoWindowSize: repos.length,
+    hasMoreRepos,
+    nextRepoCursor,
   });
 }
 
 interface GrepMatch { path: string; line: number; content: string }
 
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => null)) as { q?: unknown; repoId?: unknown; mode?: unknown; regex?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as {
+    q?: unknown;
+    repoId?: unknown;
+    mode?: unknown;
+    regex?: unknown;
+    repoCursor?: unknown;
+  } | null;
   if (!body || typeof body !== "object") return NextResponse.json({ error: "invalid request body" }, { status: 400 });
   const q = typeof body.q === "string" ? body.q.trim() : "";
   if (!q) return NextResponse.json({ results: [] });
@@ -90,6 +166,15 @@ export async function POST(req: Request) {
       ? body.repoId
       : null;
   if (repoId === null) return NextResponse.json({ error: "repoId must be a positive integer" }, { status: 400 });
+  if (body.repoCursor !== undefined && body.mode !== "literal") {
+    return NextResponse.json({ error: "repoCursor is only supported for literal search" }, { status: 400 });
+  }
+  const repoCursor = body.repoCursor === undefined
+    ? undefined
+    : typeof body.repoCursor === "string"
+      ? decodeRepoSearchCursor(body.repoCursor)
+      : null;
+  if (repoCursor === null) return NextResponse.json({ error: "repoCursor is invalid" }, { status: 400 });
 
   const user = await currentUser();
   if (!user && !anonAllowed()) {
@@ -106,7 +191,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "pattern may not start with '-'" }, { status: 400 });
     }
     const filter = visFilterFor(user);
-    return grepAcrossVisible(q, body.regex === true, filter, repoId);
+    return grepAcrossVisible(q, body.regex === true, filter, repoId, repoCursor);
   }
 
   if (user) {

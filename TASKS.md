@@ -56,7 +56,10 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Add cursor pagination to profile activity beyond the latest 20 events.
 - [x] Add cursor pagination to the personal audit feed beyond the latest 200 events.
 - [x] Paginate pending review requests beyond the current 20-item inbox cap and keep the review count accurate.
-- [ ] Tell users when global literal search scans only the most recently updated repository window and provide a way to continue.
+- [x] Tell users when global literal search scans only the most recently updated repository window and provide a way to continue.
+- [ ] Link global literal-search matches directly to the matching repository file and line.
+- [ ] Show the branch searched in global literal results and clearly state that the current search covers default branches.
+- [ ] Verify literal-search pagination preserves private-repository visibility rules for owners, members, and anonymous callers.
 - [x] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
 - [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
 - [x] Exercise a partial account-settings load failure and verify retry refetches keys, tokens, and two-factor state together in Chromium.

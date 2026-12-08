@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, rm, access, copyFile, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, access, copyFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
@@ -1151,6 +1151,79 @@ describe("literal code search + pagination", () => {
     });
     expect(anon.ok).toBe(true); // widget is public
   });
+
+  it("continues global literal search across stable repository windows", async () => {
+    const org = await db.query<{ id: number }>(`SELECT id FROM organizations WHERE slug = 'corp'`);
+    expect(org.rows).toHaveLength(1);
+    const fixtures = await db.query<{ id: number; name: string }>(`
+      INSERT INTO repositories (org_id, name, visibility, updated_at)
+      SELECT $1, 'search-window-fixture-' || lpad(seed::text, 3, '0'), 'public',
+        '2036-01-02T03:04:05.123456Z'::timestamptz
+      FROM generate_series(1, 25) AS seed
+      ORDER BY seed
+      RETURNING id, name
+    `, [org.rows[0]!.id]);
+    const matchRepo = fixtures.rows.find((repo) => repo.name === "search-window-fixture-001")!;
+    const gitDir = path.join(DATA, "repos", "corp", `${matchRepo.name}.git`);
+    const worktree = await mkdtemp(path.join(tmpdir(), "forge-search-window-"));
+
+    try {
+      await mkdir(path.dirname(gitDir), { recursive: true });
+      await exec("git", ["init", "--bare", "--quiet", gitDir]);
+      await exec("git", ["init", "--quiet", worktree]);
+      await exec("git", ["-C", worktree, "config", "user.name", "Search Fixture"]);
+      await exec("git", ["-C", worktree, "config", "user.email", "search-fixture@example.test"]);
+      await writeFile(path.join(worktree, "result.txt"), "window-search-unique-token\n");
+      await exec("git", ["-C", worktree, "add", "result.txt"]);
+      await exec("git", ["-C", worktree, "commit", "--quiet", "-m", "search window fixture"]);
+      await exec("git", ["-C", worktree, "push", "--quiet", gitDir, "HEAD:refs/heads/main"]);
+
+      const first = await fetch(`${BASE}/api/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "literal", q: "window-search-unique-token" }),
+      });
+      const firstPage = await first.json() as {
+        matches: Array<{ repo: string; path: string; line: number; content: string }>;
+        scannedRepos: number;
+        repoWindowSize: number;
+        hasMoreRepos: boolean;
+        nextRepoCursor: string | null;
+      };
+      expect(first.ok).toBe(true);
+      expect(firstPage).toMatchObject({ scannedRepos: 20, repoWindowSize: 20, hasMoreRepos: true });
+      expect(firstPage.nextRepoCursor).toBeTruthy();
+      expect(firstPage.matches).toHaveLength(0);
+
+      const second = await fetch(`${BASE}/api/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "literal", q: "window-search-unique-token", repoCursor: firstPage.nextRepoCursor }),
+      });
+      const secondPage = await second.json() as {
+        matches: Array<{ repo: string; path: string; line: number; content: string }>;
+        hasMoreRepos: boolean;
+        nextRepoCursor: string | null;
+      };
+      expect(second.ok).toBe(true);
+      expect(secondPage.matches).toContainEqual(expect.objectContaining({
+        repo: `corp/${matchRepo.name}`,
+        path: "result.txt",
+        content: "window-search-unique-token",
+      }));
+
+      const invalidCursor = await fetch(`${BASE}/api/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "literal", q: "window-search-unique-token", repoCursor: "not-a-valid-cursor" }),
+      });
+      expect(invalidCursor.status).toBe(400);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+      await rm(gitDir, { recursive: true, force: true });
+      await db.query(`DELETE FROM repositories WHERE id = ANY($1::int[])`, [fixtures.rows.map((repo) => repo.id)]);
+    }
+  }, 30_000);
 
   it("paginates the pulls list with ?before=", async () => {
     const page1 = await fetch(`${BASE}/corp/widget/pulls`);
