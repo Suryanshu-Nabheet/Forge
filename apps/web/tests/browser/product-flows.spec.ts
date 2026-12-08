@@ -942,11 +942,15 @@ test.describe("Forge browser product flows", () => {
       window.dispatchEvent(new Event("focus"));
     });
     await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
-    const [refreshedIssueStatus, issueStatusDocument] = await Promise.all([issueStatusRefresh, issueStatusDocumentRefresh]);
-    expect(refreshedIssueStatus || issueStatusDocument).not.toBeNull();
-    if (refreshedIssueStatus) {
-      expect(refreshedIssueStatus.ok()).toBe(true);
-      expect(await refreshedIssueStatus.json()).toMatchObject({ status: "open" });
+    await expect.poll(() => interruptedIssueStatusRefresh).toBe(true);
+    const issueRefreshResult = await Promise.race([
+      issueStatusRefresh.then((response) => response ? { response } : null),
+      issueStatusDocumentRefresh.then((request) => request ? { request } : null),
+    ]);
+    expect(issueRefreshResult).not.toBeNull();
+    if (issueRefreshResult && "response" in issueRefreshResult) {
+      expect(issueRefreshResult.response.ok()).toBe(true);
+      expect(await issueRefreshResult.response.json()).toMatchObject({ status: "open" });
     }
     await expect(page.locator(".intent-detail-opened .intent-status-pill.status-open").first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
