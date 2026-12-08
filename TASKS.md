@@ -68,6 +68,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
 - [ ] Make inline pull-request comment and thread-resolution failures announce to screen readers; cover retry outcomes.
 - [ ] Announce implementation-plan and scaffold action success, failure, and pending state accessibly; cover keyboard-only feedback.
+- [ ] Prevent simultaneous plan requests from queuing duplicate workers or consuming multiple AI quota slots; cover active and concurrent retries.
+- [ ] Announce plan-polling timeouts with a clear recovery path and refresh the issue page only when the plan reaches a terminal state.
 - [ ] Expose connecting and reconnecting states for pull-request job logs; verify reconnects do not lose or duplicate displayed lines.
 - [ ] Restore keyboard focus to the originating inline-comment control after canceling or posting a comment.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
@@ -103,7 +105,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
-- [ ] Validate AI-selected scaffold paths against repository symlinks before writing; cover traversal and symlink cases.
+- [x] Validate AI-selected scaffold paths against repository symlinks before writing; cover traversal and symlink cases.
 - [x] Show actionable retry guidance when semantic indexing fails or is stale.
 - [x] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
 - [x] Expose each branch index's indexed commit, provider, safe failure guidance, and retry state to repository readers.

@@ -16,14 +16,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ org: st
 
   const visibleRepo = await findVisibleRepo(org, repo);
   if (!visibleRepo) return NextResponse.json({ error: "repo not found" }, { status: 404 });
-  const intent = (await db.select({ status: intents.status, updatedAt: intents.updatedAt })
+  const intent = (await db.select({ status: intents.status, planState: intents.planState, planError: intents.planError, updatedAt: intents.updatedAt })
     .from(intents)
     .where(and(eq(intents.repoId, visibleRepo.repoId), eq(intents.number, num)))
     .limit(1))[0];
   if (!intent) return NextResponse.json({ error: "issue not found" }, { status: 404 });
 
   return NextResponse.json(
-    { status: intent.status, updatedAt: intent.updatedAt.toISOString() },
+    { status: intent.status, planState: intent.planState, planError: intent.planError, updatedAt: intent.updatedAt.toISOString() },
     { headers: { "Cache-Control": "no-store, max-age=0" } },
   );
 }

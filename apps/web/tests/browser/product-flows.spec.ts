@@ -720,6 +720,68 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".intent-detail-author")).toContainText("Opened by");
     await expect(page.locator(".intent-detail-author")).toContainText("Browser Owner");
 
+    const planActions = page.locator(".intent-plan-actions");
+    const planButton = planActions.getByRole("button", { name: "Draft implementation plan" });
+    const planEndpoint = `**/api/${org}/${repo}/issues/1/plan`;
+    await page.route(planEndpoint, async (route) => route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "planning temporarily unavailable" }),
+    }));
+    await planButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(planActions.getByRole("alert")).toHaveText("planning temporarily unavailable");
+    await expect(planButton).toBeFocused();
+    await page.unroute(planEndpoint);
+    await page.route(planEndpoint, async (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ queued: false }),
+    }));
+    await planButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(planActions.getByRole("alert")).toHaveText("The plan could not be queued. Please try again.");
+    await expect(planButton).toBeFocused();
+    await page.unroute(planEndpoint);
+    await page.route(planEndpoint, async (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ queued: true }),
+    }));
+    await planButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(planActions.getByRole("alert")).toHaveText("The plan could not be queued. Please try again.");
+    await expect(planButton).toBeFocused();
+    await page.unroute(planEndpoint);
+
+    const scaffoldButton = planActions.getByRole("button", { name: "Create branch scaffold" });
+    const scaffoldEndpoint = `**/api/${org}/${repo}/issues/1/scaffold`;
+    let scaffoldAttempts = 0;
+    await page.route(scaffoldEndpoint, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify(++scaffoldAttempts === 1
+          ? { ok: true }
+          : { ok: true, branch: "i1-browser-scaffold" }),
+      });
+    });
+    await scaffoldButton.focus();
+    await page.keyboard.press("Enter");
+    const planStatus = planActions.getByRole("status");
+    await expect(planStatus).toHaveText("Creating branch scaffold…");
+    await expect(scaffoldButton).toBeDisabled();
+    await expect(planActions.getByRole("alert")).toHaveText("The server did not return a branch name. Please try again.");
+    await expect(scaffoldButton).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(planStatus).toHaveText("Creating branch scaffold…");
+    await expect(scaffoldButton).toBeDisabled();
+    await expect(planStatus).toHaveText("Scaffold branch created: i1-browser-scaffold");
+    await expect(planActions.getByRole("alert")).toHaveCount(0);
+    expect(scaffoldAttempts).toBe(2);
+    await page.unroute(scaffoldEndpoint);
+
     let failLabelUpdate = true;
     let failDetailsUpdate = true;
     let labelUpdateAttempts = 0;
@@ -880,6 +942,106 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
     await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
+
+    let planPollingStarted = false;
+    let planStatusChecks = 0;
+    let planStatusSequence = ["drafting", "ready"];
+    const planStatusPath = `/api/${org}/${repo}/issues/1`;
+    const planStatusEndpoint = (url: URL) => url.pathname === planStatusPath && url.searchParams.get("planStatus") === "1";
+    await page.route(planStatusEndpoint, async (route) => {
+      if (!planPollingStarted || route.request().method() !== "GET") return route.continue();
+      const planState = planStatusSequence[Math.min(planStatusChecks, planStatusSequence.length - 1)] ?? "failed";
+      planStatusChecks += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          planState,
+          planError: planState === "failed" ? "The plan provider is temporarily unavailable." : null,
+        }),
+      });
+    });
+    await page.route(planEndpoint, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ queued: true, jobId: 42 }),
+      });
+    });
+    await planButton.focus();
+    planPollingStarted = true;
+    await page.keyboard.press("Enter");
+    const planQueuedStatus = planActions.getByRole("status");
+    await expect(planQueuedStatus).toHaveText("Drafting an implementation plan…");
+    await expect(planButton).toBeDisabled();
+    await expect(scaffoldButton).toBeDisabled();
+    const issuesTab = repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true });
+    await issuesTab.focus();
+    await expect(planQueuedStatus).toHaveText("Plan queued — it appears on this page when ready.");
+    await expect(planButton).toBeDisabled();
+    await expect(issuesTab).toBeFocused();
+    await expect.poll(() => planStatusChecks, { timeout: 8_000 }).toBeGreaterThanOrEqual(2);
+    await expect(planQueuedStatus).toHaveText("The implementation plan is ready.");
+    await expect(issuesTab).toBeFocused();
+    planPollingStarted = false;
+    await page.unroute(planEndpoint);
+
+    planStatusSequence = ["drafting", "failed"];
+    planStatusChecks = 0;
+    planPollingStarted = true;
+    await page.route(planEndpoint, async (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ queued: true, jobId: 43 }),
+    }));
+    await planButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(planQueuedStatus).toHaveText("Drafting an implementation plan…");
+    await expect(planButton).toBeDisabled();
+    await issuesTab.focus();
+    await expect(planActions.getByRole("alert")).toHaveText("The plan provider is temporarily unavailable.");
+    await expect.poll(() => planStatusChecks, { timeout: 8_000 }).toBeGreaterThanOrEqual(2);
+    await expect(issuesTab).toBeFocused();
+    planPollingStarted = false;
+    await page.unroute(planEndpoint);
+
+    planStatusSequence = ["drafting"];
+    planStatusChecks = 0;
+    planPollingStarted = true;
+    await page.route(planEndpoint, async (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ queued: true, jobId: 44 }),
+    }));
+    await planButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(planQueuedStatus).toHaveText("Plan queued — it appears on this page when ready.");
+    await expect(planButton).toBeDisabled();
+    await expect(scaffoldButton).toBeDisabled();
+    await issuesTab.focus();
+    await page.evaluate(() => {
+      const dateHarness = window as unknown as { __forgeOriginalDateNow?: typeof Date.now };
+      dateHarness.__forgeOriginalDateNow = Date.now;
+      Date.now = () => dateHarness.__forgeOriginalDateNow!() + 121_000;
+    });
+    const statusChecksAtTimeout = planStatusChecks;
+    try {
+      await expect(planActions.getByRole("alert")).toHaveText(
+        "Plan drafting is taking longer than expected. Refresh this issue to check its status.",
+      );
+    } finally {
+      await page.evaluate(() => {
+        const dateHarness = window as unknown as { __forgeOriginalDateNow?: typeof Date.now };
+        if (dateHarness.__forgeOriginalDateNow) Date.now = dateHarness.__forgeOriginalDateNow;
+        delete dateHarness.__forgeOriginalDateNow;
+      });
+    }
+    expect(planStatusChecks).toBe(statusChecksAtTimeout);
+    await expect(issuesTab).toBeFocused();
+    planPollingStarted = false;
+    await page.unroute(planEndpoint);
+    await page.unroute(planStatusEndpoint);
 
     await page.goto(`/${org}/${repo}/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();

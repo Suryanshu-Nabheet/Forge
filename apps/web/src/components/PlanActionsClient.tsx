@@ -4,7 +4,7 @@
 // scaffold via fetch, with inline status + error display (no page-navigating
 // form posts to JSON endpoints).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
@@ -13,23 +13,64 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
   const router = useRouter();
   const [busy, setBusy] = useState<"plan" | "scaffold" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [refreshUntil, setRefreshUntil] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(() => planState === "drafting" ? "Plan drafting is in progress." : null);
+  const [refreshUntil, setRefreshUntil] = useState<number | null>(
+    () => planState === "drafting" ? Date.now() + 120_000 : null,
+  );
+  const planButtonRef = useRef<HTMLButtonElement>(null);
+  const scaffoldButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (refreshUntil === null) return;
-    if (planState === "ready" || planState === "failed") {
-      setRefreshUntil(null);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      router.refresh();
-      if (Date.now() >= refreshUntil) setRefreshUntil(null);
-    }, 2_000);
-    return () => window.clearInterval(timer);
-  }, [planState, refreshUntil, router]);
+    let disposed = false;
+    let checking = false;
+    const checkPlan = async () => {
+      if (disposed || checking) return;
+      if (Date.now() >= refreshUntil) {
+        setNotice(null);
+        setError("Plan drafting is taking longer than expected. Refresh this issue to check its status.");
+        router.refresh();
+        setRefreshUntil(null);
+        return;
+      }
+
+      checking = true;
+      try {
+        const response = await fetch(`/api/${org}/${repo}/issues/${number}?planStatus=1`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(5_000),
+        });
+        const body: unknown = await response.json().catch(() => null);
+        if (response.ok && isRecord(body)) {
+          if (body.planState === "ready") {
+            setNotice("The implementation plan is ready.");
+            setRefreshUntil(null);
+            router.refresh();
+          } else if (body.planState === "failed") {
+            setNotice(null);
+            setError(typeof body.planError === "string" && body.planError.trim()
+              ? body.planError
+              : "Plan drafting failed. Please try again.");
+            setRefreshUntil(null);
+            router.refresh();
+          }
+        }
+      } catch {
+        // A transient status read should not stop background plan refreshes.
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = window.setInterval(() => void checkPlan(), 2_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [number, org, refreshUntil, repo, router]);
 
   async function run(action: "plan" | "scaffold") {
+    const actionButton = action === "plan" ? planButtonRef : scaffoldButtonRef;
+    const shouldRestoreFocus = document.activeElement === actionButton.current;
     setBusy(action);
     setError(null);
     setNotice(null);
@@ -40,36 +81,79 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
         headers: { "Content-Type": "application/json" },
         body: "{}",
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; branch?: string; queued?: boolean; existing?: boolean };
-      if (!res.ok) throw new Error(data.error ?? `request failed (${res.status})`);
-      setNotice(
-        action === "plan"
-          ? "Plan queued — it appears on this page when ready."
-          : data.existing
-            ? `Branch already exists: ${data.branch}`
-            : `Scaffold branch created: ${data.branch}`,
-      );
-      if (action === "plan" && data.queued) setRefreshUntil(Date.now() + 120_000);
+      const body: unknown = await res.json().catch(() => null);
+      const data = isRecord(body) ? body : null;
+      if (!res.ok) {
+        const message = data && typeof data.error === "string" ? data.error : `request failed (${res.status})`;
+        throw new Error(message);
+      }
+      if (!data) throw new Error("The server returned an invalid response. Please try again.");
+
+      if (action === "plan") {
+        if (data.queued !== true || typeof data.jobId !== "number" || !Number.isSafeInteger(data.jobId) || data.jobId < 1) {
+          throw new Error("The plan could not be queued. Please try again.");
+        }
+        setNotice("Plan queued — it appears on this page when ready.");
+        setRefreshUntil(Date.now() + 120_000);
+      } else {
+        if (data.ok !== true) throw new Error("The server could not confirm the scaffold. Please try again.");
+        if (typeof data.branch !== "string" || !data.branch.trim()) {
+          throw new Error("The server did not return a branch name. Please try again.");
+        }
+        setNotice(data.existing === true
+          ? `Branch already exists: ${data.branch}`
+          : `Scaffold branch created: ${data.branch}`);
+      }
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
+      if (shouldRestoreFocus) {
+        window.requestAnimationFrame(() => {
+          if (document.activeElement === document.body) actionButton.current?.focus();
+        });
+      }
     }
   }
+
+  const liveStatus = busy === "plan"
+    ? "Drafting an implementation plan…"
+    : busy === "scaffold"
+      ? "Creating branch scaffold…"
+      : notice;
 
   return (
     <div className="intent-plan-actions space-y-2">
       <div className="intent-plan-action-buttons flex gap-2">
-        <button className="btn btn-primary" disabled={busy !== null} onClick={() => run("plan")}>
+        <button
+          ref={planButtonRef}
+          className="btn btn-primary"
+          aria-label={hasPlan ? "Re-draft plan" : "Draft implementation plan"}
+          aria-busy={busy === "plan" || refreshUntil !== null}
+          disabled={busy !== null || refreshUntil !== null}
+          onClick={() => run("plan")}
+        >
           {busy === "plan" ? "⟳ Drafting plan…" : hasPlan ? "Re-draft plan" : "Draft implementation plan"}
         </button>
-        <button className="btn" disabled={busy !== null} onClick={() => run("scaffold")}>
+        <button
+          ref={scaffoldButtonRef}
+          className="btn"
+          aria-label="Create branch scaffold"
+          aria-busy={busy === "scaffold"}
+          disabled={busy !== null || refreshUntil !== null}
+          onClick={() => run("scaffold")}
+        >
           {busy === "scaffold" ? "⟳ Creating scaffold…" : "Create branch scaffold"}
         </button>
       </div>
-      {notice && <div className="text-[13px] text-[var(--green)]">{notice}</div>}
-      {error && <div className="text-[13px] text-[var(--red)]">{error}</div>}
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveStatus}</span>
+      {notice && <div className="text-[13px] text-[var(--green)]" aria-hidden="true">{notice}</div>}
+      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
     </div>
   );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
