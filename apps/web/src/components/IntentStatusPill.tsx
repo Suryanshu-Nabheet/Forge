@@ -56,6 +56,10 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
         }
         return;
       }
+      // Consume signals that were coalesced before this request. Signals that
+      // arrive while it is in flight must survive its response and trigger a
+      // trailing read, since that response may have started before the update.
+      refreshPending = false;
       lastRefresh = now;
       refreshInFlight = true;
       const controller = new AbortController();
@@ -65,7 +69,6 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
         const response = await fetch(`/api/${org}/${repo}/issues/${number}`, { cache: "no-store", signal: controller.signal });
         const data = await response.json().catch(() => ({})) as { status?: string; updatedAt?: string };
         if (!active || !response.ok || typeof data.status !== "string" || typeof data.updatedAt !== "string" || !Number.isFinite(Date.parse(data.updatedAt))) return;
-        refreshPending = false;
         setRemoteStatus({ status: data.status, updatedAt: data.updatedAt });
         const previousStatus = currentStatusRef.current;
         if (previousStatus === data.status) return;
@@ -92,7 +95,14 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
         }
       }
     };
-    const onVisibilityChange = () => { void refreshStatus(); };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") {
+        if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+        refreshTimer = null;
+        return;
+      }
+      void refreshStatus();
+    };
     const onWindowFocus = () => { void refreshStatus(); };
     window.addEventListener("forge:repo-issue-status-changed", onStatusChanged);
     window.addEventListener("focus", onWindowFocus);

@@ -911,54 +911,58 @@ test.describe("Forge browser product flows", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
-    const externalIssueUpdate = await page.context().request.patch(`${baseURL}/api/${org}/${repo}/issues/1`, {
-      data: { status: "open" },
-    });
-    expect(externalIssueUpdate.ok()).toBe(true);
-    expect(await externalIssueUpdate.json()).toMatchObject({ ok: true });
     const issueStatusApiEndpoint = `**/api/${org}/${repo}/issues/1`;
-    let interruptedIssueStatusRefresh = false;
-    const interruptIssueStatusRefreshOnce = async (route: Route) => {
-      if (route.request().method() === "GET" && !interruptedIssueStatusRefresh) {
-        interruptedIssueStatusRefresh = true;
-        await route.abort();
-      } else {
-        await route.continue();
+    let issueStatusRefreshes = 0;
+    let releaseStaleIssueStatusResponse!: () => void;
+    const staleIssueStatusResponse = new Promise<void>((resolve) => { releaseStaleIssueStatusResponse = resolve; });
+    const issueStatusRoute = async (route: Route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      issueStatusRefreshes++;
+      if (issueStatusRefreshes === 1) {
+        await staleIssueStatusResponse;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "closed", updatedAt: new Date().toISOString() }),
+        });
+        return;
       }
+      await route.continue();
     };
-    await page.route(issueStatusApiEndpoint, interruptIssueStatusRefreshOnce);
-    const issueStatusRefresh = page.waitForResponse((response) =>
-      response.request().method() === "GET" && new URL(response.url()).pathname === `/api/${org}/${repo}/issues/1`,
-      { timeout: 12_000 },
-    ).catch(() => null);
-    const issueStatusDocumentRefresh = page.waitForRequest((request) =>
-      request.isNavigationRequest() && request.resourceType() === "document"
-      && new URL(request.url()).pathname === `/${org}/${repo}/issues/1`,
-      { timeout: 12_000 },
-    ).catch(() => null);
-    await page.evaluate(() => {
-      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-      document.dispatchEvent(new Event("visibilitychange"));
-      window.dispatchEvent(new Event("focus"));
-    });
-    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
-    await expect.poll(() => interruptedIssueStatusRefresh).toBe(true);
-    const issueRefreshResult = await Promise.race([
-      issueStatusRefresh.then((response) => response ? { response } : null),
-      issueStatusDocumentRefresh.then((request) => request ? { request } : null),
-    ]);
-    expect(issueRefreshResult).not.toBeNull();
-    if (issueRefreshResult && "response" in issueRefreshResult) {
-      expect(issueRefreshResult.response.ok()).toBe(true);
-      expect(await issueRefreshResult.response.json()).toMatchObject({ status: "open" });
+    await page.route(issueStatusApiEndpoint, issueStatusRoute);
+    try {
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      await expect.poll(() => issueStatusRefreshes).toBe(1);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+      const externalIssueReopen = await page.context().request.patch(`${baseURL}/api/${org}/${repo}/issues/1`, {
+        data: { status: "open" },
+      });
+      expect(externalIssueReopen.ok()).toBe(true);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      const releaseStaleResponse = () => releaseStaleIssueStatusResponse();
+      releaseStaleResponse();
+      await expect.poll(() => issueStatusRefreshes).toBeGreaterThanOrEqual(2);
+      await expect(page.locator(".intent-detail-opened .intent-status-pill.status-open").first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
+      await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
+      await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
+    } finally {
+      releaseStaleIssueStatusResponse();
+      await page.unroute(issueStatusApiEndpoint, issueStatusRoute);
     }
-    await expect(page.locator(".intent-detail-opened .intent-status-pill.status-open").first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
-    await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
-    await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
-    expect(interruptedIssueStatusRefresh).toBe(true);
-    await page.unroute(issueStatusApiEndpoint, interruptIssueStatusRefreshOnce);
 
     let planPollingStarted = false;
     let planStatusChecks = 0;
