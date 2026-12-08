@@ -35,19 +35,20 @@ export default async function OrgPage({ params, searchParams }: {
   const org = orgRows[0];
   if (!org) notFound();
 
+  const pageParams = await searchParams;
+  const boundaryKey = JSON.stringify([pageParams.cursor ?? "", pageParams.direction ?? "", pageParams.q ?? ""]);
   return (
-    <Suspense fallback={<WorkspaceLoading />}>
-      <OrgWorkspace org={org} searchParams={searchParams} />
+    <Suspense key={boundaryKey} fallback={<WorkspaceLoading />}>
+      <OrgWorkspace org={org} pageParams={pageParams} />
     </Suspense>
   );
 }
 
-async function OrgWorkspace({ org, searchParams }: {
+async function OrgWorkspace({ org, pageParams }: {
   org: typeof organizations.$inferSelect;
-  searchParams: Promise<{ cursor?: string; direction?: string; q?: string }>;
+  pageParams: { cursor?: string; direction?: string; q?: string };
 }) {
   const orgSlug = org.slug;
-  const pageParams = await searchParams;
   const user = await currentUser();
   const you = user ? await roleInOrg(org.id, user.id) : "none";
   const query = (pageParams.q ?? "").trim().slice(0, 100);

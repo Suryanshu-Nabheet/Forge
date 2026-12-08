@@ -47,19 +47,25 @@ export default async function ProfilePage({ params, searchParams }: {
     return <div className="p-8 text-center text-[var(--text-dim)]">No such user: {handle}</div>;
   }
 
+  const pageParams = await searchParams;
+  const boundaryKey = JSON.stringify([
+    pageParams.cursor ?? "",
+    pageParams.direction ?? "",
+    pageParams.activityBefore ?? "",
+    pageParams.activityAfter ?? "",
+  ]);
   return (
-    <Suspense fallback={<WorkspaceLoading />}>
-      <ProfileWorkspace userRow={userRow} searchParams={searchParams} />
+    <Suspense key={boundaryKey} fallback={<WorkspaceLoading />}>
+      <ProfileWorkspace userRow={userRow} pageParams={pageParams} />
     </Suspense>
   );
 }
 
-async function ProfileWorkspace({ userRow, searchParams }: {
+async function ProfileWorkspace({ userRow, pageParams }: {
   userRow: Pick<typeof users.$inferSelect, "id" | "name" | "handle" | "createdAt">;
-  searchParams: Promise<{ cursor?: string; direction?: string; activityBefore?: string; activityAfter?: string }>;
+  pageParams: { cursor?: string; direction?: string; activityBefore?: string; activityAfter?: string };
 }) {
   const viewer = await currentUser();
-  const pageParams = await searchParams;
   const cursor = parseRepoCursor(pageParams.cursor);
   const direction = cursor && pageParams.direction === "newer" ? "newer" : "older";
   const activityBefore = parseActivityCursor(pageParams.activityBefore);
