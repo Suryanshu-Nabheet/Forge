@@ -1698,7 +1698,7 @@ test.describe("Forge browser product flows", () => {
       const sources: LogHarnessSource[] = [];
       class InterceptedEventSource {
         url: string;
-        readyState = NativeEventSource.CONNECTING;
+        readyState: number = NativeEventSource.CONNECTING;
         onerror: ((event: Event) => unknown) | null = null;
         private listeners = new Map<string, Array<EventListenerOrEventListenerObject>>();
         constructor(url: string | URL, init?: EventSourceInit) {
