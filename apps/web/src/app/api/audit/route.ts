@@ -4,14 +4,41 @@
 
 import { NextResponse } from "next/server";
 import { db, auditLog } from "@forge/db";
-import { eq, desc } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
 import { requireUser, unauthorized } from "@/server/session";
 
-export async function GET() {
+const DEFAULT_PAGE_SIZE = 200;
+
+export async function GET(request: Request) {
   const user = await requireUser();
   if (!user) return unauthorized();
-  // Scope in SQL (the global recency limit would otherwise hide older
-  // events); call sites that want platform-wide use recentAudit directly.
+
+  const params = new URL(request.url).searchParams;
+  const beforeValue = params.get("before");
+  const afterValue = params.get("after");
+  const limitValue = params.get("limit");
+  const before = parsePositiveInteger(beforeValue);
+  const after = parsePositiveInteger(afterValue);
+  const requestedLimit = limitValue === null ? DEFAULT_PAGE_SIZE : parsePositiveInteger(limitValue);
+  if (
+    params.getAll("before").length > 1
+    || params.getAll("after").length > 1
+    || params.getAll("limit").length > 1
+    || (beforeValue !== null && before === undefined)
+    || (afterValue !== null && after === undefined)
+    || (before !== undefined && after !== undefined)
+    || requestedLimit === undefined
+    || requestedLimit > DEFAULT_PAGE_SIZE
+  ) {
+    return NextResponse.json({ error: "Invalid audit pagination parameters." }, { status: 400 });
+  }
+
+  const direction = after !== undefined ? "newer" : before !== undefined ? "older" : "latest";
+  const cursorWhere = direction === "newer" ? gt(auditLog.id, after!)
+    : direction === "older" ? lt(auditLog.id, before!)
+      : undefined;
+  // Scope and cursor in SQL before limiting so account history never leaks and
+  // older events remain reachable even when other users have newer events.
   const rows = await db
     .select({
       id: auditLog.id,
@@ -25,8 +52,27 @@ export async function GET() {
       createdAt: auditLog.createdAt,
     })
     .from(auditLog)
-    .where(eq(auditLog.actorId, user.id))
-    .orderBy(desc(auditLog.id))
-    .limit(200);
-  return NextResponse.json({ audit: rows });
+    .where(and(eq(auditLog.actorId, user.id), cursorWhere))
+    .orderBy(direction === "newer" ? asc(auditLog.id) : desc(auditLog.id))
+    .limit(requestedLimit! + 1);
+
+  const hasExtra = rows.length > requestedLimit!;
+  const audit = rows.slice(0, requestedLimit!);
+  if (direction === "newer") audit.reverse();
+
+  return NextResponse.json({
+    audit,
+    pageInfo: {
+      hasOlder: direction === "newer" ? after !== undefined : hasExtra,
+      hasNewer: direction === "older" ? before !== undefined : direction === "newer" && hasExtra,
+      olderCursor: audit.at(-1)?.id ?? null,
+      newerCursor: audit[0]?.id ?? null,
+    },
+  });
+}
+
+function parsePositiveInteger(value: string | null): number | undefined {
+  if (value === null || !/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }

@@ -586,12 +586,100 @@ describe("audit log", () => {
     });
     const zedCookie = (reg3.headers.get("set-cookie") ?? "").split(";")[0]!;
     const auditRes = await fetch(`${BASE}/api/audit`, { headers: { cookie: zedCookie } });
-    const auditBody = (await auditRes.json()) as { audit: Array<{ action: string }> };
+    const auditBody = (await auditRes.json()) as {
+      audit: Array<{ action: string }>;
+      pageInfo: { hasOlder: boolean; hasNewer: boolean; olderCursor: number | null; newerCursor: number | null };
+    };
     expect(auditRes.ok).toBe(true);
     // Zed sees only his own registration — nothing from eva or sam.
     const zedActions = auditBody.audit.map((x) => x.action);
     expect(zedActions).toEqual(["auth.register"]);
+    expect(auditBody.pageInfo).toEqual({ hasOlder: false, hasNewer: false, olderCursor: expect.any(Number), newerCursor: expect.any(Number) });
   });
+
+  it("paginates personal audit history beyond 200 entries in both directions and scopes every page", async () => {
+    const register = async (email: string, handle: string) => fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, name: handle, handle, password: "longpassword1" }),
+    });
+    const zedRegistration = await register("auditcursor@corp.dev", "auditcursor");
+    expect(zedRegistration.ok).toBe(true);
+    const zedCookie = (zedRegistration.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const otherRegistration = await register("auditother@corp.dev", "auditother");
+    expect(otherRegistration.ok).toBe(true);
+
+    const invalidLimit = await fetch(`${BASE}/api/audit?limit=201`, { headers: { cookie: zedCookie } });
+    expect(invalidLimit.status).toBe(400);
+    const conflictingCursors = await fetch(`${BASE}/api/audit?before=1&after=2`, { headers: { cookie: zedCookie } });
+    expect(conflictingCursors.status).toBe(400);
+
+    const zedResult = await db.query<{ id: number }>("SELECT id FROM users WHERE handle = 'auditcursor'");
+    const otherResult = await db.query<{ id: number }>("SELECT id FROM users WHERE handle = 'auditother'");
+    const zedId = zedResult.rows[0]!.id;
+    const fixtureAction = "audit.pagination_fixture";
+    try {
+      await db.query(
+        `INSERT INTO audit_log (actor_id, actor_handle, action, target_type, target_id, data)
+         SELECT $1, 'auditcursor', $2, 'test', 'audit-pagination-' || event_index::text, '{}'::jsonb
+         FROM generate_series(1, 425) AS event_index
+         ORDER BY event_index`,
+        [zedId, fixtureAction],
+      );
+      await db.query(
+        `INSERT INTO audit_log (actor_id, actor_handle, action, target_type, target_id, data)
+         VALUES ($1, 'auditother', 'audit.other_actor_fixture', 'test', 'must-not-leak', '{}'::jsonb)`,
+        [otherResult.rows[0]!.id],
+      );
+
+      type AuditPage = {
+        audit: Array<{ id: number; actorId: number | null; action: string; targetId: string | null }>;
+        pageInfo: { hasOlder: boolean; hasNewer: boolean; olderCursor: number | null; newerCursor: number | null };
+      };
+      const loadAuditPage = async (query: string): Promise<AuditPage> => {
+        const response = await fetch(`${BASE}/api/audit${query}`, { headers: { cookie: zedCookie } });
+        expect(response.ok).toBe(true);
+        return await response.json() as AuditPage;
+      };
+
+      const customPage = await loadAuditPage("?limit=1");
+      expect(customPage.audit).toHaveLength(1);
+      expect(customPage.audit[0]!.targetId).toBe("audit-pagination-425");
+
+      const firstPage = await loadAuditPage("");
+      expect(firstPage.audit).toHaveLength(200);
+      expect(firstPage.audit[0]!.targetId).toBe("audit-pagination-425");
+      expect(firstPage.audit.at(-1)!.targetId).toBe("audit-pagination-226");
+      expect(firstPage.pageInfo).toMatchObject({ hasOlder: true, hasNewer: false });
+
+      const secondPage = await loadAuditPage(`?before=${firstPage.pageInfo.olderCursor}`);
+      expect(secondPage.audit).toHaveLength(200);
+      expect(secondPage.audit[0]!.targetId).toBe("audit-pagination-225");
+      expect(secondPage.audit.at(-1)!.targetId).toBe("audit-pagination-26");
+      expect(secondPage.pageInfo).toMatchObject({ hasOlder: true, hasNewer: true });
+
+      const thirdPage = await loadAuditPage(`?before=${secondPage.pageInfo.olderCursor}`);
+      expect(thirdPage.audit).toHaveLength(26);
+      expect(thirdPage.audit[0]!.targetId).toBe("audit-pagination-25");
+      expect(thirdPage.audit.at(-2)!.targetId).toBe("audit-pagination-1");
+      expect(thirdPage.audit.at(-1)!.action).toBe("auth.register");
+      expect(thirdPage.pageInfo).toMatchObject({ hasOlder: false, hasNewer: true });
+
+      const allPages = [...firstPage.audit, ...secondPage.audit, ...thirdPage.audit];
+      const fixtureEvents = allPages.filter((event) => event.action === fixtureAction);
+      expect(fixtureEvents).toHaveLength(425);
+      expect(new Set(fixtureEvents.map((event) => event.id)).size).toBe(425);
+      expect(allPages.every((event) => event.actorId === zedId)).toBe(true);
+      expect(allPages.some((event) => event.targetId === "must-not-leak")).toBe(false);
+
+      const newerPage = await loadAuditPage(`?after=${thirdPage.pageInfo.newerCursor}`);
+      expect(newerPage.audit.map((event) => event.id)).toEqual(secondPage.audit.map((event) => event.id));
+      expect(newerPage.pageInfo).toMatchObject({ hasOlder: true, hasNewer: true });
+    } finally {
+      await db.query("DELETE FROM audit_log WHERE actor_id = $1 AND action = $2", [zedId, fixtureAction]);
+      await db.query("DELETE FROM audit_log WHERE action = 'audit.other_actor_fixture' AND target_id = 'must-not-leak'");
+    }
+  }, 30_000);
 
   it("records failed logins and lockouts for anonymous attackers", async () => {
     // 6 bad logins: 5 record failures, the 6th hits the rate limit.
