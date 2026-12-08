@@ -2815,6 +2815,100 @@ test.describe("Forge browser product flows", () => {
       const width = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
       expect(width.document, `${route} overflow at ${width.viewport}px`).toBeLessThanOrEqual(width.viewport + 1);
     }
+  test("announces loading while keyboard navigation changes workspace routes", async ({ page }) => {
+    interface NavigationGate {
+      matcher: (url: URL) => boolean;
+      handler: (route: Route) => Promise<void>;
+      paused: boolean;
+      release: () => void;
+    }
+    const gates: NavigationGate[] = [];
+    const deferRoute = async (path: string): Promise<NavigationGate> => {
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => { release = resolve; });
+      let paused = false;
+      const matcher = (url: URL) => url.pathname === path && url.searchParams.has("_rsc");
+      const handler = async (route: Route) => {
+        if (!paused) {
+          paused = true;
+          await wait;
+        }
+        await route.continue();
+      };
+      const gate: NavigationGate = { matcher, handler, get paused() { return paused; }, release };
+      await page.route(matcher, handler);
+      gates.push(gate);
+      return gate;
+    };
+    const navigateWithLoading = async (
+      path: string,
+      gate: NavigationGate,
+      trigger: () => Promise<void>,
+      assertLoaded: () => Promise<void>,
+    ) => {
+      const navigation = trigger();
+      await expect.poll(() => gate.paused, { timeout: 10_000 }).toBe(true);
+      const status = page.getByRole("status", { name: "Loading page" });
+      await expect(status).toHaveText("Loading page…");
+      await expect(status).toHaveAttribute("aria-live", "polite");
+      await expect(status).toHaveAttribute("aria-busy", "true");
+      gate.release();
+      await navigation;
+      await expect(page).toHaveURL(baseURL + path);
+      await expect(status).toHaveCount(0);
+      await assertLoaded();
+    };
+    const runCommand = async (query: string) => {
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("combobox", { name: "Search commands and repositories" });
+      await expect(palette).toBeVisible();
+      await palette.fill(query);
+      await palette.press("Enter");
+    };
+
+    try {
+      // Hold Search's RSC prefetch so its loading state is visible after keyboard selection.
+      const searchGate = await deferRoute("/search");
+      await signIn(page, owner);
+      const dashboardGate = await deferRoute("/");
+
+      await navigateWithLoading("/search", searchGate,
+        () => runCommand("Semantic & literal code search"),
+        async () => await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible());
+      await navigateWithLoading("/", dashboardGate,
+        () => runCommand("Go to dashboard"),
+        async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
+
+      const profilePath = "/u/" + owner.handle;
+      const profileGate = await deferRoute(profilePath);
+      await navigateWithLoading(profilePath, profileGate, async () => {
+        const accountMenu = page.getByRole("button", { name: "Account menu for " + owner.name });
+        await accountMenu.focus();
+        await accountMenu.press("Enter");
+        const profileLink = page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" });
+        await profileLink.press("Enter");
+      }, async () => await expect(page.getByRole("heading", { name: owner.name })).toBeVisible());
+
+      const organizationPath = "/" + org;
+      const organizationGate = await deferRoute(organizationPath);
+      const repositoryLink = page.locator('a[href="/' + org + "/" + repo + '"]').first();
+      await repositoryLink.focus();
+      await repositoryLink.press("Enter");
+      await expect(page).toHaveURL(baseURL + "/" + org + "/" + repo);
+      await expect(page.locator(".code-layout")).toBeVisible();
+      await navigateWithLoading(organizationPath, organizationGate, async () => {
+        const organizationLink = page.getByRole("link", { name: "Open organization " + org });
+        await organizationLink.focus();
+        await organizationLink.press("Enter");
+      }, async () => await expect(page.locator(".org-page")).toBeVisible());
+    } finally {
+      for (const gate of gates) {
+        gate.release();
+        await page.unroute(gate.matcher, gate.handler);
+      }
+    }
+  });
+
   });
 });
 
