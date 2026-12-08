@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Code2, Search, Sparkles } from "lucide-react";
+import { ArrowRight, Code2, GitBranch, Search, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { groupSearchHits, type GroupedSearchHit, type SearchHit } from "@/server/search-results";
 
@@ -273,7 +273,7 @@ export default function SearchPage() {
             }} />
             <span>Use regular expression</span>
           </label>
-          <span>Searches recent repositories first. Load older repositories to continue.</span>
+          <span>Global literal search checks each repository&apos;s default branch. Recent repositories come first; load older repositories to continue.</span>
         </div>
       )}
       </section>
@@ -384,6 +384,9 @@ export default function SearchPage() {
                 {resultHref
                   ? <Link href={resultHref} title={`${m.path}:${m.line}`} className="mono min-w-0 max-w-[420px] truncate text-[var(--accent)] hover:underline">{m.path}:{m.line}</Link>
                   : <span className="mono">{m.path}:{m.line}</span>}
+                <span className="inline-flex min-w-0 max-w-[220px] items-center gap-1 truncate text-xs text-[var(--text-faint)]" title={`Branch: ${m.branch ?? "default branch"}`}>
+                  <GitBranch size={12} aria-hidden="true" />{m.branch ?? "default branch"}
+                </span>
                 <span className="flex-1" />
                 {resultRepo && <a href={`/${resultRepo}`} className="text-[var(--accent)] mono text-xs">{resultRepo}</a>}
               </div>

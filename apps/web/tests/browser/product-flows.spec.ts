@@ -479,6 +479,8 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const literalFileMatch = page.getByRole("link", { name: "search-target.txt:1", exact: true });
     await expect(literalFileMatch).toBeVisible();
+    await expect(page.getByText(/Global literal search checks each repository's default branch/)).toBeVisible();
+    await expect(page.locator(".card").filter({ has: literalFileMatch }).getByText("main", { exact: true })).toBeVisible();
     await expect(literalFileMatch).toHaveAttribute("href", `/${org}/${repo}?ref=main&path=search-target.txt#L1`);
     await expectClientRouteTransition(
       page,
@@ -1557,18 +1559,13 @@ test.describe("Forge browser product flows", () => {
       if (request.isNavigationRequest() && request.resourceType() === "document") validRscFallbackNavigations++;
     };
     const urlCommitBlockedMarker = "forge-pr-url-commit-blocked";
-    let blockedValidRscUrlCommit = false;
-    const trackBlockedUrlCommit = (message: import("@playwright/test").ConsoleMessage) => {
-      if (message.text() === urlCommitBlockedMarker) blockedValidRscUrlCommit = true;
-    };
-    page.on("console", trackBlockedUrlCommit);
     page.on("request", trackValidRscFallback);
-    await page.evaluate((targetPath) => {
+    await page.evaluate(({ targetPath, marker }) => {
       const originalPushState = window.history.pushState.bind(window.history);
       const originalReplaceState = window.history.replaceState.bind(window.history);
       const commitUrl = (url?: string | URL | null) => {
         if (url && new URL(String(url), window.location.href).pathname === targetPath) {
-          console.info("forge-pr-url-commit-blocked");
+          window.sessionStorage.setItem(marker, "blocked");
           return true;
         }
         return false;
@@ -1581,17 +1578,18 @@ test.describe("Forge browser product flows", () => {
         if (commitUrl(url)) return;
         originalReplaceState(state, title, url);
       }) as History["replaceState"];
-    }, prDetailPath);
+      window.sessionStorage.removeItem(marker);
+    }, { targetPath: prDetailPath, marker: urlCommitBlockedMarker });
     await page.locator(".pull-list-row").click();
     const validRsc = await validPrRscResponse;
     expect(validRsc.status()).toBe(200);
     expect(validRsc.headers()["content-type"]).toContain("text/x-component");
-    await expect.poll(() => blockedValidRscUrlCommit).toBe(true);
+    await expect.poll(() => page.evaluate((marker) => window.sessionStorage.getItem(marker) === "blocked", urlCommitBlockedMarker)).toBe(true);
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`), { timeout: 8_000 });
     await expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible();
     expect(validRscFallbackNavigations).toBe(1);
-    page.off("console", trackBlockedUrlCommit);
+    await page.evaluate((marker) => window.sessionStorage.removeItem(marker), urlCommitBlockedMarker);
     page.off("request", trackValidRscFallback);
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
@@ -2181,8 +2179,10 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("textbox", { name: "Search code" }).fill("window needle");
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const literalScope = page.getByRole("region", { name: "Literal search repository scope" });
-    await expect(page.getByRole("link", { name: "src/current.ts:3", exact: true }))
+    const currentMatch = page.getByRole("link", { name: "src/current.ts:3", exact: true });
+    await expect(currentMatch)
       .toHaveAttribute("href", "/recent/current-repo?ref=feature%2Fsearch&path=src%2Fcurrent.ts#L3");
+    await expect(page.locator(".card").filter({ has: currentMatch }).getByText("feature/search", { exact: true })).toBeVisible();
     await expect(literalScope).toContainText("Searched 20 repositories so far. Older repositories have not been searched yet.");
     await expect(page.getByRole("link", { name: "src/current.ts:3", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "src/legacy.ts:8", exact: true })).toHaveCount(0);
