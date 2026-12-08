@@ -933,6 +933,7 @@ test.describe("Forge browser product flows", () => {
     };
     page.on("request", trackIssueStatusRequest);
     await page.route((url) => url.pathname === issueStatusApiPath && !url.searchParams.has("planStatus"), issueStatusRoute);
+    const visibilitySession = await page.context().newCDPSession(page);
     try {
       expect(await page.evaluate(() => document.visibilityState)).toBe("visible");
       await page.evaluate(() => {
@@ -950,6 +951,10 @@ test.describe("Forge browser product flows", () => {
       await expect.poll(() => page.evaluate(() =>
         (window as Window & { __forgeFocusProbeCount?: number }).__forgeFocusProbeCount ?? 0,
       )).toBeGreaterThan(0);
+      await visibilitySession.send("Emulation.setPageVisibilityState", { visibilityState: "hidden" });
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+      await visibilitySession.send("Emulation.setPageVisibilityState", { visibilityState: "visible" });
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
       await expect.poll(() => ({ requests: issueStatusRequests.length, intercepted: issueStatusRefreshes }))
         .toEqual({ requests: 1, intercepted: 1 });
 
@@ -967,6 +972,10 @@ test.describe("Forge browser product flows", () => {
       await expect.poll(() => page.evaluate(() =>
         (window as Window & { __forgeFocusProbeCount?: number }).__forgeFocusProbeCount ?? 0,
       )).toBeGreaterThan(focusEventsBeforeSecondRefresh);
+      await visibilitySession.send("Emulation.setPageVisibilityState", { visibilityState: "hidden" });
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+      await visibilitySession.send("Emulation.setPageVisibilityState", { visibilityState: "visible" });
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
       const releaseStaleResponse = () => releaseStaleIssueStatusResponse();
       releaseStaleResponse();
       await expect.poll(() => issueStatusRefreshes).toBeGreaterThanOrEqual(2);
@@ -979,6 +988,7 @@ test.describe("Forge browser product flows", () => {
       releaseStaleIssueStatusResponse();
       await page.unroute((url) => url.pathname === issueStatusApiPath && !url.searchParams.has("planStatus"), issueStatusRoute);
       page.off("request", trackIssueStatusRequest);
+      await visibilitySession.detach().catch(() => {});
       await backgroundPage?.close().catch(() => {});
     }
 
