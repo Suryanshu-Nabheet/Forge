@@ -12,6 +12,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { findVisibleRepo, requireWritableRepo } from "@/server/authz";
 
+const exec = promisify(execFile);
+
 export async function GET(req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
   const { org, repo } = await params;
   const visible = await findVisibleRepo(org, repo);
