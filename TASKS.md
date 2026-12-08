@@ -61,7 +61,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Tell users when global literal search scans only the most recently updated repository window and provide a way to continue.
 - [x] Link global literal-search matches directly to the matching repository file and line.
 - [x] Show the branch searched in global literal results and clearly state that the current search covers default branches.
-- [ ] Verify literal-search pagination preserves private-repository visibility rules for owners, members, and anonymous callers.
+- [x] Verify literal-search pagination preserves private-repository visibility rules for owners, members, and anonymous callers.
 - [x] Verify marking notifications read persists after reload and keeps the server-rendered inbox badge accurate.
 - [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
 - [x] Exercise a partial account-settings load failure and verify retry refetches keys, tokens, and two-factor state together in Chromium.
@@ -103,6 +103,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
+- [ ] Validate AI-selected scaffold paths against repository symlinks before writing; cover traversal and symlink cases.
 - [x] Show actionable retry guidance when semantic indexing fails or is stale.
 - [x] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
 - [x] Expose each branch index's indexed commit, provider, safe failure guidance, and retry state to repository readers.
