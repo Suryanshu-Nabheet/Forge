@@ -123,6 +123,8 @@ API-driven branch deletion writes a durable `branch_delete_reconcile` job before
 
 Advisory lock acquisition uses nonblocking attempts and returns pooled connections between waits. Awaited database work inside a held lock uses that same connection, preventing queued lock requests from starving the work that must release the lock; external webhook delivery remains fire-and-forget.
 
+The PostgreSQL pool is process-local and defaults to 20 connections, a 30-second idle timeout, and a 10-second connection timeout. Configure `FORGE_DB_POOL_MAX` (1–100), `FORGE_DB_IDLE_TIMEOUT_MS` (1,000–600,000), and `FORGE_DB_CONNECTION_TIMEOUT_MS` (100–120,000) for each web or worker process. Budget their combined pool maxima against PostgreSQL's connection limit.
+
 ## 4. Database schema (PostgreSQL + Drizzle ORM)
 
 | table | purpose | key columns |
@@ -269,7 +271,7 @@ process, local Postgres):
 | `/` (dashboard) | 100 | 300 | 3.3ms | 0 |
 
 Throughput scales near-linearly to 100 concurrent connections — the
-20-conn pg pool is not the bottleneck at page-shaped loads. Dev-mode
+default 20-connection pg pool is not the bottleneck at page-shaped loads. Dev-mode
 (`next dev` on-demand compilation) measures ~32 rps; always benchmark
 the production build.
 

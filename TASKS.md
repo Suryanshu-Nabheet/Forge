@@ -84,7 +84,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 
 - [ ] Add a root `global-error.tsx` boundary for root-layout failures with accessible recovery and a home link; verify the production build and recovery flow in a browser test.
-- [ ] Add a root `not-found.tsx` page with clear home and search navigation; cover direct navigation to a missing route.
+- [x] Add a root `not-found.tsx` page with clear home and search navigation; cover direct navigation to a missing route.
 - [ ] Add a root loading state for non-repository routes and verify delayed dashboard, search, profile, and organization navigation with keyboard and screen-reader feedback.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)

@@ -82,11 +82,14 @@ Forge stores state in both PostgreSQL and `FORGE_STORAGE_ROOT`. Back up and rest
 
 ## Configuration
 
-`DATABASE_URL` is required. In production, set `FORGE_SECRET` and keep it stable across restarts so enrolled two-factor accounts remain usable. The remaining settings are optional; the full reference is in [`.env.example`](.env.example).
+`DATABASE_URL` is required. PostgreSQL pool settings apply independently to each web or worker process; budget total connections across all replicas and reserve capacity for migrations and administration. In production, set `FORGE_SECRET` and keep it stable across restarts so enrolled two-factor accounts remain usable. The remaining settings are optional; the full reference is in [`.env.example`](.env.example).
 
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string |
+| `FORGE_DB_POOL_MAX` | Per-process connection limit (default 20, range 1–100) |
+| `FORGE_DB_IDLE_TIMEOUT_MS` | Idle connection timeout (default 30 seconds, range 1,000–600,000 ms) |
+| `FORGE_DB_CONNECTION_TIMEOUT_MS` | Connection acquisition timeout (default 10 seconds, range 100–120,000 ms) |
 | `FORGE_SECRET` | Encryption key for stored two-factor secrets; required by the Compose setup |
 | `FORGE_EXTERNAL_URL` | Public base URL used for clone links and redirects |
 | `FORGE_STORAGE_ROOT` | Directory for bare Git repositories and the SSH host key |

@@ -4,12 +4,11 @@ import pg from "pg";
 import type { PoolClient } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
+import { postgresPoolSettings } from "./pool-config";
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL ?? `postgresql://${process.env.USER ?? "postgres"}@localhost:5432/forge`,
-  max: 20,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
+  ...postgresPoolSettings(process.env),
   application_name: "forge",
 });
 
