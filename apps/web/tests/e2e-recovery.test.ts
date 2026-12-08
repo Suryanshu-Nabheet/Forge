@@ -16,10 +16,14 @@ const suffix = String(process.pid);
 const workerDbName = `forge_recovery_worker_${suffix}`;
 const migrationDbName = `forge_recovery_migration_${suffix}`;
 const backupDbName = `forge_recovery_backup_${suffix}`;
+const upgradeCleanDbName = `forge_recovery_upgrade_clean_${suffix}`;
+const upgradePopulatedDbName = `forge_recovery_upgrade_data_${suffix}`;
 const restoreDbName = `forge_recovery_restore_${suffix}`;
 const workerDbUrl = testDbDsn(workerDbName);
 const migrationDbUrl = testDbDsn(migrationDbName);
 const backupDbUrl = testDbDsn(backupDbName);
+const upgradeCleanDbUrl = testDbDsn(upgradeCleanDbName);
+const upgradePopulatedDbUrl = testDbDsn(upgradePopulatedDbName);
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "forge-recovery-e2e-"));
 const workers = new Set<ManagedWorker>();
 let workerDb: pg.Client;
@@ -38,6 +42,8 @@ beforeAll(async () => {
   await createDatabase(workerDbName);
   await createDatabase(migrationDbName);
   await createDatabase(backupDbName);
+  await createDatabase(upgradeCleanDbName);
+  await createDatabase(upgradePopulatedDbName);
   await exec("pnpm", ["exec", "tsx", "../../packages/db/src/migrate.ts"], {
     cwd: process.cwd(),
     env: {
@@ -55,6 +61,8 @@ afterAll(async () => {
   await heldLock?.end().catch(() => {});
   for (const worker of [...workers]) await stopWorker(worker);
   await workerDb?.end().catch(() => {});
+  await dropDatabase(upgradePopulatedDbName);
+  await dropDatabase(upgradeCleanDbName);
   await dropDatabase(backupDbName);
   await dropDatabase(restoreDbName);
   await dropDatabase(migrationDbName);
@@ -115,6 +123,92 @@ describe("production recovery paths", () => {
     expect(afterRecovery.rows[0]).toEqual({ partial: "recovery_partial", applied: 2, rows: 1 });
     await inspect.end();
   }, 60_000);
+
+  it("upgrades clean and populated databases from the previous release schema", async () => {
+    const migrationsDir = path.resolve(process.cwd(), "drizzle");
+    const journalPath = path.join(migrationsDir, "meta", "_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+      version: string;
+      dialect: string;
+      entries: Array<{ idx: number; tag: string; [key: string]: unknown }>;
+    };
+    const previousReleaseTag = "0018_active_plan_intent_index";
+    const previousReleaseIndex = journal.entries.findIndex((entry) => entry.tag === previousReleaseTag);
+    expect(previousReleaseIndex).toBeGreaterThanOrEqual(0);
+
+    const previousDir = path.join(tempRoot, "previous-release-migrations");
+    await mkdir(path.join(previousDir, "meta"), { recursive: true });
+    const previousEntries = journal.entries.slice(0, previousReleaseIndex + 1);
+    for (const entry of previousEntries) {
+      await writeFile(
+        path.join(previousDir, `${entry.tag}.sql`),
+        await readFile(path.join(migrationsDir, `${entry.tag}.sql`)),
+      );
+    }
+    await writeFile(
+      path.join(previousDir, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries: previousEntries }, null, 2),
+    );
+
+    await runMigrationProcess(upgradeCleanDbUrl, previousDir);
+    await runMigrationProcess(upgradePopulatedDbUrl, previousDir);
+
+    const oldDatabase = new pg.Client({ connectionString: upgradePopulatedDbUrl });
+    await oldDatabase.connect();
+    try {
+      const user = await oldDatabase.query<{ id: number }>(
+        "INSERT INTO users (email, name, handle, password_hash) VALUES ($1, $2, $3, $4) RETURNING id",
+        ["upgrade@forge.test", "Upgrade User", "upgrade-user", "test-hash"],
+      );
+      await oldDatabase.query(
+        "INSERT INTO organizations (slug, name, owner_id) VALUES ($1, $2, $3)",
+        ["upgrade-org", "Upgrade Org", user.rows[0]!.id],
+      );
+    } finally {
+      await oldDatabase.end();
+    }
+
+    await runMigrationProcess(upgradeCleanDbUrl, migrationsDir);
+    await runMigrationProcess(upgradePopulatedDbUrl, migrationsDir);
+
+    const clean = new pg.Client({ connectionString: upgradeCleanDbUrl });
+    const populated = new pg.Client({ connectionString: upgradePopulatedDbUrl });
+    await Promise.all([clean.connect(), populated.connect()]);
+    try {
+      const expectedMigrations = journal.entries.length;
+      for (const database of [clean, populated]) {
+        const migrations = await database.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations",
+        );
+        expect(migrations.rows[0]?.count).toBe(expectedMigrations);
+
+        const stagingTable = await database.query<{ name: string | null }>(
+          "SELECT to_regclass('public.embedding_index_staging') AS name",
+        );
+        expect(stagingTable.rows[0]?.name).toBe("embedding_index_staging");
+
+        const indexes = await database.query<{ indexname: string }>(
+          "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'embedding_index_staging'",
+        );
+        expect(indexes.rows.map((row) => row.indexname)).toEqual(expect.arrayContaining([
+          "embedding_index_staging_branch_job_idx",
+          "embedding_index_staging_job_id_idx",
+        ]));
+      }
+
+      const cleanUsers = await clean.query<{ count: number }>("SELECT count(*)::int AS count FROM users");
+      expect(cleanUsers.rows[0]?.count).toBe(0);
+      const preserved = await populated.query<{ email: string; slug: string }>(`
+        SELECT users.email, organizations.slug
+        FROM users
+        JOIN organizations ON organizations.owner_id = users.id
+        WHERE users.email = $1
+      `, ["upgrade@forge.test"]);
+      expect(preserved.rows).toEqual([{ email: "upgrade@forge.test", slug: "upgrade-org" }]);
+    } finally {
+      await Promise.all([clean.end(), populated.end()]);
+    }
+  }, 180_000);
 
   it("renews live worker leases, recovers a killed worker, retries jobs, and safely shares work across workers", async () => {
     const leaseMs = 3_000;
