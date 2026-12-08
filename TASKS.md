@@ -67,9 +67,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Exercise a partial account-settings load failure and verify retry refetches keys, tokens, and two-factor state together in Chromium.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
 - [x] Make inline pull-request comment and thread-resolution failures announce to screen readers; cover retry outcomes.
-- [ ] Announce implementation-plan and scaffold action success, failure, and pending state accessibly; cover keyboard-only feedback.
+- [x] Announce implementation-plan and scaffold action success, failure, and pending state accessibly; cover keyboard-only feedback (CI run 234 passed).
 - [x] Prevent simultaneous plan requests from queuing duplicate workers or consuming multiple AI quota slots; cover active and concurrent retries.
-- [ ] Announce plan-polling timeouts with a clear recovery path and refresh the issue page only when the plan reaches a terminal state.
+- [x] Announce plan-polling timeouts with a clear recovery path and refresh the issue page only when the plan reaches a terminal state (CI run 234 passed).
 - [x] Expose connecting and reconnecting states for pull-request job logs; verify reconnects do not lose or duplicate displayed lines.
 - [x] Restore keyboard focus to the originating inline-comment control after canceling or posting a comment.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
@@ -110,6 +110,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Paginate repository branch listings in the server page and branch-list API so large repositories do not render or serialize every ref; test continuation and default-branch behavior (CI run 232 passed).
 - [ ] Replace unbounded branch arrays passed to repository code and compare pages with bounded searchable selectors; verify branches outside the initial page remain selectable without serializing every ref in server props.
 - [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
+- [x] Reject invalid worker concurrency settings before job claims; test zero, fractional, out-of-range values, setting-specific errors, and queued-work preservation (CI run 235 passed).
+- [ ] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; test boundaries and confirm invalid configuration prevents job claims.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
@@ -120,7 +122,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
 - [x] Show oversized pull-request guidance with exact local Git diff commands when shared limits prevent an autonomous review.
 
-- [ ] Verify semantic-index concurrency across two independent worker processes; correct the current single-worker fairness test name and prove other queues progress at the global cap.
+- [x] Verify semantic-index concurrency across two independent worker processes; correct the current single-worker fairness test name and prove other queues progress at the global cap (CI runs 234–235 passed).
 - [ ] Exercise Redis pull-request log fanout across two server processes, including reconnect replay, duplicate event IDs, and publish or subscriber failure; verify repository authorization.
 - [ ] Serialize migration startup across concurrent web and worker processes; test competing startups and recovery after a migration failure.
 
