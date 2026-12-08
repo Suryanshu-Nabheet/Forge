@@ -916,7 +916,6 @@ test.describe("Forge browser product flows", () => {
     let releaseStaleIssueStatusResponse!: () => void;
     const staleIssueStatusResponse = new Promise<void>((resolve) => { releaseStaleIssueStatusResponse = resolve; });
     const staleIssueUpdatedAt = new Date().toISOString();
-    let backgroundPage: Page | null = null;
     const issueStatusRoute = async (route: Route) => {
       if (route.request().method() !== "GET") return route.continue();
       issueStatusRefreshes++;
@@ -942,21 +941,8 @@ test.describe("Forge browser product flows", () => {
     };
     try {
       expect(await page.evaluate(() => document.visibilityState)).toBe("visible");
-      await page.evaluate(() => {
-        const probe = window as Window & { __forgeFocusProbeCount?: number };
-        probe.__forgeFocusProbeCount = 0;
-        window.addEventListener("focus", () => {
-          probe.__forgeFocusProbeCount = (probe.__forgeFocusProbeCount ?? 0) + 1;
-        });
-      });
-      backgroundPage = await page.context().newPage();
-      await backgroundPage.goto("about:blank");
-      await backgroundPage.bringToFront();
-      await page.waitForTimeout(125);
-      await page.bringToFront();
-      await expect.poll(() => page.evaluate(() =>
-        (window as Window & { __forgeFocusProbeCount?: number }).__forgeFocusProbeCount ?? 0,
-      )).toBeGreaterThan(0);
+      // Headless Chromium does not reliably transfer native focus between pages.
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await setIssuePageVisibility("hidden");
       await setIssuePageVisibility("visible");
       await expect.poll(() => ({ requests: issueStatusRequests.length, intercepted: issueStatusRefreshes }))
@@ -966,16 +952,7 @@ test.describe("Forge browser product flows", () => {
         data: { status: "open" },
       });
       expect(externalIssueReopen.ok()).toBe(true);
-      if (!backgroundPage) throw new Error("The background tab was not created for the focus test.");
-      const focusEventsBeforeSecondRefresh = await page.evaluate(() =>
-        (window as Window & { __forgeFocusProbeCount?: number }).__forgeFocusProbeCount ?? 0,
-      );
-      await backgroundPage.bringToFront();
-      await page.waitForTimeout(125);
-      await page.bringToFront();
-      await expect.poll(() => page.evaluate(() =>
-        (window as Window & { __forgeFocusProbeCount?: number }).__forgeFocusProbeCount ?? 0,
-      )).toBeGreaterThan(focusEventsBeforeSecondRefresh);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await setIssuePageVisibility("hidden");
       await setIssuePageVisibility("visible");
       const releaseStaleResponse = () => releaseStaleIssueStatusResponse();
@@ -991,7 +968,6 @@ test.describe("Forge browser product flows", () => {
       await page.unroute((url) => url.pathname === issueStatusApiPath && !url.searchParams.has("planStatus"), issueStatusRoute);
       page.off("request", trackIssueStatusRequest);
       await page.evaluate(() => { delete (document as unknown as { visibilityState?: string }).visibilityState; }).catch(() => {});
-      await backgroundPage?.close().catch(() => {});
     }
 
     let planPollingStarted = false;
