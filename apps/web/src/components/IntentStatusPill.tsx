@@ -24,8 +24,6 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
 
   useEffect(() => {
     let active = true;
-    let lastRefresh = 0;
-    let refreshTimer: number | null = null;
     let refreshInFlight = false;
     let refreshPending = false;
     let lastRefreshSignalAt = 0;
@@ -42,26 +40,10 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
         refreshPending = true;
         return;
       }
-      const now = Date.now();
-      const wait = 1000 - (now - lastRefresh);
-      if (wait > 0) {
-        if (refreshTimer === null) {
-          refreshTimer = window.setTimeout(() => {
-            refreshTimer = null;
-            void refreshStatus();
-          }, wait);
-        } else {
-          // Preserve a second focus/visibility signal that arrived during
-          // the cooldown. If the scheduled request fails, retry it once.
-          refreshPending = true;
-        }
-        return;
-      }
-      // Consume signals that were coalesced before this request. Signals that
-      // arrive while it is in flight must survive its response and trigger a
-      // trailing read, since that response may have started before the update.
+      // Consume coalesced signals before starting a request. Signals that
+      // arrive while it is in flight survive the response and trigger a
+      // trailing read, since that response may have started before an update.
       refreshPending = false;
-      lastRefresh = now;
       refreshInFlight = true;
       const controller = new AbortController();
       refreshAbort = controller;
@@ -108,8 +90,6 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") {
         lastRefreshSignalAt = 0;
-        if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-        refreshTimer = null;
         return;
       }
       queueRefresh();
@@ -120,7 +100,6 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshAbort?.abort();
       window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
       window.removeEventListener("focus", onWindowFocus);

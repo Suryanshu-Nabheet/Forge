@@ -906,7 +906,12 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Open command palette" }).click();
     await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
     await page.keyboard.press("Escape");
-    const issueStatusApiEndpoint = `**/api/${org}/${repo}/issues/1`;
+    const issueStatusApiPath = `/api/${org}/${repo}/issues/1`;
+    let issueStatusRequests: string[] = [];
+    const trackIssueStatusRequest = (request: Request) => {
+      const url = new URL(request.url());
+      if (request.method() === "GET" && url.pathname === issueStatusApiPath) issueStatusRequests.push(url.href);
+    };
     let issueStatusRefreshes = 0;
     let releaseStaleIssueStatusResponse!: () => void;
     const staleIssueStatusResponse = new Promise<void>((resolve) => { releaseStaleIssueStatusResponse = resolve; });
@@ -925,11 +930,13 @@ test.describe("Forge browser product flows", () => {
       }
       await route.continue();
     };
-    await page.route(issueStatusApiEndpoint, issueStatusRoute);
+    page.on("request", trackIssueStatusRequest);
+    await page.route((url) => url.pathname === issueStatusApiPath && !url.searchParams.has("planStatus"), issueStatusRoute);
     try {
       expect(await page.evaluate(() => document.visibilityState)).toBe("visible");
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect.poll(() => issueStatusRefreshes).toBe(1);
+      await expect.poll(() => ({ requests: issueStatusRequests.length, intercepted: issueStatusRefreshes }))
+        .toEqual({ requests: 1, intercepted: 1 });
 
       const externalIssueReopen = await page.context().request.patch(`${baseURL}/api/${org}/${repo}/issues/1`, {
         data: { status: "open" },
@@ -947,7 +954,8 @@ test.describe("Forge browser product flows", () => {
       await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
     } finally {
       releaseStaleIssueStatusResponse();
-      await page.unroute(issueStatusApiEndpoint, issueStatusRoute);
+      await page.unroute((url) => url.pathname === issueStatusApiPath && !url.searchParams.has("planStatus"), issueStatusRoute);
+      page.off("request", trackIssueStatusRequest);
     }
 
     let planPollingStarted = false;
