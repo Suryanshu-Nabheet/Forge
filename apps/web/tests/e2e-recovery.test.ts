@@ -695,6 +695,36 @@ describe("production recovery paths", () => {
     }
   }, 120_000);
 
+  it.each([
+    ["FORGE_JOB_CONCURRENCY", "0"],
+    ["FORGE_JOB_CONCURRENCY", "101"],
+    ["FORGE_JOB_CONCURRENCY", "1.5"],
+    ["FORGE_SEMANTIC_INDEX_CONCURRENCY", "0"],
+    ["FORGE_SEMANTIC_INDEX_CONCURRENCY", "101"],
+  ] as const)("rejects %s=%s before claiming queued work", async (setting, value) => {
+    const queued = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('qa_answer', $1, 1) RETURNING id
+    `, [{ repoId: 999999, branch: "main", question: "startup validation probe", askerId: null }]);
+    const jobId = queued.rows[0]!.id;
+    const worker = startWorker(3_000, { [setting]: value });
+
+    try {
+      await waitForOutput(worker, `${setting} must be a positive integer no greater than 100`);
+      const processExit = await worker.exit;
+      expect(processExit.code).not.toBe(0);
+      expect(worker.output.join("")).not.toContain("[worker:");
+
+      const job = await workerDb.query<{ status: string; attempts: number; locked_by: string | null }>(
+        "SELECT status, attempts, locked_by FROM job_queue WHERE id = $1",
+        [jobId],
+      );
+      expect(job.rows[0]).toMatchObject({ status: "queued", attempts: 0, locked_by: null });
+    } finally {
+      await stopWorker(worker);
+    }
+  });
+
   it("enforces the semantic-index cap across independent worker processes", async () => {
     const storageRoot = path.join(tempRoot, "worker-storage-index-fairness");
     const firstRepo = await createIndexRaceRepository(storageRoot, "index-fairness-first");
