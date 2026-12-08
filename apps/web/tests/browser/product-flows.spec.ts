@@ -906,15 +906,11 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Open command palette" }).click();
     await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.evaluate(() => {
-      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
     const issueStatusApiEndpoint = `**/api/${org}/${repo}/issues/1`;
     let issueStatusRefreshes = 0;
     let releaseStaleIssueStatusResponse!: () => void;
     const staleIssueStatusResponse = new Promise<void>((resolve) => { releaseStaleIssueStatusResponse = resolve; });
+    const staleIssueUpdatedAt = new Date().toISOString();
     const issueStatusRoute = async (route: Route) => {
       if (route.request().method() !== "GET") return route.continue();
       issueStatusRefreshes++;
@@ -923,7 +919,7 @@ test.describe("Forge browser product flows", () => {
         await route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify({ status: "closed", updatedAt: new Date().toISOString() }),
+          body: JSON.stringify({ status: "closed", updatedAt: staleIssueUpdatedAt }),
         });
         return;
       }
@@ -931,26 +927,24 @@ test.describe("Forge browser product flows", () => {
     };
     await page.route(issueStatusApiEndpoint, issueStatusRoute);
     try {
-      await page.evaluate(() => {
-        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-        document.dispatchEvent(new Event("visibilitychange"));
-        window.dispatchEvent(new Event("focus"));
-      });
+      const firstBackgroundTab = await page.context().newPage();
+      await firstBackgroundTab.goto("about:blank");
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+      await firstBackgroundTab.close();
+      await page.bringToFront();
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
       await expect.poll(() => issueStatusRefreshes).toBe(1);
-      await page.evaluate(() => {
-        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
+
+      const secondBackgroundTab = await page.context().newPage();
+      await secondBackgroundTab.goto("about:blank");
       await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
       const externalIssueReopen = await page.context().request.patch(`${baseURL}/api/${org}/${repo}/issues/1`, {
         data: { status: "open" },
       });
       expect(externalIssueReopen.ok()).toBe(true);
-      await page.evaluate(() => {
-        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-        document.dispatchEvent(new Event("visibilitychange"));
-        window.dispatchEvent(new Event("focus"));
-      });
+      await secondBackgroundTab.close();
+      await page.bringToFront();
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
       const releaseStaleResponse = () => releaseStaleIssueStatusResponse();
       releaseStaleResponse();
       await expect.poll(() => issueStatusRefreshes).toBeGreaterThanOrEqual(2);

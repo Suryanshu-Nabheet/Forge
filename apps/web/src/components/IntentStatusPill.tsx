@@ -28,6 +28,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     let refreshTimer: number | null = null;
     let refreshInFlight = false;
     let refreshPending = false;
+    let lastRefreshSignalAt = 0;
     let refreshAbort: AbortController | null = null;
     const onStatusChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; number?: number; status?: string }>).detail;
@@ -95,15 +96,25 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
         }
       }
     };
+    const queueRefresh = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      // Browsers commonly emit focus and visibilitychange together for one
+      // tab return. Treat that pair as one refresh signal.
+      if (now - lastRefreshSignalAt < 100) return;
+      lastRefreshSignalAt = now;
+      void refreshStatus();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") {
+        lastRefreshSignalAt = 0;
         if (refreshTimer !== null) window.clearTimeout(refreshTimer);
         refreshTimer = null;
         return;
       }
-      void refreshStatus();
+      queueRefresh();
     };
-    const onWindowFocus = () => { void refreshStatus(); };
+    const onWindowFocus = () => { queueRefresh(); };
     window.addEventListener("forge:repo-issue-status-changed", onStatusChanged);
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
