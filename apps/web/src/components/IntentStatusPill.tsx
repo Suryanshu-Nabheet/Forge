@@ -23,6 +23,9 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
   useEffect(() => {
     let active = true;
     let lastRefresh = 0;
+    let refreshTimer: number | null = null;
+    let refreshInFlight = false;
+    let refreshPending = false;
     const onStatusChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; number?: number; status?: string }>).detail;
       if (detail?.org !== org || detail.repo !== repo || detail.number !== number || !detail.status) return;
@@ -31,9 +34,23 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
 
     const refreshStatus = async () => {
       if (document.visibilityState !== "visible") return;
+      if (refreshInFlight) {
+        refreshPending = true;
+        return;
+      }
       const now = Date.now();
-      if (now - lastRefresh < 1000) return;
+      const wait = 1000 - (now - lastRefresh);
+      if (wait > 0) {
+        if (refreshTimer === null) {
+          refreshTimer = window.setTimeout(() => {
+            refreshTimer = null;
+            void refreshStatus();
+          }, wait);
+        }
+        return;
+      }
       lastRefresh = now;
+      refreshInFlight = true;
       try {
         const response = await fetch(`/api/${org}/${repo}/issues/${number}`, { cache: "no-store" });
         const data = await response.json().catch(() => ({})) as { status?: string; updatedAt?: string };
@@ -53,6 +70,12 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
         }
       } catch {
         // Keep the last known status and try again on the next visibility change.
+      } finally {
+        refreshInFlight = false;
+        if (active && refreshPending) {
+          refreshPending = false;
+          void refreshStatus();
+        }
       }
     };
     const onVisibilityChange = () => { void refreshStatus(); };
@@ -62,6 +85,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
       window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
