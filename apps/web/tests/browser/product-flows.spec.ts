@@ -1795,8 +1795,17 @@ test.describe("Forge browser product flows", () => {
     await resolveThreadButton.click();
     await expect(page.getByRole("alert").filter({ hasText: "thread service temporarily unavailable" })).toHaveText("thread service temporarily unavailable");
     await resolveThreadButton.click();
+    await expect(page.getByRole("status").filter({ hasText: "Conversation resolved." })).toBeAttached();
     await expect(page.getByRole("button", { name: "Reopen", exact: true }).first()).toBeVisible();
-    expect(threadResolutionAttempts).toBe(2);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Reopen", exact: true }).first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Reopen", exact: true }).first().click();
+    await expect(page.getByRole("status").filter({ hasText: "Conversation reopened." })).toBeAttached();
+    await expect(page.getByRole("button", { name: "Resolve", exact: true }).first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Resolve", exact: true }).first()).toBeVisible();
+    expect(threadResolutionAttempts).toBe(3);
     await page.unroute(threadEndpoint);
 
     await page.goto(`/${org}/${repo}/pulls`);

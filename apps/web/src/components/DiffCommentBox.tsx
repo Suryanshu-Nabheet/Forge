@@ -12,6 +12,7 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [isResolved, setIsResolved] = useState(resolved);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
@@ -19,16 +20,18 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
     if (busy) return;
     setBusy(true);
     setError(null);
-    setAnnouncement(resolved ? "Reopening conversation…" : "Resolving conversation…");
+    setAnnouncement(isResolved ? "Reopening conversation…" : "Resolving conversation…");
     try {
       const res = await fetch(`/api/${org}/${repo}/pulls/${number}/threads`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rootId, resolved: !resolved }),
+        body: JSON.stringify({ rootId, resolved: !isResolved }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
-      setAnnouncement(resolved ? "Conversation reopened." : "Conversation resolved.");
+      const nextResolved = !isResolved;
+      setIsResolved(nextResolved);
+      setAnnouncement(nextResolved ? "Conversation resolved." : "Conversation reopened.");
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -46,10 +49,10 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
         className="btn px-2 py-0.5 text-[10px]"
         disabled={busy}
         aria-busy={busy}
-        title={resolved ? "Reopen conversation" : "Resolve conversation"}
+        title={isResolved ? "Reopen conversation" : "Resolve conversation"}
         onClick={() => void toggle()}
       >
-        {busy ? "…" : resolved ? "Reopen" : "Resolve"}
+        {busy ? "…" : isResolved ? "Reopen" : "Resolve"}
       </button>
     </span>
   );
