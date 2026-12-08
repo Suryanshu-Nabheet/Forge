@@ -370,14 +370,7 @@ describe("repository + intent + PR lifecycle", () => {
     const usageBeforePlan = await currentPlanUsage();
     await sql("DROP TRIGGER IF EXISTS delay_intent_plan_enqueue_for_race ON job_queue");
     await sql("DROP FUNCTION IF EXISTS delay_intent_plan_enqueue_for_race()");
-    await sql(`CREATE FUNCTION delay_intent_plan_enqueue_for_race() RETURNS trigger LANGUAGE plpgsql AS $
-      BEGIN
-        IF NEW.queue = 'intent_plan' THEN
-          PERFORM pg_sleep(0.5);
-        END IF;
-        RETURN NEW;
-      END;
-    $`);
+    await sql("CREATE FUNCTION delay_intent_plan_enqueue_for_race() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.queue = ''intent_plan'' THEN PERFORM pg_sleep(0.5); END IF; RETURN NEW; END;'");
     await sql("CREATE TRIGGER delay_intent_plan_enqueue_for_race BEFORE INSERT ON job_queue FOR EACH ROW EXECUTE FUNCTION delay_intent_plan_enqueue_for_race()");
     try {
       const planResponses = await Promise.all([
@@ -398,8 +391,6 @@ describe("repository + intent + PR lifecycle", () => {
       await sql("DROP TRIGGER IF EXISTS delay_intent_plan_enqueue_for_race ON job_queue");
       await sql("DROP FUNCTION IF EXISTS delay_intent_plan_enqueue_for_race()");
     }
-
-    // push i1-ship branch with a change
 
     // push i1-ship branch with a change
     const { mkdtemp, writeFile } = await import("node:fs/promises");
