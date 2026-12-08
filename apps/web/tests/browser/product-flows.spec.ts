@@ -1560,7 +1560,6 @@ test.describe("Forge browser product flows", () => {
     };
     const urlCommitBlockedMarker = "forge-pr-url-commit-blocked";
     const urlCommitBlockDisabledKey = `${urlCommitBlockedMarker}:disabled`;
-    page.on("request", trackValidRscFallback);
     // Next captures the History methods during boot, so arm the blocker before reloading.
     await page.addInitScript(({ targetPath, sourcePath, marker, disabledKey }) => {
       if (window.location.pathname !== sourcePath || window.sessionStorage.getItem(disabledKey) === "true") return;
@@ -1590,6 +1589,7 @@ test.describe("Forge browser product flows", () => {
     });
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
+    page.on("request", trackValidRscFallback);
     await page.locator(".pull-list-row").click();
     const validRsc = await validPrRscResponse;
     expect(validRsc.status()).toBe(200);
