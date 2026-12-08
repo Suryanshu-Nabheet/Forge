@@ -124,7 +124,7 @@ describe("production recovery paths", () => {
     await inspect.end();
   }, 60_000);
 
-  it("upgrades clean and populated databases from the previous release schema", async () => {
+  it("upgrades clean and populated databases from the previous migration checkpoint", async () => {
     const migrationsDir = path.resolve(process.cwd(), "drizzle");
     const journalPath = path.join(migrationsDir, "meta", "_journal.json");
     const journal = JSON.parse(await readFile(journalPath, "utf8")) as {

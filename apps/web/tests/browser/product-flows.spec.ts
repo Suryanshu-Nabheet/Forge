@@ -34,6 +34,16 @@ let reviewerContext: BrowserContext | null = null;
 test.describe("Forge browser product flows", () => {
   test.describe.configure({ mode: "serial" });
 
+  test("offers recovery links and focus for a missing route", async ({ page }) => {
+    const response = await page.goto("/this-route-does-not-exist");
+    expect(response?.status()).toBe(404);
+    const heading = page.getByRole("heading", { name: "Page not found" });
+    await expect(heading).toBeVisible();
+    await expect(heading).toBeFocused();
+    await expect(page.getByRole("link", { name: "Back to Forge" })).toHaveAttribute("href", "/");
+    await expect(page.getByRole("link", { name: "Search Forge" })).toHaveAttribute("href", "/search");
+  });
+
   test("registers, creates a repository, searches code, and recovers a 2FA account", async ({ page }) => {
     await register(page, owner);
 

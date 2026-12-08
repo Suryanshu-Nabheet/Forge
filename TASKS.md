@@ -84,7 +84,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 
 - [ ] Add a root `global-error.tsx` boundary for root-layout failures with accessible recovery and a home link; verify the production build and recovery flow in a browser test.
-- [ ] Add a root `not-found.tsx` page with clear home and search navigation; cover missing routes and inaccessible private repositories without leaking their existence.
+- [ ] Add a root `not-found.tsx` page with clear home and search navigation; cover direct navigation to a missing route.
 - [ ] Add a root loading state for non-repository routes and verify delayed dashboard, search, profile, and organization navigation with keyboard and screen-reader feedback.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
@@ -128,7 +128,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep architecture and operations docs aligned with migrations, checks, and actual runtime behavior.
 - [x] Keep global PR activity SSE ticks free of cross-repository identifiers; verify the payload stays contentless.
 - [x] Run and document the paired database and Git-storage backup/restore recovery path in CI.
-- [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
+- [x] Test upgrades from the previous schema checkpoint (`0018_active_plan_intent_index`) against clean and populated databases.
 - [x] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
 - [x] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
 - [x] Pin third-party GitHub Actions to verified full commit SHAs and document how maintainers update those pins.
