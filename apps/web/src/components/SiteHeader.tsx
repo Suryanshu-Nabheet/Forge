@@ -17,7 +17,7 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
       <nav aria-label="Main navigation" className="site-nav">
         <ForgeBrand />
         <div className="site-nav-links">
-          <Link prefetch={false} href="/" aria-current={isDashboard ? "page" : undefined className={"site-nav-link" + (isDashboard ? " is-active" : "")}>
+          <Link prefetch={false} href="/" aria-current={isDashboard ? "page" : undefined} className={"site-nav-link" + (isDashboard ? " is-active" : "")}>
             <LayoutDashboard size={16} aria-hidden="true" /><span>Dashboard</span>
           </Link>
           <Link href="/notifications" aria-current={isInbox ? "page" : undefined} className={"site-nav-link" + (isInbox ? " is-active" : "")}>
