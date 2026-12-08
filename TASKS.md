@@ -66,12 +66,12 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
 - [x] Exercise a partial account-settings load failure and verify retry refetches keys, tokens, and two-factor state together in Chromium.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
-- [ ] Make inline pull-request comment and thread-resolution failures announce to screen readers; cover retry outcomes.
+- [x] Make inline pull-request comment and thread-resolution failures announce to screen readers; cover retry outcomes.
 - [ ] Announce implementation-plan and scaffold action success, failure, and pending state accessibly; cover keyboard-only feedback.
 - [x] Prevent simultaneous plan requests from queuing duplicate workers or consuming multiple AI quota slots; cover active and concurrent retries.
 - [ ] Announce plan-polling timeouts with a clear recovery path and refresh the issue page only when the plan reaches a terminal state.
 - [ ] Expose connecting and reconnecting states for pull-request job logs; verify reconnects do not lose or duplicate displayed lines.
-- [ ] Restore keyboard focus to the originating inline-comment control after canceling or posting a comment.
+- [x] Restore keyboard focus to the originating inline-comment control after canceling or posting a comment.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
 - [x] Let code Q&A select a branch and bind status, rebuild, and answers to that branch; cover a non-default branch.
@@ -123,10 +123,15 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Prevent Git-flow integration tests from escaping their fixture directory when repository bootstrap fails.
 - [x] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 - [x] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
-- [ ] Parse persisted job queue names and payloads at the worker boundary instead of trusting database JSON casts; fail malformed jobs with observable diagnostics.
+- [x] Parse persisted job queue names and payloads at the worker boundary instead of trusting database JSON casts; fail malformed jobs with observable diagnostics.
 - [ ] Validate database embedding rows before mapping them to Q&A chunks; return recoverable stale-index guidance for malformed records.
 - [ ] Pin the sandbox builder's `node:22-alpine` image by digest and document its reviewed update procedure.
 - [ ] Pin PostgreSQL images in CI and Compose by reviewed digest and document the update procedure.
+- [ ] Test provider failure after a committed staging batch preserves the prior public index and removes partial staged vectors.
+- [ ] Reconcile job-scoped staged vectors left behind when a worker is terminated and no retry runs.
+- [ ] Enforce a maximum embedding dimension and per-chunk byte limit before buffering provider vectors.
+- [ ] Verify a branch-tip change during staged promotion rolls back the swap and cleans only the superseded job’s staging rows.
+- [ ] Report bounded semantic-index batch progress without logging repository source text or embedding values.
 
 ## Completed foundation (historical)
 

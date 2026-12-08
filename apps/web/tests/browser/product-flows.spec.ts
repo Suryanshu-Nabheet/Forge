@@ -921,11 +921,15 @@ test.describe("Forge browser product flows", () => {
       issueStatusRefreshes++;
       if (issueStatusRefreshes === 1) {
         await staleIssueStatusResponse;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({ status: "closed", updatedAt: staleIssueUpdatedAt }),
-        });
+        try {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ status: "closed", updatedAt: staleIssueUpdatedAt }),
+          });
+        } catch (error) {
+          if (!route.request().failure()) throw error;
+        }
         return;
       }
       await route.continue();
@@ -957,8 +961,9 @@ test.describe("Forge browser product flows", () => {
       await setIssuePageVisibility("visible");
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       const releaseStaleResponse = () => releaseStaleIssueStatusResponse();
-      releaseStaleResponse();
       await expect.poll(() => issueStatusRefreshes).toBeGreaterThanOrEqual(2);
+      releaseStaleResponse();
+      await expect.poll(() => issueStatusRequests.length).toBe(2);
       await expect(page.locator(".intent-detail-opened .intent-status-pill.status-open").first()).toBeVisible();
       await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
