@@ -5,7 +5,7 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, labeled]
   workflow_run:
-    workflows: [Forge autonomous checks]
+    workflows: [CI]
     types: [completed]
 
 permissions:
