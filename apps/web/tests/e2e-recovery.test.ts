@@ -32,6 +32,9 @@ interface ManagedWorker {
 }
 
 beforeAll(async () => {
+  if (process.env.CI && !canRunBackupRestore()) {
+    throw new Error("CI must provide pg_dump and psql, or a configured Postgres test container with Docker, to exercise paired database and Git backup/restore");
+  }
   await createDatabase(workerDbName);
   await createDatabase(migrationDbName);
   await createDatabase(backupDbName);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Full quality gate: lint, typecheck, workspace production build, complete suite,
-# dependency audit. Browser workflows run separately in CI.
+# Full quality gate: lint, typecheck, production build, dependency audit,
+# application tests, and the separately reported recovery suite.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,8 +16,11 @@ pnpm build
 echo "== dependency audit =="
 pnpm audit --prod
 
-echo "== test suite (needs local Postgres) =="
-(cd apps/web && pnpm test)
+echo "== application unit and integration tests (needs local Postgres) =="
+(cd apps/web && pnpm exec vitest run --exclude tests/e2e-recovery.test.ts)
+
+echo "== recovery tests (database + Git backup/restore) =="
+pnpm test:recovery
 
 echo ""
 echo "ALL GATES GREEN"

@@ -116,9 +116,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [x] Keep architecture and operations docs aligned with migrations, checks, and actual runtime behavior.
 - [x] Keep global PR activity SSE ticks free of cross-repository identifiers; verify the payload stays contentless.
-- [ ] Run and document the paired database and Git-storage backup/restore recovery path in CI.
+- [x] Run and document the paired database and Git-storage backup/restore recovery path in CI.
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
-- [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
+- [x] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
 - [x] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
 - [x] Pin third-party GitHub Actions to verified full commit SHAs and document how maintainers update those pins.
 - [x] Prevent Git-flow integration tests from escaping their fixture directory when repository bootstrap fails.
