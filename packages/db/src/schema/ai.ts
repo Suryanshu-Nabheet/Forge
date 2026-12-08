@@ -1,4 +1,4 @@
-// AI + jobs tables: embeddings, queue, runs, events, previews, activity.
+// AI + jobs tables: embeddings, staging, queue, runs, events, previews, activity.
 
 import {
   customType,
@@ -48,6 +48,26 @@ export const embeddings = pgTable(
     index("emb_path_idx").on(t.repoId, t.path),
     index("emb_search_cube_idx").using("gist", t.searchEmbedding),
   ],
+);
+
+/** Temporary, job-scoped vectors for bounded semantic-index builds. */
+export const embeddingIndexStaging = pgTable(
+  "embedding_index_staging",
+  {
+    jobId: integer("job_id").notNull(),
+    repoId: integer("repo_id")
+      .notNull()
+      .references(() => repositories.id, { onDelete: "cascade" }),
+    branch: text("branch").notNull(),
+    path: text("path").notNull(),
+    lineStart: integer("line_start").notNull(),
+    lineEnd: integer("line_end").notNull(),
+    symbol: text("symbol"),
+    kind: text("kind").$type<"symbol" | "text">().notNull(),
+    content: text("content").notNull(),
+    embedding: real("embedding").array().notNull(),
+  },
+  (t) => [index("embedding_index_staging_branch_job_idx").on(t.repoId, t.branch, t.jobId)],
 );
 
 /** Estimated daily AI usage for each authenticated user, keyed by UTC date. */

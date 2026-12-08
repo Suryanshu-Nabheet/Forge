@@ -4,7 +4,7 @@
 
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@forge/db";
-import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, embeddingIndexes, branches, previews, organizations, intents } from "@forge/db";
+import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, embeddingIndexStaging, embeddingIndexes, branches, previews, organizations, intents } from "@forge/db";
 import { repoGitDir } from "@forge/git";
 import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQuery, embeddingProviderKey, embeddingProviderModel, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
 import { diffCommits, revParse, catFileText, lsTree } from "@forge/git";
@@ -21,6 +21,9 @@ const JOB_LEASE_MS = Number.isSafeInteger(requestedTestLeaseMs) && requestedTest
   ? requestedTestLeaseMs
   : DEFAULT_JOB_LEASE_MS;
 const JOB_HEARTBEAT_MS = Math.max(1_000, Math.min(60_000, Math.floor(JOB_LEASE_MS / 3)));
+const EMBEDDING_CHUNK_BATCH_SIZE = 32;
+const EMBEDDING_STAGE_BATCH_SIZE = 64;
+const EMBEDDING_STAGE_BATCH_BYTES = 4 * 1024 * 1024;
 // Cap in-flight jobs so a burst of pushes cannot fork-bomb the process.
 const MAX_CONCURRENT_JOBS = 8;
 let inFlight = 0;
@@ -537,10 +540,40 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
   await logEvent(runId, "info", `Indexing ${repo.slug}/${repo.name}@${payload.branch} @ ${payload.commitSha.slice(0, 7)}`);
 
   try {
-    const files = await listTreeFiles(gitDir, payload.commitSha);
-    const values: Array<typeof embeddings.$inferInsert> = [];
+    // A worker retry rebuilds staging from scratch. The branch lock also
+    // prevents a superseded worker from inserting rows after this cleanup.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${"branch:" + payload.branch}))`);
+      const owner = (await tx.select({ jobId: embeddingIndexes.jobId }).from(embeddingIndexes)
+        .where(and(eq(embeddingIndexes.repoId, payload.repoId), eq(embeddingIndexes.branch, payload.branch)))
+        .for("update").limit(1))[0];
+      if (owner?.jobId !== jobId) throw new SupersededIndexBuild();
+      await tx.delete(embeddingIndexStaging).where(and(
+        eq(embeddingIndexStaging.repoId, payload.repoId),
+        eq(embeddingIndexStaging.branch, payload.branch),
+      ));
+    });
+    const values: Array<typeof embeddingIndexStaging.$inferInsert> = [];
+    let bufferedBytes = 0;
+    let fileCount = 0;
+    let chunkCount = 0;
     let dimension: number | null = null;
-    for (const filePath of files) {
+    const flushStaged = async () => {
+      if (values.length === 0) return;
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${"branch:" + payload.branch}))`);
+        const owner = (await tx.select({ jobId: embeddingIndexes.jobId }).from(embeddingIndexes)
+          .where(and(eq(embeddingIndexes.repoId, payload.repoId), eq(embeddingIndexes.branch, payload.branch)))
+          .for("update").limit(1))[0];
+        if (owner?.jobId !== jobId) throw new SupersededIndexBuild();
+        await tx.insert(embeddingIndexStaging).values(values);
+      });
+      values.length = 0;
+      bufferedBytes = 0;
+    };
+
+    for await (const filePath of listTreeFiles(gitDir, payload.commitSha)) {
+      fileCount++;
       if (!shouldIndex(filePath)) continue;
       const blobSha = await revParse(gitDir, `${payload.commitSha}:${filePath}`);
       if (!blobSha) continue;
@@ -548,24 +581,39 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
       if (!content) continue;
       const chunks = chunkFile(filePath, content);
       if (chunks.length === 0) continue;
-      const embedded = await embedChunks(chunks);
-      for (const chunk of embedded) {
-        if (chunk.embedding.length === 0) throw new Error("embedding provider returned an empty vector");
-        if (dimension === null) dimension = chunk.embedding.length;
-        if (chunk.embedding.length !== dimension) throw new Error("embedding dimension changed during index build");
-        values.push({
-          repoId: payload.repoId,
-          branch: payload.branch,
-          path: chunk.path,
-          lineStart: chunk.lineStart,
-          lineEnd: chunk.lineEnd,
-          symbol: chunk.symbol,
-          kind: chunk.kind,
-          content: chunk.content,
-          embedding: chunk.embedding as never,
-        });
+      for (let offset = 0; offset < chunks.length; offset += EMBEDDING_CHUNK_BATCH_SIZE) {
+        const embedded = await embedChunks(chunks.slice(offset, offset + EMBEDDING_CHUNK_BATCH_SIZE));
+        for (const chunk of embedded) {
+          if (chunk.embedding.length === 0) throw new Error("embedding provider returned an empty vector");
+          if (dimension === null) dimension = chunk.embedding.length;
+          if (chunk.embedding.length !== dimension) throw new Error("embedding dimension changed during index build");
+
+          const stagedChunk = {
+            jobId,
+            repoId: payload.repoId,
+            branch: payload.branch,
+            path: chunk.path,
+            lineStart: chunk.lineStart,
+            lineEnd: chunk.lineEnd,
+            symbol: chunk.symbol,
+            kind: chunk.kind,
+            content: chunk.content,
+            embedding: chunk.embedding as never,
+          };
+          const chunkBytes = Buffer.byteLength(chunk.content, "utf8") + chunk.embedding.length * 8 + 128;
+          if (values.length > 0 && (values.length >= EMBEDDING_STAGE_BATCH_SIZE || bufferedBytes + chunkBytes > EMBEDDING_STAGE_BATCH_BYTES)) {
+            await flushStaged();
+          }
+          values.push(stagedChunk);
+          bufferedBytes += chunkBytes;
+          chunkCount++;
+          if (values.length >= EMBEDDING_STAGE_BATCH_SIZE || bufferedBytes >= EMBEDDING_STAGE_BATCH_BYTES) {
+            await flushStaged();
+          }
+        }
       }
     }
+    await flushStaged();
 
     const result = await db.transaction(async (tx) => {
       // Keep provider calls outside this transaction; lock only the final
@@ -578,10 +626,17 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
       if (owner?.jobId !== jobId) throw new SupersededIndexBuild();
 
       await tx.delete(embeddings).where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, payload.branch)));
-      // Keep each insert comfortably below PostgreSQL's bind parameter cap.
-      for (let offset = 0; offset < values.length; offset += 200) {
-        await tx.insert(embeddings).values(values.slice(offset, offset + 200));
-      }
+      await tx.execute(sql`
+        INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding)
+        SELECT repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding
+        FROM embedding_index_staging
+        WHERE repo_id = ${payload.repoId} AND branch = ${payload.branch} AND job_id = ${jobId}
+      `);
+      await tx.delete(embeddingIndexStaging).where(and(
+        eq(embeddingIndexStaging.repoId, payload.repoId),
+        eq(embeddingIndexStaging.branch, payload.branch),
+        eq(embeddingIndexStaging.jobId, jobId),
+      ));
       if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
       await tx.insert(embeddingIndexes).values({
         repoId: payload.repoId,
@@ -598,12 +653,19 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
         target: [embeddingIndexes.repoId, embeddingIndexes.branch],
         set: { commitSha: payload.commitSha, providerKey, model, dimension, status: "ready", error: null, jobId, updatedAt: new Date() },
       });
-      return { files: files.length, chunks: values.length };
+      return { files: fileCount, chunks: chunkCount };
     });
     await logEvent(runId, "info", `Found ${result.files} files to index`);
     await logEvent(runId, "info", `Indexed ${result.chunks} chunks`);
     return result;
   } catch (error) {
+    await db.delete(embeddingIndexStaging).where(and(
+      eq(embeddingIndexStaging.repoId, payload.repoId),
+      eq(embeddingIndexStaging.branch, payload.branch),
+      eq(embeddingIndexStaging.jobId, jobId),
+    )).catch((cleanupError: unknown) => {
+      console.error(`[worker] failed to clean staged vectors for job ${jobId}:`, cleanupError);
+    });
     if (error instanceof SupersededIndexBuild) {
       await db.update(embeddingIndexes).set({ status: "stale", error: null, updatedAt: new Date() })
         .where(and(
@@ -634,22 +696,20 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
 
 class SupersededIndexBuild extends Error {}
 
-async function listTreeFiles(gitDir: string, sha: string): Promise<string[]> {
-  const out: string[] = [];
-  async function walk(treePath: string) {
+async function* listTreeFiles(gitDir: string, sha: string): AsyncGenerator<string> {
+  async function* walk(treePath: string): AsyncGenerator<string> {
     const entries = await lsTree(gitDir, sha, treePath);
     for (const e of entries) {
       // lsTree returns paths relative to treePath; re-join for the full path.
       const fullPath = treePath ? `${treePath}/${e.path}` : e.path;
       if (e.type === "tree") {
-        await walk(fullPath);
+        yield* walk(fullPath);
       } else if (e.type === "blob") {
-        out.push(fullPath);
+        yield fullPath;
       }
     }
   }
-  await walk("");
-  return out;
+  yield* walk("");
 }
 
 const TEXT_EXTENSIONS = new Set([

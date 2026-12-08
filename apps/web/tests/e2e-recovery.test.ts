@@ -389,6 +389,11 @@ describe("production recovery paths", () => {
       });
       const vectors = await workerDb.query<{ embedding: string }>(`SELECT embedding::text AS embedding FROM embeddings WHERE repo_id = $1 AND branch = 'main'`, [repoId.id]);
       expect(vectors.rows).toEqual([{ embedding: "{0,1}" }]);
+      const staged = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      expect(staged.rows[0]?.count).toBe(0);
       expect(requests.old).toBe(1);
       expect(requests.new).toBe(1);
       const outdatedRun = await workerDb.query<{ result: Record<string, unknown> }>(`SELECT result FROM job_runs WHERE job_queue_id = $1 ORDER BY id DESC LIMIT 1`, [outdatedJobId]);
@@ -397,6 +402,142 @@ describe("production recovery paths", () => {
       releaseOldRequest();
       if (oldWorker) await stopWorker(oldWorker);
       if (newWorker) await stopWorker(newWorker);
+      await close();
+    }
+  }, 60_000);
+
+  it("stages semantic-index batches before atomically promoting the full branch index", async () => {
+    const storageRoot = path.join(tempRoot, "worker-storage-batches");
+    const repoName = "index-batches";
+    const markdown = Array.from({ length: 205 }, (_, index) => `# Section ${index}\nIndexed section ${index}`).join("\n");
+    const repoId = await createIndexRaceRepository(storageRoot, repoName, { "README.md": markdown });
+    const { port, requestCount, releaseThirdRequest, close } = await startStagingEmbeddingFixture();
+    const endpoint = `http://127.0.0.1:${port}/embeddings`;
+    const providerKey = testEmbeddingProviderKey(endpoint, "batch-model", "2");
+    const queued = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('semantic_index', $1, 2) RETURNING id
+    `, [{ repoId: repoId.id, branch: "main", commitSha: repoId.commitSha }]);
+    const jobId = queued.rows[0]!.id;
+    await workerDb.query(`
+      INSERT INTO embedding_indexes (repo_id, branch, commit_sha, provider_key, model, dimension, status, job_id)
+      VALUES ($1, 'main', $2, $3, 'batch-model', NULL, 'queued', $4)
+    `, [repoId.id, repoId.commitSha, providerKey, jobId]);
+    await workerDb.query(`
+      INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding)
+      VALUES ($1, 'main', 'previous.ts', 1, 1, 'previous', 'symbol', 'previous branch index', ARRAY[0, 1]::real[])
+    `, [repoId.id]);
+
+    const worker = startWorker(30_000, {
+      FORGE_STORAGE_ROOT: storageRoot,
+      FORGE_EMBEDDINGS_URL: endpoint,
+      FORGE_EMBEDDINGS_MODEL: "batch-model",
+      FORGE_EMBEDDINGS_DIM: "2",
+    });
+    try {
+      await waitForOutput(worker, "[worker:");
+      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000);
+
+      const staged = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main' AND job_id = $2
+      `, [repoId.id, jobId]);
+      const publicIndex = await workerDb.query<{ path: string; content: string }>(`
+        SELECT path, content FROM embeddings WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      expect(staged.rows[0]?.count).toBe(64);
+      expect(publicIndex.rows).toEqual([{ path: "previous.ts", content: "previous branch index" }]);
+
+      releaseThirdRequest();
+      await waitFor(async () => {
+        const result = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [jobId]);
+        return result.rows[0]?.status;
+      }, (status) => status === "done", "batched semantic index to finish", 30_000);
+
+      const promoted = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embeddings WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      const previousVectors = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embeddings
+        WHERE repo_id = $1 AND branch = 'main' AND content = 'previous branch index'
+      `, [repoId.id]);
+      const remainingStaging = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      expect(promoted.rows[0]?.count).toBeGreaterThan(200);
+      expect(previousVectors.rows[0]?.count).toBe(0);
+      expect(remainingStaging.rows[0]?.count).toBe(0);
+    } finally {
+      releaseThirdRequest();
+      await stopWorker(worker);
+      await close();
+    }
+  }, 60_000);
+
+  it("preserves the public semantic index when a provider fails after a staged batch", async () => {
+    const storageRoot = path.join(tempRoot, "worker-storage-batch-failure");
+    const repoName = "index-batch-failure";
+    const markdown = Array.from({ length: 205 }, (_, index) => `# Section ${index}\nIndexed section ${index}`).join("\n");
+    const repoId = await createIndexRaceRepository(storageRoot, repoName, { "README.md": markdown });
+    const { port, requestCount, releaseThirdRequest, close } = await startStagingEmbeddingFixture({ failOnRequest: 3 });
+    const endpoint = `http://127.0.0.1:${port}/embeddings`;
+    const providerKey = testEmbeddingProviderKey(endpoint, "batch-model", "2");
+    const queued = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('semantic_index', $1, 1) RETURNING id
+    `, [{ repoId: repoId.id, branch: "main", commitSha: repoId.commitSha }]);
+    const jobId = queued.rows[0]!.id;
+    await workerDb.query(`
+      INSERT INTO embedding_indexes (repo_id, branch, commit_sha, provider_key, model, dimension, status, job_id)
+      VALUES ($1, 'main', $2, $3, 'batch-model', NULL, 'queued', $4)
+    `, [repoId.id, repoId.commitSha, providerKey, jobId]);
+    await workerDb.query(`
+      INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding)
+      VALUES ($1, 'main', 'previous.ts', 1, 1, 'previous', 'symbol', 'previous branch index', ARRAY[0, 1]::real[])
+    `, [repoId.id]);
+
+    const worker = startWorker(30_000, {
+      FORGE_STORAGE_ROOT: storageRoot,
+      FORGE_EMBEDDINGS_URL: endpoint,
+      FORGE_EMBEDDINGS_MODEL: "batch-model",
+      FORGE_EMBEDDINGS_DIM: "2",
+    });
+    try {
+      await waitForOutput(worker, "[worker:");
+      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000);
+      const staged = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main' AND job_id = $2
+      `, [repoId.id, jobId]);
+      const publicIndex = await workerDb.query<{ path: string; content: string }>(`
+        SELECT path, content FROM embeddings WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      expect(staged.rows[0]?.count).toBe(64);
+      expect(publicIndex.rows).toEqual([{ path: "previous.ts", content: "previous branch index" }]);
+
+      releaseThirdRequest();
+      await waitFor(async () => {
+        const result = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [jobId]);
+        return result.rows[0]?.status;
+      }, (status) => status === "failed", "provider-failed semantic index job", 30_000);
+
+      const remainingPublicIndex = await workerDb.query<{ path: string; content: string }>(`
+        SELECT path, content FROM embeddings WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      const indexStatus = await workerDb.query<{ status: string }>(`
+        SELECT status FROM embedding_indexes WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      const remainingStaging = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      expect(remainingPublicIndex.rows).toEqual([{ path: "previous.ts", content: "previous branch index" }]);
+      expect(indexStatus.rows[0]?.status).toBe("failed");
+      expect(remainingStaging.rows[0]?.count).toBe(0);
+      expect(requestCount()).toBe(3);
+    } finally {
+      releaseThirdRequest();
+      await stopWorker(worker);
       await close();
     }
   }, 60_000);
@@ -503,18 +644,24 @@ async function createDatabase(name: string): Promise<void> {
 async function createIndexRaceRepository(
   storageRoot: string,
   repoName: string,
+  additionalFiles: Record<string, string> = {},
 ): Promise<{ id: number; commitSha: string }> {
-  const orgSlug = `index-race-${suffix}`;
+  const identifier = `${suffix}-${repoName}`;
+  const orgSlug = `index-race-${identifier}`;
   const repoRoot = path.join(storageRoot, "repos", orgSlug);
-  const worktree = path.join(tempRoot, "index-race-worktree");
+  const worktree = path.join(tempRoot, `${repoName}-worktree`);
   const bareRepo = path.join(repoRoot, `${repoName}.git`);
   await mkdir(repoRoot, { recursive: true });
   await mkdir(worktree, { recursive: true });
   await writeFile(path.join(worktree, "src-index.ts"), "export const raceFixture = 'index this content';\n");
+  for (const [filePath, content] of Object.entries(additionalFiles)) {
+    await mkdir(path.dirname(path.join(worktree, filePath)), { recursive: true });
+    await writeFile(path.join(worktree, filePath), content);
+  }
   await exec("git", ["init", "--quiet", worktree]);
   await exec("git", ["-C", worktree, "config", "user.name", "Forge recovery test"]);
   await exec("git", ["-C", worktree, "config", "user.email", "recovery@example.invalid"]);
-  await exec("git", ["-C", worktree, "add", "src-index.ts"]);
+  await exec("git", ["-C", worktree, "add", "--all"]);
   await exec("git", ["-C", worktree, "commit", "--quiet", "-m", "seed index race repository"]);
   await exec("git", ["init", "--bare", "--quiet", bareRepo]);
   await exec("git", ["-C", worktree, "remote", "add", "origin", bareRepo]);
@@ -524,7 +671,7 @@ async function createIndexRaceRepository(
   const user = await workerDb.query<{ id: number }>(`
     INSERT INTO users (email, name, handle, password_hash)
     VALUES ($1, 'Index Race Test', $2, 'test-hash') RETURNING id
-  `, [`index-race-${suffix}@example.invalid`, `index-race-${suffix}`]);
+  `, [`${identifier}@example.invalid`, identifier]);
   const organization = await workerDb.query<{ id: number }>(`
     INSERT INTO organizations (slug, name, owner_id)
     VALUES ($1, 'Index Race Test', $2) RETURNING id
@@ -560,6 +707,39 @@ async function startEmbeddingFixture(): Promise<{ port: number; close: () => Pro
   const port = (server.address() as AddressInfo).port;
   const close = () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   return { port, close, releaseOldRequest, requests };
+}
+
+async function startStagingEmbeddingFixture(options: { failOnRequest?: number } = {}): Promise<{
+  port: number;
+  requestCount: () => number;
+  releaseThirdRequest: () => void;
+  close: () => Promise<void>;
+}> {
+  let requestCount = 0;
+  let releaseThirdRequest!: () => void;
+  const thirdRequestGate = new Promise<void>((resolve) => { releaseThirdRequest = resolve; });
+  const server = createServer(async (request, response) => {
+    request.setEncoding("utf8");
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const payload = JSON.parse(body) as { input: unknown[] };
+    requestCount++;
+    if (requestCount === 3) await thirdRequestGate;
+    if (requestCount === options.failOnRequest) {
+      response.writeHead(503, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ error: "embedding provider unavailable" }));
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ data: payload.input.map((_, index) => ({ index, embedding: [1, 0] })) }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const port = (server.address() as AddressInfo).port;
+  const close = () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return { port, requestCount: () => requestCount, releaseThirdRequest: () => releaseThirdRequest(), close };
 }
 
 function testEmbeddingProviderKey(url: string, model: string, dimension: string): string {
