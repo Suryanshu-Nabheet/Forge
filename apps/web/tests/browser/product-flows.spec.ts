@@ -554,6 +554,88 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
   });
 
+  test("paginates the branch directory and API without hiding the default branch", async ({ page }) => {
+    await signIn(page, owner);
+    const database = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await database.connect();
+    try {
+      const inserted = await database.query(
+        `INSERT INTO branches (repo_id, name, commit_sha, is_default, updated_at)
+         SELECT r.id, 'pagination-fixture-' || lpad(series.number::text, 3, '0'),
+                repeat('1', 40), false, now()
+         FROM repositories r
+         JOIN organizations o ON o.id = r.org_id
+         CROSS JOIN generate_series(1, 105) AS series(number)
+         WHERE o.slug = $1 AND r.name = $2
+         ON CONFLICT (repo_id, name) DO UPDATE
+           SET commit_sha = EXCLUDED.commit_sha, is_default = false, updated_at = now()`,
+        [org, repo],
+      );
+      expect(inserted.rowCount).toBe(105);
+
+      const endpoint = `${baseURL}/api/${org}/${repo}/branches`;
+      type BranchResponse = {
+        branches: string[];
+        defaultBranch: string;
+        nextCursor: string | null;
+        previousCursor: string | null;
+      };
+      const firstResponse = await page.context().request.get(`${endpoint}?limit=10`);
+      expect(firstResponse.ok()).toBe(true);
+      const first = await firstResponse.json() as BranchResponse;
+      expect(first.defaultBranch).toBe("main");
+      expect(first.branches).toEqual([
+        "main",
+        ...Array.from({ length: 9 }, (_, index) => `pagination-fixture-${String(index + 1).padStart(3, "0")}`),
+      ]);
+      expect(first.nextCursor).toBeTruthy();
+      expect(first.previousCursor).toBeNull();
+
+      const secondResponse = await page.context().request.get(
+        `${endpoint}?limit=10&cursor=${encodeURIComponent(first.nextCursor!)}`,
+      );
+      expect(secondResponse.ok()).toBe(true);
+      const second = await secondResponse.json() as BranchResponse;
+      expect(second.branches).toEqual(
+        Array.from({ length: 10 }, (_, index) => `pagination-fixture-${String(index + 10).padStart(3, "0")}`),
+      );
+      expect(second.previousCursor).toBeTruthy();
+      const previousResponse = await page.context().request.get(
+        `${endpoint}?limit=10&cursor=${encodeURIComponent(second.previousCursor!)}`,
+      );
+      expect(previousResponse.ok()).toBe(true);
+      expect((await previousResponse.json() as BranchResponse).branches).toEqual(first.branches);
+      expect((await page.context().request.get(`${endpoint}?limit=101`)).status()).toBe(400);
+      expect((await page.context().request.get(`${endpoint}?cursor=not-base64!`)).status()).toBe(400);
+
+      await page.goto(`/${org}/${repo}/branches`);
+      const rows = page.locator(".branch-list-row");
+      await expect(rows).toHaveCount(50);
+      const defaultRow = page.locator('.branch-list-row[data-branch-name="main"]');
+      await expect(defaultRow).toBeVisible();
+      await expect(defaultRow.locator(".branch-list-actions a, .branch-list-actions button")).toHaveCount(0);
+      await expect(rows.first()).toHaveAttribute("data-branch-name", "main");
+      await page.getByRole("link", { name: "Next page" }).click();
+      await expect(page).toHaveURL(/\?cursor=/);
+      await expect(rows).toHaveCount(50);
+      await expect(page.locator('.branch-list-row[data-branch-name="main"]')).toHaveCount(0);
+      await expect(rows.first()).toHaveAttribute("data-branch-name", "pagination-fixture-050");
+      await page.getByRole("link", { name: "Previous page" }).click();
+      await expect(rows.first()).toHaveAttribute("data-branch-name", "main");
+      await expect(rows).toHaveCount(50);
+    } finally {
+      await database.query(
+        `DELETE FROM branches b
+         USING repositories r, organizations o
+         WHERE b.repo_id = r.id AND r.org_id = o.id
+           AND o.slug = $1 AND r.name = $2
+           AND b.name LIKE 'pagination-fixture-%'`,
+        [org, repo],
+      );
+      await database.end();
+    }
+  });
+
   test("stars, watches, and forks a repository with accessible failure recovery", async ({ page }) => {
     const repoPath = `/${org}/${repo}`;
     await page.goto(repoPath);

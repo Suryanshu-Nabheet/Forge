@@ -6,22 +6,37 @@ import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db, withAdvisoryLock, repositories, branches, type DbSession } from "@forge/db";
 import { findPendingBranchDeletionRecovery, recordBranchDeletion, scheduleBranchDeletionRecovery, type BranchDeletionRecovery } from "@forge/jobs";
-import { listBranchRefs, repoGitDir, revParse } from "@forge/git";
+import { repoGitDir, revParse } from "@forge/git";
+import { InvalidBranchCursorError, listBranchesPage, parseBranchPageSize } from "@/server/branch-pagination";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { findVisibleRepo, requireWritableRepo } from "@/server/authz";
-
-const exec = promisify(execFile);
-
-export async function GET(_req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
+import { findexport async function GET(req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
   const { org, repo } = await params;
   const visible = await findVisibleRepo(org, repo);
   if (!visible) return NextResponse.json({ error: "repo not found" }, { status: 404 });
+
+  const query = new URL(req.url).searchParams;
+  const limit = parseBranchPageSize(query.get("limit"));
+  if (limit === null) {
+    return NextResponse.json({ error: "limit must be an integer between 1 and 100" }, { status: 400 });
+  }
+
   try {
-    const refs = await listBranchRefs(repoGitDir(visible.orgSlug, visible.name));
-    return NextResponse.json({ branches: refs.map(({ name }) => name), defaultBranch: visible.defaultBranch });
-  } catch {
+    const page = await listBranchesPage(visible.repoId, query.get("cursor"), limit);
+    return NextResponse.json({
+      branches: page.branches.map(({ name }) => name),
+      defaultBranch: visible.defaultBranch,
+      nextCursor: page.nextCursor,
+      previousCursor: page.previousCursor,
+    });
+  } catch (error) {
+    if (error instanceof InvalidBranchCursorError) {
+      return NextResponse.json({ error: "invalid branch cursor" }, { status: 400 });
+    }
     return NextResponse.json({ error: "could not load repository branches" }, { status: 500 });
+  }
+}
+rn NextResponse.json({ error: "could not load repository branches" }, { status: 500 });
   }
 }
 
