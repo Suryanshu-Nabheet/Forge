@@ -113,6 +113,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
 - [ ] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
 - [ ] Pin third-party GitHub Actions to verified full commit SHAs and document how maintainers update those pins.
+- [x] Prevent Git-flow integration tests from escaping their fixture directory when repository bootstrap fails.
 - [x] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 - [x] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
 

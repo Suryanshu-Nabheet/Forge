@@ -2,7 +2,7 @@
 // runs genuine `git clone`/`git push` flows over HTTP and verifies the
 // AI-native pipeline (auto-PR, review findings, preview, index, Q&A, merge).
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
@@ -141,6 +141,7 @@ async function waitForPushWebhookCount(webhookId: number, expected: number, time
 }
 
 async function git(args: string[], opts?: { cwd?: string }) {
+  if (opts?.cwd === "") throw new Error("Git-flow test refused to run without its initialized fixture directory.");
   return exec("git", args, { cwd: opts?.cwd });
 }
 
@@ -278,8 +279,18 @@ describe("seed + users", () => {
 
 describe("git over HTTP", () => {
   let freshDir = "";
+  let freshRepoSetupAttempted = false;
+  let freshRepoReady = false;
+
+  beforeEach((context) => {
+    if (freshRepoSetupAttempted && !freshRepoReady) {
+      context.skip("the repository bootstrap test failed; dependent Git-flow checks are skipped");
+    }
+  });
 
   it("creates the repo via /api/repos, clones the empty repo, pushes main", async () => {
+    freshRepoSetupAttempted = true;
+    if (!work || !path.isAbsolute(work)) throw new Error("Git-flow test workspace was not initialized.");
     const res = await sfetch(`/api/repos`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -298,6 +309,7 @@ describe("git over HTTP", () => {
       `SELECT name FROM branches WHERE repo_id = (SELECT id FROM repositories WHERE name='fresh')`,
     );
     expect(r.rows).toContainEqual({ name: "main" });
+    freshRepoReady = true;
   });
 
   it("negotiates protocol v2 for HTTP fetches", async () => {
