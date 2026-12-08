@@ -98,7 +98,8 @@ Forge stores state in both PostgreSQL and `FORGE_STORAGE_ROOT`. Back up and rest
 | `FORGE_EMBEDDINGS_URL` / `FORGE_EMBEDDINGS_MODEL` | Optional OpenAI-compatible embeddings provider and model |
 | `FORGE_SEMANTIC_INDEX_MAX_FILES` / `FORGE_SEMANTIC_INDEX_MAX_CHUNKS` | Per-job scan and embedding limits (25,000 files and 50,000 chunks by default) |
 | `FORGE_SEMANTIC_INDEX_MAX_RUNTIME_MS` | Per-job semantic-index time limit (15 minutes by default) |
-| `FORGE_SEMANTIC_INDEX_CONCURRENCY` | Global indexing-job cap across workers (2 by default) |
+| `FORGE_JOB_CONCURRENCY` | Per-process in-flight job cap (default 8, range 1–100) |
+| `FORGE_SEMANTIC_INDEX_CONCURRENCY` | Global indexing-job cap across workers (default 2, range 1–100) |
 | `REDIS_URL` | Shares login and signup rate limits and live-log event fanout across replicas |
 | `FORGE_LOGIN_IP_RATE_LIMIT` | Login request cap per verified client IP per minute (default `300`) |
 | `FORGE_WEBHOOK_EGRESS` | Controls outbound webhook destinations |

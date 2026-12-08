@@ -695,64 +695,85 @@ describe("production recovery paths", () => {
     }
   }, 120_000);
 
-  it("keeps queued non-index work moving while semantic-index slots are full across worker processes", async () => {
+  it("enforces the semantic-index cap across independent worker processes", async () => {
     const storageRoot = path.join(tempRoot, "worker-storage-index-fairness");
     const firstRepo = await createIndexRaceRepository(storageRoot, "index-fairness-first");
     const secondRepo = await createIndexRaceRepository(storageRoot, "index-fairness-second");
     const indexes: Array<{ id: number }> = [];
-    for (const repo of [firstRepo, secondRepo, firstRepo]) {
-      const queued = await workerDb.query<{ id: number }>(`
-        INSERT INTO job_queue (queue, payload, max_attempts)
-        VALUES ('semantic_index', $1, 1) RETURNING id
-      `, [{ repoId: repo.id, branch: "main", commitSha: repo.commitSha }]);
-      indexes.push(queued.rows[0]!);
-    }
-    const qa = await workerDb.query<{ id: number }>(`
+    const firstQueued = await workerDb.query<{ id: number }>(`
       INSERT INTO job_queue (queue, payload, max_attempts)
-      VALUES ('qa_answer', $1, 1) RETURNING id
-    `, [{ repoId: firstRepo.id, branch: "main", question: "recovery probe", askerId: null }]);
+      VALUES ('semantic_index', $1, 1) RETURNING id
+    `, [{ repoId: firstRepo.id, branch: "main", commitSha: firstRepo.commitSha }]);
+    indexes.push(firstQueued.rows[0]!);
+
     const fixture = await startBlockingEmbeddingFixture();
-    const endpoint = "http://127.0.0.1:" + fixture.port + "/embeddings";
-    const worker = startWorker(30_000, {
+    const endpoint = `http://127.0.0.1:${fixture.port}/embeddings`;
+    const workerEnv = {
       FORGE_STORAGE_ROOT: storageRoot,
       FORGE_EMBEDDINGS_URL: endpoint,
       FORGE_EMBEDDINGS_MODEL: "fairness-model",
       FORGE_EMBEDDINGS_DIM: "2",
       FORGE_SEMANTIC_INDEX_CONCURRENCY: "2",
-    });
-    const indexIds = indexes.map((row) => row.id);
-    const qaId = qa.rows[0]!.id;
+    };
+    const workerProcesses: Array<ReturnType<typeof startWorker>> = [];
+    const firstWorker = startWorker(30_000, { ...workerEnv, FORGE_JOB_CONCURRENCY: "1" });
+    workerProcesses.push(firstWorker);
+    let qaId: number | null = null;
+
     try {
-      await waitForOutput(worker, "[worker:");
-      await waitFor(async () => fixture.requestCount(), (count) => count >= 2, "two semantic indexes to reach the provider", 30_000);
+      await waitForOutput(firstWorker, "[worker:");
+      await waitFor(async () => fixture.requestCount(), (count) => count >= 1, "the first process to claim one semantic index", 30_000);
+
+      // Queue more indexing work only after the first process has one blocked
+      // index. Its per-process cap is one, so the second process must compete
+      // for the global slot rather than relying on same-process parallelism.
+      for (const repo of [secondRepo, firstRepo]) {
+        const queued = await workerDb.query<{ id: number }>(`
+          INSERT INTO job_queue (queue, payload, max_attempts)
+          VALUES ('semantic_index', $1, 1) RETURNING id
+        `, [{ repoId: repo.id, branch: "main", commitSha: repo.commitSha }]);
+        indexes.push(queued.rows[0]!);
+      }
+      const qa = await workerDb.query<{ id: number }>(`
+        INSERT INTO job_queue (queue, payload, max_attempts)
+        VALUES ('qa_answer', $1, 1) RETURNING id
+      `, [{ repoId: firstRepo.id, branch: "main", question: "recovery probe", askerId: null }]);
+      qaId = qa.rows[0]!.id;
+
+      const secondWorker = startWorker(30_000, { ...workerEnv, FORGE_JOB_CONCURRENCY: "2" });
+      workerProcesses.push(secondWorker);
+      await waitForOutput(secondWorker, "[worker:");
+      await waitFor(async () => fixture.requestCount(), (count) => count >= 2, "a second process to claim the second semantic index", 30_000);
       const qaStatus = await waitFor(async () => {
         const result = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [qaId]);
         return result.rows[0]?.status;
       }, (status) => status === "failed", "queued Q&A work to run while indexing is capped", 30_000);
       expect(qaStatus).toBe("failed");
 
-      const states = await workerDb.query<{ id: number; status: string }>(
-        "SELECT id, status FROM job_queue WHERE id = ANY($1::int[]) ORDER BY id",
+      const indexIds = indexes.map((row) => row.id);
+      const states = await workerDb.query<{ id: number; status: string; locked_by: string | null }>(
+        "SELECT id, status, locked_by FROM job_queue WHERE id = ANY($1::int[]) ORDER BY id",
         [indexIds],
       );
-      expect(states.rows).toEqual([
-        { id: indexIds[0], status: "active" },
-        { id: indexIds[1], status: "active" },
-        { id: indexIds[2], status: "queued" },
-      ]);
+      expect(states.rows.map(({ status }) => status)).toEqual(["active", "active", "queued"]);
+      expect(states.rows[0]?.locked_by).not.toBeNull();
+      expect(states.rows[1]?.locked_by).not.toBeNull();
+      expect(states.rows[0]?.locked_by).not.toBe(states.rows[1]?.locked_by);
+      expect(states.rows[2]?.locked_by).toBeNull();
       expect(fixture.requestCount()).toBe(2);
     } finally {
       fixture.release();
       try {
+        const indexIds = indexes.map((row) => row.id);
         await waitFor(async () => {
           const result = await workerDb.query<{ id: number; status: string }>(
             "SELECT id, status FROM job_queue WHERE id = ANY($1::int[]) ORDER BY id",
             [indexIds],
           );
-          return result.rows.every((row) => row.status === "done");
+          return result.rows.length === indexIds.length && result.rows.every((row) => row.status === "done");
         }, (done) => done, "queued semantic indexes to finish after provider release", 30_000);
       } finally {
-        await stopWorker(worker);
+        await Promise.all(workerProcesses.map((worker) => stopWorker(worker)));
         await fixture.close();
       }
     }
