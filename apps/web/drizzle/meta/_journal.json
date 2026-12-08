@@ -141,6 +141,13 @@
       "when": 1796717286542,
       "tag": "0019_embedding_index_staging",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796747294383,
+      "tag": "0020_embedding_index_staging_job_id",
+      "breakpoints": true
     }
   ]
 }

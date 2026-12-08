@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel, aiProviderTimeoutMs, isAiProviderRateLimit, isAiProviderTimeout, isValidEmbeddedChunks } from "@forge/ai";
+import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel, aiProviderTimeoutMs, isAiProviderRateLimit, isAiProviderTimeout, isValidEmbeddedChunks, MAX_EMBED_DIM, MAX_EMBED_CHUNK_BYTES } from "@forge/ai";
 import type { CodeChunk } from "@forge/shared";
 
 const chunk: CodeChunk = {
@@ -22,6 +22,7 @@ describe("configured embedding provider", () => {
     const valid = { ...chunk, embedding: [0.6, 0.8] };
     expect(isValidEmbeddedChunks([valid], 2)).toBe(true);
     expect(isValidEmbeddedChunks([valid], 3)).toBe(false);
+    expect(isValidEmbeddedChunks([valid], MAX_EMBED_DIM + 1)).toBe(false);
     expect(isValidEmbeddedChunks([{ ...valid, embedding: [Number.NaN, 1] }], 2)).toBe(false);
     expect(isValidEmbeddedChunks([{ ...valid, embedding: [0, 0] }], 2)).toBe(false);
     const sparseVector = [0.6, 0.8];
@@ -32,6 +33,34 @@ describe("configured embedding provider", () => {
     expect(isValidEmbeddedChunks([{ ...valid, kind: "unknown" }], 2)).toBe(false);
     expect(isValidEmbeddedChunks([valid], null)).toBe(false);
     expect(isValidEmbeddedChunks([], null)).toBe(true);
+  });
+
+  it("rejects oversized chunks before contacting the embedding provider", async () => {
+    vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      data: [{ index: 0, embedding: [1, 0] }],
+    }), { headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const oversized = { ...chunk, content: "x".repeat(MAX_EMBED_CHUNK_BYTES + 1) };
+    await expect(embedChunks([oversized])).rejects.toThrow("byte limit");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects configured and provider-returned dimensions above the supported maximum", async () => {
+    vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      data: [{ index: 0, embedding: Array.from({ length: MAX_EMBED_DIM + 1 }, () => 1) }],
+    }), { headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    vi.stubEnv("FORGE_EMBEDDINGS_DIM", String(MAX_EMBED_DIM + 1));
+    await expect(embedQuery("question")).rejects.toThrow("must not exceed");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.stubEnv("FORGE_EMBEDDINGS_DIM", "");
+    await expect(embedQuery("question")).rejects.toThrow("maximum supported dimension");
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("records a stable non-secret provider identity that changes with model or dimension", () => {

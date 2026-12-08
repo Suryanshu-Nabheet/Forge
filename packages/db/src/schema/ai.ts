@@ -67,7 +67,8 @@ export const embeddingIndexStaging = pgTable(
     content: text("content").notNull(),
     embedding: real("embedding").array().notNull(),
   },
-  (t) => [index("embedding_index_staging_branch_job_idx").on(t.repoId, t.branch, t.jobId)],
+  (t) => [index("embedding_index_staging_branch_job_idx").on(t.repoId, t.branch, t.jobId),
+    index("embedding_index_staging_job_id_idx").on(t.jobId)],
 );
 
 /** Estimated daily AI usage for each authenticated user, keyed by UTC date. */

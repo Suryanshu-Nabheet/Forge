@@ -115,20 +115,20 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 ## Reliability, Performance & Test Coverage
 
 - [x] Keep architecture and operations docs aligned with migrations, checks, and actual runtime behavior.
-- [ ] Keep global PR activity SSE ticks free of cross-repository identifiers; verify the payload stays contentless.
+- [x] Keep global PR activity SSE ticks free of cross-repository identifiers; verify the payload stays contentless.
 - [ ] Run and document the paired database and Git-storage backup/restore recovery path in CI.
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
-- [ ] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
+- [x] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
 - [x] Pin third-party GitHub Actions to verified full commit SHAs and document how maintainers update those pins.
 - [x] Prevent Git-flow integration tests from escaping their fixture directory when repository bootstrap fails.
 - [x] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 - [x] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
 - [x] Parse persisted job queue names and payloads at the worker boundary instead of trusting database JSON casts; fail malformed jobs with observable diagnostics.
-- [ ] Validate database embedding rows before mapping them to Q&A chunks; return recoverable stale-index guidance for malformed records.
+- [x] Validate database embedding rows before mapping them to Q&A chunks; return recoverable stale-index guidance for malformed records.
 - [ ] Pin the sandbox builder's `node:22-alpine` image by digest and document its reviewed update procedure.
 - [ ] Pin PostgreSQL images in CI and Compose by reviewed digest and document the update procedure.
-- [ ] Test provider failure after a committed staging batch preserves the prior public index and removes partial staged vectors.
+- [x] Test provider failure after a committed staging batch preserves the prior public index and removes partial staged vectors.
 - [ ] Reconcile job-scoped staged vectors left behind when a worker is terminated and no retry runs.
 - [ ] Enforce a maximum embedding dimension and per-chunk byte limit before buffering provider vectors.
 - [ ] Verify a branch-tip change during staged promotion rolls back the swap and cleans only the superseded job’s staging rows.

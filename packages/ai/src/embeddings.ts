@@ -6,6 +6,8 @@ import type { CodeChunk } from "@forge/shared";
 import { aiProviderTimeoutMs } from "./config";
 
 export const EMBED_DIM = 256;
+export const MAX_EMBED_DIM = 4096;
+export const MAX_EMBED_CHUNK_BYTES = 64 * 1024;
 
 export interface EmbeddedChunk extends CodeChunk {
   embedding: number[];
@@ -17,7 +19,7 @@ export function isValidEmbeddedChunks(
   expectedDimension: number | null,
 ): value is EmbeddedChunk[] {
   if (!Array.isArray(value)) return false;
-  if (expectedDimension !== null && (!Number.isSafeInteger(expectedDimension) || expectedDimension <= 0)) return false;
+  if (expectedDimension !== null && (!Number.isSafeInteger(expectedDimension) || expectedDimension <= 0 || expectedDimension > MAX_EMBED_DIM)) return false;
   if (expectedDimension === null && value.length > 0) return false;
 
   for (let index = 0; index < value.length; index++) {
@@ -143,6 +145,11 @@ export function cosine(a: number[], b: number[]): number {
  * silently mixing its vectors with local vectors in the same index.
  */
 export async function embedChunks(chunks: CodeChunk[]): Promise<EmbeddedChunk[]> {
+  for (const [index, chunk] of chunks.entries()) {
+    if (Buffer.byteLength(chunk.content, "utf8") > MAX_EMBED_CHUNK_BYTES) {
+      throw new Error(`embedding chunk ${index} exceeds the ${MAX_EMBED_CHUNK_BYTES}-byte limit`);
+    }
+  }
   if (process.env.FORGE_EMBEDDINGS_URL) {
     const vectors = await embedViaApi(chunks.map((chunk) => chunk.content));
     return chunks.map((chunk, index) => ({ ...chunk, embedding: vectors[index]! }));
@@ -170,6 +177,9 @@ async function embedViaApi(inputs: string[]): Promise<number[][]> {
   const expectedDim = configuredDim ? Number(configuredDim) : null;
   if (expectedDim !== null && (!Number.isSafeInteger(expectedDim) || expectedDim <= 0)) {
     throw new Error("FORGE_EMBEDDINGS_DIM must be a positive integer");
+  }
+  if (expectedDim !== null && expectedDim > MAX_EMBED_DIM) {
+    throw new Error(`FORGE_EMBEDDINGS_DIM must not exceed ${MAX_EMBED_DIM}`);
   }
   const out: number[][] = [];
   // Batch modestly: typical endpoints cap request size.
@@ -206,6 +216,9 @@ async function embedViaApi(inputs: string[]): Promise<number[][]> {
         throw new Error("embeddings API returned a malformed payload");
       }
       const vector = item.embedding;
+      if (vector.length > MAX_EMBED_DIM) {
+        throw new Error(`embedding dimension exceeds the maximum supported dimension of ${MAX_EMBED_DIM}`);
+      }
       if (!vector.every((value) => typeof value === "number" && Number.isFinite(value))) {
         throw new Error("embeddings API returned a non-numeric vector");
       }

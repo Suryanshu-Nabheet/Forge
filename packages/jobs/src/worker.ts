@@ -91,6 +91,17 @@ async function janitor(): Promise<void> {
     DELETE FROM personal_access_tokens
     WHERE revoked_at < now() - interval '30 days'
   `);
+  // Partial vectors have no reader once their job is terminal or gone. Keep
+  // staged rows only for jobs that can still be resumed or retried.
+  await db.execute(sql`
+    DELETE FROM embedding_index_staging AS staged
+    WHERE NOT EXISTS (
+      SELECT 1 FROM job_queue q
+      WHERE q.id = staged.job_id
+        AND q.queue = 'semantic_index'
+        AND q.status IN ('queued', 'active')
+    )
+  `);
   await db.execute(sql`
     DELETE FROM job_queue
     WHERE status IN ('done','failed')

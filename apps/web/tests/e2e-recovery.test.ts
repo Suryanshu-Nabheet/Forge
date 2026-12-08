@@ -297,6 +297,53 @@ describe("production recovery paths", () => {
     }
   }, 45_000);
 
+  it("cleans staged vectors for terminal jobs while preserving live and queued work", async () => {
+    const repo = await createIndexRaceRepository(path.join(tempRoot, "worker-storage"), "staging-janitor");
+    const payload = { repoId: repo.id, branch: "main", commitSha: repo.commitSha };
+    const terminal = await workerDb.query<{ id: number }>(
+      "INSERT INTO job_queue (queue, payload, status, max_attempts) VALUES ('semantic_index', $1, 'failed', 1) RETURNING id",
+      [payload],
+    );
+    const active = await workerDb.query<{ id: number }>(
+      "INSERT INTO job_queue (queue, payload, status, attempts, max_attempts, locked_at, locked_by) VALUES ('semantic_index', $1, 'active', 1, 2, now(), 'live-worker') RETURNING id",
+      [payload],
+    );
+    const queued = await workerDb.query<{ id: number }>(
+      "INSERT INTO job_queue (queue, payload, status, run_at) VALUES ('semantic_index', $1, 'queued', now() + interval '1 hour') RETURNING id",
+      [payload],
+    );
+    for (const jobId of [terminal.rows[0]!.id, active.rows[0]!.id, queued.rows[0]!.id]) {
+      await workerDb.query(
+        "INSERT INTO embedding_index_staging (job_id, repo_id, branch, path, line_start, line_end, kind, content, embedding) VALUES ($1, $2, 'main', 'src-index.ts', 1, 1, 'text', 'partial staged vector', ARRAY[1::real])",
+        [jobId, repo.id],
+      );
+    }
+
+    const worker = startWorker(30_000);
+    try {
+      await waitForOutput(worker, "[worker:");
+      await waitFor(async () => {
+        const row = await workerDb.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM embedding_index_staging WHERE job_id = $1",
+          [terminal.rows[0]!.id],
+        );
+        return row.rows[0]?.count;
+      }, (count) => count === 0, "terminal job staging data to be cleaned");
+
+      const live = await workerDb.query<{ id: number; status: string; staged: number }>(
+        "SELECT q.id, q.status, (SELECT count(*)::int FROM embedding_index_staging s WHERE s.job_id = q.id) AS staged FROM job_queue q WHERE q.id = ANY($1::int[]) ORDER BY q.id",
+        [[terminal.rows[0]!.id, active.rows[0]!.id, queued.rows[0]!.id]],
+      );
+      expect(live.rows).toEqual([
+        { id: terminal.rows[0]!.id, status: "failed", staged: 0 },
+        { id: active.rows[0]!.id, status: "active", staged: 1 },
+        { id: queued.rows[0]!.id, status: "queued", staged: 1 },
+      ]);
+    } finally {
+      await stopWorker(worker);
+    }
+  }, 45_000);
+
   it("rejects malformed persisted Q&A rows with rebuild guidance and no futile retry", async () => {
     const repo = await createIndexRaceRepository(path.join(tempRoot, "worker-storage"), "malformed-qna");
     await workerDb.query(
