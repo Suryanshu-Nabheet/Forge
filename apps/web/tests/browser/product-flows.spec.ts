@@ -1109,11 +1109,12 @@ test.describe("Forge browser product flows", () => {
     let profileFixtureOrgId: number | undefined;
     try {
       const organizationResult = await profileFixtureDb.query(
-        "SELECT id FROM organizations WHERE slug = $1",
+        "SELECT id, owner_id FROM organizations WHERE slug = $1",
         [org],
       );
       expect(organizationResult.rows).toHaveLength(1);
       profileFixtureOrgId = organizationResult.rows[0]!.id as number;
+      const profileFixtureOwnerId = organizationResult.rows[0]!.owner_id as number;
       await profileFixtureDb.query(
         `INSERT INTO repositories (org_id, name, visibility, updated_at)
          SELECT $1, 'profile-private-' || lpad(seed_index::text, 3, '0'), 'private',
@@ -1127,6 +1128,24 @@ test.describe("Forge browser product flows", () => {
            now() - interval '1 day' - seed_index * interval '1 second'
          FROM generate_series(1, 31) AS seed_index`,
         [profileFixtureOrgId],
+      );
+      await profileFixtureDb.query(
+        `INSERT INTO activities (repo_id, user_id, type, data, created_at)
+         SELECT (SELECT id FROM repositories WHERE org_id = $1 AND name = 'profile-public-031'),
+           $2, 'release_published', jsonb_build_object('title', 'Profile activity fixture ' || seed_index),
+           now() - seed_index * interval '1 second'
+         FROM generate_series(1, 45) AS seed_index
+         ORDER BY seed_index`,
+        [profileFixtureOrgId, profileFixtureOwnerId],
+      );
+      await profileFixtureDb.query(
+        `INSERT INTO activities (repo_id, user_id, type, data, created_at)
+         SELECT (SELECT id FROM repositories WHERE org_id = $1 AND name = 'profile-private-055'),
+           $2, 'release_published', jsonb_build_object('title', 'Private profile activity fixture ' || seed_index),
+           now() - seed_index * interval '1 second'
+         FROM generate_series(1, 5) AS seed_index
+         ORDER BY seed_index`,
+        [profileFixtureOrgId, profileFixtureOwnerId],
       );
 
       await page.getByRole("button", { name: `Account menu for ${owner.name}` }).click();
@@ -1157,6 +1176,35 @@ test.describe("Forge browser product flows", () => {
       await profilePages.getByRole("link", { name: "← Newer repositories" }).click();
       await expect(page).toHaveURL(/direction=newer&cursor=/);
       await expect(profilePublicLinks).toHaveCount(28);
+
+      const profileActivityRows = page.locator(".profile-activity-row");
+      await expect(profileActivityRows).toHaveCount(20);
+      await expect(profileActivityRows.first()).toContainText("Profile activity fixture 45");
+      await expect(page.getByText(/Private profile activity fixture/)).toHaveCount(0);
+      const profileActivityPages = page.getByRole("navigation", { name: "Profile activity pages" });
+      await profileActivityPages.getByRole("link", { name: "Older activity →" }).click();
+      await expect(page).toHaveURL(/activityBefore=\d+/);
+      const olderActivityUrl = new URL(page.url());
+      expect(olderActivityUrl.searchParams.get("direction")).toBe("newer");
+      expect(olderActivityUrl.searchParams.has("cursor")).toBe(true);
+      await expect(profileActivityRows).toHaveCount(20);
+      await expect(profileActivityRows.first()).toContainText("Profile activity fixture 25");
+      await expect(profileActivityRows.last()).toContainText("Profile activity fixture 6");
+      await expect(page.getByText(/Private profile activity fixture/)).toHaveCount(0);
+      await page.getByRole("navigation", { name: "Profile activity pages" })
+        .getByRole("link", { name: "Older activity →" }).click();
+      await expect(page).toHaveURL(/activityBefore=\d+/);
+      await expect(page.getByText("Profile activity fixture 5", { exact: true })).toBeVisible();
+      await expect(page.getByText("Profile activity fixture 1", { exact: true })).toBeVisible();
+      await expect(page.getByText(/Private profile activity fixture/)).toHaveCount(0);
+      await page.getByRole("navigation", { name: "Profile activity pages" })
+        .getByRole("link", { name: "← Newer activity" }).click();
+      await expect(page).toHaveURL(/activityAfter=\d+/);
+      const newerActivityUrl = new URL(page.url());
+      expect(newerActivityUrl.searchParams.get("direction")).toBe("newer");
+      expect(newerActivityUrl.searchParams.has("cursor")).toBe(true);
+      await expect(profileActivityRows.first()).toContainText("Profile activity fixture 25");
+      await expect(profileActivityRows.last()).toContainText("Profile activity fixture 6");
     } finally {
       if (profileFixtureOrgId !== undefined) {
         await profileFixtureDb.query(

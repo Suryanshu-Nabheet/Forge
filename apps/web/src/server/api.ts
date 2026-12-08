@@ -100,9 +100,37 @@ export async function listProfileReposPage(
   return pageRepos(profileRepositoriesWhere(profileUserId, profileHandle, viewerUserId), options);
 }
 
-/** Recent activity by a profile owner, limited to their visible repositories. */
-export async function listProfileActivity(profileUserId: number, profileHandle: string, viewerUserId: number | null) {
-  return db
+export interface ProfileActivityPage {
+  items: Array<{
+    id: number;
+    repoId: number | null;
+    type: string;
+    data: Record<string, unknown>;
+    createdAt: Date;
+    orgSlug: string;
+    repoName: string;
+  }>;
+  hasOlder: boolean;
+  hasNewer: boolean;
+  olderCursor: number | null;
+  newerCursor: number | null;
+}
+
+/** Page a profile owner's activity while applying repo visibility before the cursor limit. */
+export async function listProfileActivityPage(
+  profileUserId: number,
+  profileHandle: string,
+  viewerUserId: number | null,
+  options: { before?: number; after?: number; limit?: number } = {},
+): Promise<ProfileActivityPage> {
+  const cursorDirection = options.after !== undefined ? "newer" : options.before !== undefined ? "older" : "latest";
+  const cursorWhere = cursorDirection === "newer" ? gt(activities.id, options.after!)
+    : cursorDirection === "older" ? lt(activities.id, options.before!)
+      : undefined;
+  const limit = Number.isSafeInteger(options.limit) && options.limit! > 0
+    ? Math.min(options.limit!, 100)
+    : 20;
+  const rows = await db
     .select({
       id: activities.id,
       repoId: activities.repoId,
@@ -118,9 +146,21 @@ export async function listProfileActivity(profileUserId: number, profileHandle: 
     .where(and(
       eq(activities.userId, profileUserId),
       profileRepositoriesWhere(profileUserId, profileHandle, viewerUserId),
+      cursorWhere,
     ))
-    .orderBy(desc(activities.id))
-    .limit(20);
+    .orderBy(cursorDirection === "newer" ? asc(activities.id) : desc(activities.id))
+    .limit(limit + 1);
+  const hasExtra = rows.length > limit;
+  const pageRows = rows.slice(0, limit);
+  if (cursorDirection === "newer") pageRows.reverse();
+
+  return {
+    items: pageRows,
+    hasOlder: cursorDirection === "newer" ? options.after !== undefined : hasExtra,
+    hasNewer: cursorDirection === "older" ? options.before !== undefined : cursorDirection === "newer" && hasExtra,
+    olderCursor: pageRows.at(-1)?.id ?? null,
+    newerCursor: pageRows[0]?.id ?? null,
+  };
 }
 
 function profileRepositoriesWhere(profileUserId: number, profileHandle: string, viewerUserId: number | null) {

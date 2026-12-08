@@ -53,7 +53,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep issue title and description views in sync after a successful edit even when the refreshed server snapshot is stale; verify the saved values survive reload.
 - [x] Verify issue-list cursor pagination reaches all matching records beyond 500 while preserving state and search filters in Chromium.
 - [x] Paginate profile repository lists after applying the viewer's visibility filter; cover older public repositories behind newer private rows and both cursor directions.
-- [ ] Add cursor pagination to profile activity beyond the latest 20 events.
+- [x] Add cursor pagination to profile activity beyond the latest 20 events.
 - [ ] Add cursor pagination to the personal audit feed beyond the latest 200 events.
 - [ ] Paginate pending review requests beyond the current 20-item inbox cap and keep the review count accurate.
 - [ ] Tell users when global literal search scans only the most recently updated repository window and provide a way to continue.
