@@ -83,6 +83,10 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep release publishing navigation reliable after normal success and a successful retry when the response was lost; verify the browser route and release list.
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 
+- [ ] Add a root `global-error.tsx` boundary for root-layout failures with accessible recovery and a home link; verify the production build and recovery flow in a browser test.
+- [ ] Add a root `not-found.tsx` page with clear home and search navigation; cover missing routes and inaccessible private repositories without leaking their existence.
+- [ ] Add a root loading state for non-repository routes and verify delayed dashboard, search, profile, and organization navigation with keyboard and screen-reader feedback.
+
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 
 - [x] Make branch deletion compare-and-swap against the branch tip shown to the user.
@@ -103,6 +107,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Relay Git CGI response bodies with downstream backpressure and verify large fetches with a slow HTTP client.
 - [x] Verify Git CGI processes are stopped after client disconnects and report backend failures safely before and after headers.
 
+- [ ] Paginate repository branch listings in the server page and branch-list API so large repositories do not render or serialize every ref; test continuation and default-branch behavior.
+- [ ] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds.
+
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
 - [x] Validate AI-selected scaffold paths against repository symlinks before writing; cover traversal and symlink cases.
@@ -111,6 +118,10 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Expose each branch index's indexed commit, provider, safe failure guidance, and retry state to repository readers.
 - [x] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
 - [x] Show oversized pull-request guidance with exact local Git diff commands when shared limits prevent an autonomous review.
+
+- [ ] Verify semantic-index concurrency across two independent worker processes; correct the current single-worker fairness test name and prove other queues progress at the global cap.
+- [ ] Exercise Redis pull-request log fanout across two server processes, including reconnect replay, duplicate event IDs, and publish or subscriber failure; verify repository authorization.
+- [ ] Serialize migration startup across concurrent web and worker processes; test competing startups and recovery after a migration failure.
 
 ## Reliability, Performance & Test Coverage
 
@@ -134,7 +145,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify a branch-tip change during staged promotion rolls back the swap and cleans only the superseded job’s staging rows.
 - [x] Cap streamed embedding provider responses before JSON parsing; cancel oversized responses and cover the streaming limit.
 - [x] Report bounded semantic-index batch progress without logging repository source text or embedding values.
-- [ ] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
+- [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 
 ## Completed foundation (historical)
 
