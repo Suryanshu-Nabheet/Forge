@@ -2,7 +2,7 @@
 
 import { NextResponse } from "next/server";
 import { requireWritableRepo } from "@/server/authz";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, intents } from "@forge/db";
 import { enqueue } from "@forge/jobs";
 import { aiMode } from "@forge/ai";
@@ -25,7 +25,6 @@ export async function POST(_req: Request, { params }: { params: Promise<{ org: s
     .limit(1);
   const intent = intentRows[0];
   if (!intent) return NextResponse.json({ error: "intent not found" }, { status: 404 });
-
   if (intent.title.length > 300 || (intent.description?.length ?? 0) > 12_000) {
     return NextResponse.json({ error: "intent title must be at most 300 characters and description at most 12,000 characters to draft a plan" }, { status: 400 });
   }
@@ -34,18 +33,51 @@ export async function POST(_req: Request, { params }: { params: Promise<{ org: s
   const estimatedTokens = estimateAiTokens(text) + (aiMode() === "claude"
     ? estimateAiTokens("x".repeat(30 * 800)) + 3_000
     : 0);
-  const usage = await consumeAiUsage(user.id, estimatedTokens);
-  if (!usage.allowed) return aiUsageLimitResponse(usage);
-
-  await db.update(intents).set({ planState: "drafting", planError: null }).where(eq(intents.id, intent.id));
-  let jobId: number;
+  // Claim the draft atomically so simultaneous requests cannot enqueue two
+  // workers for the same issue (and charge usage for a rejected duplicate).
+  let result: Awaited<ReturnType<typeof enqueuePlan>>;
   try {
-    jobId = await enqueue("intent_plan", { repoId: r.repoId, intentId: intent.id });
+    result = await enqueuePlan(r.repoId, intent.id, user.id, estimatedTokens);
   } catch (error) {
-    await db.update(intents).set({ planState: "failed", planError: "The plan could not be queued. Please try again." }).where(eq(intents.id, intent.id));
-    console.error("[plan] enqueue failed:", error);
+    console.error("[plan] plan admission failed:", error);
     return NextResponse.json({ error: "the plan could not be queued; please try again" }, { status: 503 });
   }
+  if (result.kind === "duplicate") {
+    return NextResponse.json({ error: "a plan is already being drafted; wait for it to finish before retrying" }, { status: 409 });
+  }
+  if (result.kind === "missing") return NextResponse.json({ error: "intent not found" }, { status: 404 });
+  if (result.kind === "limited") return aiUsageLimitResponse(result.usage);
+  return NextResponse.json({ queued: true, jobId: result.jobId });
+}
 
-  return NextResponse.json({ queued: true, jobId });
+async function enqueuePlan(repoId: number, intentId: number, userId: number, estimatedTokens: number) {
+  return db.transaction(async (tx) => {
+    const current = (await tx.select({ planState: intents.planState, planError: intents.planError })
+      .from(intents)
+      .where(eq(intents.id, intentId))
+      .for("update")
+      .limit(1))[0];
+    if (!current) return { kind: "missing" as const };
+    const activePlan = await tx.execute(sql`
+      SELECT id FROM job_queue
+      WHERE queue = 'intent_plan'
+        AND payload->>'intentId' = ${String(intentId)}
+        AND status IN ('queued', 'active')
+      LIMIT 1
+    `);
+    if (activePlan.rows.length > 0) return { kind: "duplicate" as const };
+
+    await tx.update(intents).set({ planState: "drafting", planError: null }).where(eq(intents.id, intentId));
+
+    const usage = await consumeAiUsage(userId, estimatedTokens, new Date(), tx);
+    if (!usage.allowed) {
+      await tx.update(intents)
+        .set({ planState: current.planState, planError: current.planError })
+        .where(eq(intents.id, intentId));
+      return { kind: "limited" as const, usage };
+    }
+
+    const jobId = await enqueue("intent_plan", { repoId, intentId }, tx);
+    return { kind: "queued" as const, jobId };
+  });
 }

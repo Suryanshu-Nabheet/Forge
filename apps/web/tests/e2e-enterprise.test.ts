@@ -390,13 +390,140 @@ describe("intent plan + scaffold pipeline", () => {
     expect(create.ok).toBe(true);
     const initialStatus = await sfetch(`/api/corp/widget/issues/${issue.number}`);
     expect(initialStatus.ok).toBe(true);
-    expect(await initialStatus.json()).toMatchObject({ status: "open" });
+    expect(await initialStatus.json()).toMatchObject({ status: "open", planState: null, planError: null });
+    const planUsageCount = async () => (await db.query<{ request_count: number }>(
+      `SELECT coalesce((
+         SELECT request_count FROM ai_usage_daily
+         WHERE user_id = (SELECT id FROM users WHERE handle = 'eva')
+           AND usage_date = (now() AT TIME ZONE 'UTC')::date
+       ), 0)::int AS request_count`,
+    )).rows[0]!.request_count;
 
-    const plan = await sfetch(`/api/corp/widget/issues/${issue.number}/plan`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
+    await db.query(
+      `UPDATE intents SET plan_state = 'drafting'
+       WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1)`,
+      [issue.number],
+    );
+    const blockedPlanJob = await db.query<{ id: number }>(
+      `INSERT INTO job_queue (queue, payload, status, run_at)
+       VALUES (
+         'intent_plan',
+         jsonb_build_object(
+           'repoId', (SELECT repo_id FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1)),
+           'intentId', (SELECT id FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1))
+         ),
+         'queued', now() + interval '1 hour'
+       )
+       RETURNING id`,
+      [issue.number],
+    );
+    try {
+      const usageBeforeDuplicate = await planUsageCount();
+      const duplicatePlan = await sfetch(`/api/corp/widget/issues/${issue.number}/plan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(duplicatePlan.status).toBe(409);
+      expect(await duplicatePlan.json()).toMatchObject({
+        error: "a plan is already being drafted; wait for it to finish before retrying",
+      });
+      const queuedWhileDrafting = await db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM job_queue
+         WHERE queue = 'intent_plan'
+           AND payload->>'intentId' = (SELECT id::text FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1))`,
+        [issue.number],
+      );
+      expect(queuedWhileDrafting.rows[0]?.n).toBe(1);
+      expect(await planUsageCount()).toBe(usageBeforeDuplicate);
+    } finally {
+      if (blockedPlanJob.rows[0]) await db.query("DELETE FROM job_queue WHERE id = $1", [blockedPlanJob.rows[0].id]);
+      await db.query(
+        `UPDATE intents SET plan_state = NULL
+         WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1)`,
+        [issue.number],
+      );
+    }
+
+    const usageBeforeQueueFailure = await planUsageCount();
+    await db.query(`
+      CREATE FUNCTION fail_intent_plan_enqueue() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.queue = 'intent_plan' THEN RAISE EXCEPTION 'injected plan enqueue failure'; END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await db.query(`
+      CREATE TRIGGER fail_intent_plan_enqueue
+      BEFORE INSERT ON job_queue FOR EACH ROW EXECUTE FUNCTION fail_intent_plan_enqueue()
+    `);
+    try {
+      const failedPlan = await sfetch(`/api/corp/widget/issues/${issue.number}/plan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(failedPlan.status).toBe(503);
+      expect(await failedPlan.json()).toMatchObject({ error: "the plan could not be queued; please try again" });
+      const planAfterQueueFailure = await db.query<{ plan_state: string | null }>(
+        `SELECT plan_state FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1)`,
+        [issue.number],
+      );
+      expect(planAfterQueueFailure.rows[0]?.plan_state).toBeNull();
+      expect(await planUsageCount()).toBe(usageBeforeQueueFailure);
+    } finally {
+      await db.query(`DROP TRIGGER IF EXISTS fail_intent_plan_enqueue ON job_queue`);
+      await db.query(`DROP FUNCTION IF EXISTS fail_intent_plan_enqueue()`);
+    }
+
+    await db.query(`
+      CREATE FUNCTION defer_intent_plan_enqueue() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.queue = 'intent_plan' THEN NEW.run_at = now() + interval '1 hour'; END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await db.query(`
+      CREATE TRIGGER defer_intent_plan_enqueue
+      BEFORE INSERT ON job_queue FOR EACH ROW EXECUTE FUNCTION defer_intent_plan_enqueue()
+    `);
+    let plan: Response | undefined;
+    try {
+      const usageBeforeConcurrent = await planUsageCount();
+      const requestPlan = () => sfetch(`/api/corp/widget/issues/${issue.number}/plan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const [firstPlan, competingPlan] = await Promise.all([requestPlan(), requestPlan()]);
+      plan = [firstPlan, competingPlan].find((response) => response.ok);
+      const rejectedPlan = [firstPlan, competingPlan].find((response) => response.status === 409);
+      if (!plan || !rejectedPlan) throw new Error("concurrent plan requests must accept one job and reject the duplicate");
+      expect(await rejectedPlan.json()).toMatchObject({
+        error: "a plan is already being drafted; wait for it to finish before retrying",
+      });
+      const queuedPlanCount = await db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM job_queue
+         WHERE queue = 'intent_plan'
+           AND payload->>'intentId' = (SELECT id::text FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1))`,
+        [issue.number],
+      );
+      expect(queuedPlanCount.rows[0]?.n).toBe(1);
+      expect(await planUsageCount()).toBe(usageBeforeConcurrent + 1);
+    } finally {
+      await db.query(`DROP TRIGGER IF EXISTS defer_intent_plan_enqueue ON job_queue`);
+      await db.query(`DROP FUNCTION IF EXISTS defer_intent_plan_enqueue()`);
+      await db.query(
+        `UPDATE job_queue SET run_at = now()
+         WHERE queue = 'intent_plan' AND payload->>'intentId' =
+           (SELECT id::text FROM intents WHERE number = $1 AND repo_id = (SELECT id FROM repositories WHERE name = 'widget' LIMIT 1))
+           AND status = 'queued'`,
+        [issue.number],
+      );
+    }
+    if (!plan) throw new Error("concurrent plan request did not queue a job");
     expect(plan.ok, await plan.clone().text()).toBe(true);
     await waitJobCount("intent_plan", 1);
 

@@ -1,0 +1,1 @@
+CREATE INDEX "job_queue_active_plan_intent_idx" ON "job_queue" USING btree (("payload"->>'intentId')) WHERE "job_queue"."queue" = 'intent_plan' AND "job_queue"."status" IN ('queued', 'active');

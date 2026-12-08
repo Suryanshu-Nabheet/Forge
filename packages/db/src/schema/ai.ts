@@ -104,7 +104,12 @@ export const jobQueue = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("job_queue_status_idx").on(t.status, t.runAt)],
+  (t) => [
+    index("job_queue_status_idx").on(t.status, t.runAt),
+    index("job_queue_active_plan_intent_idx")
+      .on(sql`(${t.payload}->>'intentId')`)
+      .where(sql`${t.queue} = 'intent_plan' AND ${t.status} IN ('queued', 'active')`),
+  ],
 );
 
 export const jobRuns = pgTable(

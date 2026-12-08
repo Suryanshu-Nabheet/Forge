@@ -127,6 +127,13 @@
       "when": 1796690530504,
       "tag": "0017_pr_review_user_id_cursor",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796717286541,
+      "tag": "0018_active_plan_intent_index",
+      "breakpoints": true
     }
   ]
 }

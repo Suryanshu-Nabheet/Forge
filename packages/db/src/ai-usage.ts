@@ -1,7 +1,7 @@
 // Atomic per-user, per-UTC-day request and estimated token budgets.
 
 import { sql } from "drizzle-orm";
-import { db } from "./db";
+import { db, type DbSession } from "./db";
 
 export type AiUsageLimitCode = "AI_DAILY_REQUEST_LIMIT" | "AI_DAILY_TOKEN_LIMIT";
 
@@ -53,6 +53,7 @@ export async function consumeAiUsage(
   userId: number,
   estimatedTokens: number,
   now = new Date(),
+  database: DbSession = db,
 ): Promise<AiUsageDecision> {
   const { requestsPerUserDay, tokensPerUserDay } = aiUsageLimits();
   const tokenCost = Number.isSafeInteger(estimatedTokens) && estimatedTokens > 0 ? estimatedTokens : 0;
@@ -60,7 +61,7 @@ export async function consumeAiUsage(
   const resetAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
   const retryAfterSeconds = Math.max(1, Math.ceil((Date.parse(resetAt) - now.getTime()) / 1000));
 
-  const updated = await db.execute(sql`
+  const updated = await database.execute(sql`
     INSERT INTO ai_usage_daily (user_id, usage_date, request_count, estimated_tokens, updated_at)
     SELECT ${userId}, ${usageDate}::date, 1, ${tokenCost}, ${now}
     WHERE ${requestsPerUserDay}::integer > 0
@@ -85,7 +86,7 @@ export async function consumeAiUsage(
     };
   }
 
-  const current = await db.execute(sql`
+  const current = await database.execute(sql`
     SELECT request_count, estimated_tokens
     FROM ai_usage_daily
     WHERE user_id = ${userId} AND usage_date = ${usageDate}::date
