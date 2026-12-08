@@ -66,6 +66,10 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover a failed mark-all-read request and verify unread rows and filter state remain available for retry.
 - [x] Exercise a partial account-settings load failure and verify retry refetches keys, tokens, and two-factor state together in Chromium.
 - [x] Give organization member loading explicit empty, failed, and retry states; announce mutation failures and cover recovery.
+- [ ] Make inline pull-request comment and thread-resolution failures announce to screen readers; cover retry outcomes.
+- [ ] Announce implementation-plan and scaffold action success, failure, and pending state accessibly; cover keyboard-only feedback.
+- [ ] Expose connecting and reconnecting states for pull-request job logs; verify reconnects do not lose or duplicate displayed lines.
+- [ ] Restore keyboard focus to the originating inline-comment control after canceling or posting a comment.
 - [x] Make webhook settings recover from rejected initial loads instead of remaining on an indefinite loading message.
 - [x] Ignore stale global-search responses when the query or search mode changes; cover out-of-order responses.
 - [x] Let code Q&A select a branch and bind status, rebuild, and answers to that branch; cover a non-default branch.
@@ -112,10 +116,14 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.
 - [ ] Stage large semantic-index rebuilds in bounded batches so workers do not need to retain every vector in memory.
-- [ ] Pin third-party GitHub Actions to verified full commit SHAs and document how maintainers update those pins.
+- [x] Pin third-party GitHub Actions to verified full commit SHAs and document how maintainers update those pins.
 - [x] Prevent Git-flow integration tests from escaping their fixture directory when repository bootstrap fails.
 - [x] Add an automated test for a push racing with the final compare-and-swap branch deletion.
 - [x] Keep unauthenticated readiness probes from exposing raw database errors; test sanitized failure and draining responses.
+- [ ] Parse persisted job queue names and payloads at the worker boundary instead of trusting database JSON casts; fail malformed jobs with observable diagnostics.
+- [ ] Validate database embedding rows before mapping them to Q&A chunks; return recoverable stale-index guidance for malformed records.
+- [ ] Pin the sandbox builder's `node:22-alpine` image by digest and document its reviewed update procedure.
+- [ ] Pin PostgreSQL images in CI and Compose by reviewed digest and document the update procedure.
 
 ## Completed foundation (historical)
 

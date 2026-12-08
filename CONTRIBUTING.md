@@ -46,6 +46,23 @@ under `.github/workflows/` always need manual review. GitHub's own auto-merge,
 branch-protection, and required-review settings remain in control; the workflow
 does not bypass them. The PR code-checking job has read-only repository access.
 
+## Updating GitHub Actions
+
+Workflow actions use full commit SHAs so a release tag cannot silently move to
+different code. To update one, choose a reviewed release tag from its upstream
+repository and resolve it to a commit, for example:
+
+```bash
+git ls-remote https://github.com/actions/checkout.git \
+  'refs/tags/v4.2.2' 'refs/tags/v4.2.2^{}'
+```
+
+Use the peeled `^{}` commit when the tag is annotated; for a lightweight tag,
+use its single SHA. Check the release and commit in the expected upstream
+repository, then update the full SHA and version comment in both workflow files
+where the action appears. Never replace the SHA with a branch or major-version
+tag.
+
 ## Conventions
 
 - **One authz module.** Never inline a visibility/membership check —
