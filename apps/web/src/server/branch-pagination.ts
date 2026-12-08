@@ -140,9 +140,10 @@ export async function listBranchesPage(
     nextCursor: rows.length > limit && visible.length
       ? encodeBranchCursor({ direction: "after", name: visible[visible.length - 1]!.name })
       : null,
-    previousCursor: encodeBranchCursor({
-      direction: "before",
-      name: visible[0]?.name ?? cursor.name,
-    }),
+    previousCursor: visible.length
+      ? encodeBranchCursor({ direction: "before", name: visible[0]!.name })
+      : cursor.name
+        ? encodeBranchCursor({ direction: "before", name: cursor.name })
+        : null,
   };
 }

@@ -10,7 +10,9 @@ import { repoGitDir, revParse } from "@forge/git";
 import { InvalidBranchCursorError, listBranchesPage, parseBranchPageSize } from "@/server/branch-pagination";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { findexport async function GET(req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
+import { findVisibleRepo, requireWritableRepo } from "@/server/authz";
+
+export async function GET(req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
   const { org, repo } = await params;
   const visible = await findVisibleRepo(org, repo);
   if (!visible) return NextResponse.json({ error: "repo not found" }, { status: 404 });
@@ -34,9 +36,6 @@ import { findexport async function GET(req: Request, { params }: { params: Promi
       return NextResponse.json({ error: "invalid branch cursor" }, { status: 400 });
     }
     return NextResponse.json({ error: "could not load repository branches" }, { status: 500 });
-  }
-}
-rn NextResponse.json({ error: "could not load repository branches" }, { status: 500 });
   }
 }
 
