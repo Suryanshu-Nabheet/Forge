@@ -13,6 +13,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
   const router = useRouter();
   const [busy, setBusy] = useState<"plan" | "scaffold" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [canRetryPlanStatus, setCanRetryPlanStatus] = useState(false);
   const [notice, setNotice] = useState<string | null>(() => planState === "drafting" ? "Plan drafting is in progress." : null);
   const [refreshUntil, setRefreshUntil] = useState<number | null>(
     () => planState === "drafting" ? Date.now() + 120_000 : null,
@@ -28,8 +29,8 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
       if (disposed || checking) return;
       if (Date.now() >= refreshUntil) {
         setNotice(null);
-        setError("Plan drafting is taking longer than expected. Refresh this issue to check its status.");
-        router.refresh();
+        setError("Plan status is taking longer than expected. You can check again or return to this issue later.");
+        setCanRetryPlanStatus(true);
         setRefreshUntil(null);
         return;
       }
@@ -44,6 +45,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
         if (response.ok && isRecord(body)) {
           if (body.planState === "ready") {
             setNotice("The implementation plan is ready.");
+            setCanRetryPlanStatus(false);
             setRefreshUntil(null);
             router.refresh();
           } else if (body.planState === "failed") {
@@ -51,6 +53,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
             setError(typeof body.planError === "string" && body.planError.trim()
               ? body.planError
               : "Plan drafting failed. Please try again.");
+            setCanRetryPlanStatus(false);
             setRefreshUntil(null);
             router.refresh();
           }
@@ -73,6 +76,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
     const shouldRestoreFocus = document.activeElement === actionButton.current;
     setBusy(action);
     setError(null);
+    setCanRetryPlanStatus(false);
     setNotice(null);
     setRefreshUntil(null);
     try {
@@ -104,7 +108,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
           ? `Branch already exists: ${data.branch}`
           : `Scaffold branch created: ${data.branch}`);
       }
-      router.refresh();
+      if (action === "scaffold") router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -149,7 +153,25 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
       </div>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveStatus}</span>
       {notice && <div className="text-[13px] text-[var(--green)]" aria-hidden="true">{notice}</div>}
-      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
+      {error && (
+        <div className="text-[13px] text-[var(--red)]" role="alert">
+          {error}
+          {canRetryPlanStatus && (
+            <button
+              type="button"
+              className="ml-2 underline underline-offset-2"
+              onClick={() => {
+                setError(null);
+                setNotice("Checking implementation-plan status…");
+                setCanRetryPlanStatus(false);
+                setRefreshUntil(Date.now() + 120_000);
+              }}
+            >
+              Check plan status again
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

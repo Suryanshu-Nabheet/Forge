@@ -1028,6 +1028,12 @@ test.describe("Forge browser product flows", () => {
     planStatusSequence = ["drafting"];
     planStatusChecks = 0;
     planPollingStarted = true;
+    let planPageRscRefreshes = 0;
+    const trackPlanPageRefresh = (request: Request) => {
+      const url = new URL(request.url());
+      if (url.pathname === `/${org}/${repo}/issues/1` && url.searchParams.has("_rsc")) planPageRscRefreshes++;
+    };
+    page.on("request", trackPlanPageRefresh);
     await page.route(planEndpoint, async (route) => route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -1039,6 +1045,7 @@ test.describe("Forge browser product flows", () => {
     await expect(planButton).toBeDisabled();
     await expect(scaffoldButton).toBeDisabled();
     await issuesTab.focus();
+    const pageRefreshesBeforeTimeout = planPageRscRefreshes;
     await page.evaluate(() => {
       const dateHarness = window as unknown as { __forgeOriginalDateNow?: typeof Date.now };
       dateHarness.__forgeOriginalDateNow = Date.now;
@@ -1046,9 +1053,10 @@ test.describe("Forge browser product flows", () => {
     });
     const statusChecksAtTimeout = planStatusChecks;
     try {
-      await expect(planActions.getByRole("alert")).toHaveText(
-        "Plan drafting is taking longer than expected. Refresh this issue to check its status.",
+      await expect(planActions.getByRole("alert")).toContainText(
+        "Plan status is taking longer than expected. You can check again or return to this issue later.",
       );
+      await expect(planActions.getByRole("button", { name: "Check plan status again" })).toBeVisible();
     } finally {
       await page.evaluate(() => {
         const dateHarness = window as unknown as { __forgeOriginalDateNow?: typeof Date.now };
@@ -1057,7 +1065,17 @@ test.describe("Forge browser product flows", () => {
       });
     }
     expect(planStatusChecks).toBe(statusChecksAtTimeout);
+    expect(planPageRscRefreshes).toBe(pageRefreshesBeforeTimeout);
     await expect(issuesTab).toBeFocused();
+
+    planStatusSequence = ["ready"];
+    await planActions.getByRole("button", { name: "Check plan status again" }).click();
+    await expect(planQueuedStatus).toHaveText("Checking implementation-plan status…");
+    await expect(planQueuedStatus).toHaveText("The implementation plan is ready.", { timeout: 8_000 });
+    await expect(planActions.getByRole("alert")).toHaveCount(0);
+    await expect.poll(() => planPageRscRefreshes, { timeout: 8_000 }).toBeGreaterThan(pageRefreshesBeforeTimeout);
+
+    page.off("request", trackPlanPageRefresh);
     planPollingStarted = false;
     await page.unroute(planEndpoint);
     await page.unroute(planStatusEndpoint);
