@@ -133,7 +133,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Enforce a maximum embedding dimension and per-chunk byte limit before buffering provider vectors.
 - [x] Verify a branch-tip change during staged promotion rolls back the swap and cleans only the superseded job’s staging rows.
 - [x] Cap streamed embedding provider responses before JSON parsing; cancel oversized responses and cover the streaming limit.
-- [ ] Report bounded semantic-index batch progress without logging repository source text or embedding values.
+- [x] Report bounded semantic-index batch progress without logging repository source text or embedding values.
 - [ ] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 
 ## Completed foundation (historical)

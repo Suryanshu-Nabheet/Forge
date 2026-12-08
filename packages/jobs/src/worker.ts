@@ -25,6 +25,8 @@ const JOB_HEARTBEAT_MS = Math.max(1_000, Math.min(60_000, Math.floor(JOB_LEASE_M
 const EMBEDDING_CHUNK_BATCH_SIZE = 32;
 const EMBEDDING_STAGE_BATCH_SIZE = 64;
 const EMBEDDING_STAGE_BATCH_BYTES = 4 * 1024 * 1024;
+const MAX_INDEX_PROGRESS_EVENTS = 32;
+const INDEX_PROGRESS_CHUNK_INTERVAL = 1024;
 // Cap in-flight jobs so a burst of pushes cannot fork-bomb the process.
 const MAX_CONCURRENT_JOBS = 8;
 let inFlight = 0;
@@ -577,9 +579,13 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     let bufferedBytes = 0;
     let fileCount = 0;
     let chunkCount = 0;
+    let stagedChunkCount = 0;
+    let progressEventCount = 0;
+    let lastProgressChunkCount = 0;
     let dimension: number | null = null;
     const flushStaged = async () => {
       if (values.length === 0) return;
+      const batchChunkCount = values.length;
       await db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${"branch:" + payload.branch}))`);
         const owner = (await tx.select({ jobId: embeddingIndexes.jobId }).from(embeddingIndexes)
@@ -588,8 +594,19 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
         if (owner?.jobId !== jobId) throw new SupersededIndexBuild();
         await tx.insert(embeddingIndexStaging).values(values);
       });
+      stagedChunkCount += batchChunkCount;
       values.length = 0;
       bufferedBytes = 0;
+      if (
+        progressEventCount < MAX_INDEX_PROGRESS_EVENTS &&
+        (progressEventCount === 0 || stagedChunkCount - lastProgressChunkCount >= INDEX_PROGRESS_CHUNK_INTERVAL)
+      ) {
+        progressEventCount++;
+        lastProgressChunkCount = stagedChunkCount;
+        await logEvent(runId, "info", `Semantic index progress: ${stagedChunkCount} chunks staged; ${fileCount} files scanned`).catch((error: unknown) => {
+          console.error(`[worker] failed to publish semantic-index progress for job ${jobId}:`, error);
+        });
+      }
     };
 
     for await (const filePath of listTreeFiles(gitDir, payload.commitSha)) {

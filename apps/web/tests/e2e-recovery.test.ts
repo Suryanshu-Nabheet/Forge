@@ -551,6 +551,19 @@ describe("production recovery paths", () => {
       expect(staged.rows[0]?.count).toBe(64);
       expect(publicIndex.rows).toEqual([{ path: "previous.ts", content: "previous branch index" }]);
 
+      const progress = await workerDb.query<{ message: string }>(`
+        SELECT job_event.message
+        FROM job_events AS job_event
+        JOIN job_runs AS job_run ON job_run.id = job_event.job_run_id
+        WHERE job_run.job_queue_id = $1 AND job_event.message LIKE 'Semantic index progress:%'
+        ORDER BY job_event.id
+      `, [jobId]);
+      expect(progress.rows).toHaveLength(1);
+      expect(progress.rows[0]?.message).toMatch(/^Semantic index progress: 64 chunks staged; \d+ files scanned$/);
+      expect(progress.rows[0]?.message).not.toContain("README.md");
+      expect(progress.rows[0]?.message).not.toContain("Indexed section");
+      expect(progress.rows[0]?.message).not.toContain("embedding");
+
       releaseThirdRequest();
       await waitFor(async () => {
         const result = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [jobId]);
