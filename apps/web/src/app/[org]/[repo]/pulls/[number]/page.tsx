@@ -284,7 +284,7 @@ function HunkBlock({ hunk, fileComments, org, repo, number, filePath }: {
                     </span>
                     <span className="flex-1" />
                     {c.kind !== "ai_review" && (
-                      <ThreadResolveButton key={`${c.id}:${c.resolvedAt?.getTime() ?? "open"}`} org={org} repo={repo} number={number} rootId={c.id} resolved={c.resolvedAt !== null} />
+                      <ThreadResolveButton org={org} repo={repo} number={number} rootId={c.id} resolved={c.resolvedAt !== null} />
                     )}
                   </div>
                   <Markdown text={c.body} className="text-[13px] leading-relaxed" />

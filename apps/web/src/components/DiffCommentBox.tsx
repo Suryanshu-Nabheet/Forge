@@ -13,8 +13,15 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [isResolved, setIsResolved] = useState(resolved);
+  const lastResolvedPropRef = useRef(resolved);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
+
+  useEffect(() => {
+    if (lastResolvedPropRef.current === resolved) return;
+    lastResolvedPropRef.current = resolved;
+    setIsResolved(resolved);
+  }, [resolved]);
 
   async function toggle() {
     if (busy) return;
