@@ -45,7 +45,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Announce pull-request merge, status, review, and comment failures to assistive technology; cover recovery after each failed action.
 - [x] Announce issue sidebar mutation failures and verify retry preserves issue edits and selected labels.
 - [x] Key issue sidebar state by repository and issue identity; verify each issue renders its own title, description, and labels after navigation.
-- [ ] Provide adjacent issue navigation and verify unsaved edits do not leak across same-segment client transitions.
+- [x] Add previous/next issue navigation and reset unsaved client state on same-segment issue transitions; verify both directions in Chromium.
+- [ ] Split browser product flows into independently provisioned scenarios so focused reruns do not depend on hidden test order.
 - [x] Reconcile repository star/watch state when client navigation reuses the repository layout; verify fork-to-upstream navigation and counts in Chromium.
 - [x] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
 - [x] Recover manual pull-request creation when a valid RSC response does not commit; emit the repository navigation intent and retain the bounded document fallback.

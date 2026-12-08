@@ -1,14 +1,15 @@
 import { findVisibleRepo, canWriteRepo } from "@/server/authz";
 import { currentUser } from "@/server/session";
 import { getIntent, intentLinksFor } from "@/server/api";
-import { db, pullRequests, reviewComments, users, intentAssignees } from "@forge/db";
-import { eq } from "drizzle-orm";
+import { db, intents, pullRequests, reviewComments, users, intentAssignees } from "@forge/db";
+import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
+import Link from "next/link";
 import { PlanActionsClient } from "@/components/PlanActionsClient";
 import { IntentSidebar } from "@/components/IntentSidebar";
 import { IntentDiscussion, type IntentComment } from "@/components/IntentDiscussion";
 import { IntentStatusPill } from "@/components/IntentStatusPill";
 import { IntentDescriptionView, IntentTitleView } from "@/components/IntentDetailsView";
-import { GitBranch, GitPullRequest, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, GitBranch, GitPullRequest, Sparkles } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,20 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
   const intent = await getIntent(info.repoId, num);
   if (!intent) return <div className="text-[var(--text-dim)]">Issue #{num} not found</div>;
+  const [previousIntent, nextIntent] = await Promise.all([
+    db.select({ number: intents.number, title: intents.title })
+      .from(intents)
+      .where(and(eq(intents.repoId, info.repoId), lt(intents.number, intent.number)))
+      .orderBy(desc(intents.number))
+      .limit(1)
+      .then((rows) => rows[0]),
+    db.select({ number: intents.number, title: intents.title })
+      .from(intents)
+      .where(and(eq(intents.repoId, info.repoId), gt(intents.number, intent.number)))
+      .orderBy(asc(intents.number))
+      .limit(1)
+      .then((rows) => rows[0]),
+  ]);
   const links = await intentLinksFor(intent.id);
   const user = await currentUser();
   const canEdit = user ? await canWriteRepo(info.orgId, user.id) : false;
@@ -57,10 +72,37 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
 
   return (
     <div className="intent-detail-layout max-w-5xl grid grid-cols-1 lg:grid-cols-3 gap-5">
-      <div className="lg:col-span-2">
+      <div className="lg:col-span-2" key={`${org}/${repo}/${intent.id}`}>
       <header className="intent-detail-header">
-        <a className="intent-detail-back" href={`/${org}/${repo}/issues`}>Issues <span aria-hidden="true">/</span> #{intent.number}</a>
+        <div className="intent-detail-breadcrumb-row">
+          <Link className="intent-detail-back" href={`/${org}/${repo}/issues`}>Issues <span aria-hidden="true">/</span> #{intent.number}</Link>
+          {(previousIntent || nextIntent) && (
+            <nav aria-label="Issue navigation" className="intent-adjacent-navigation">
+              {previousIntent && (
+                <Link
+                  href={`/${org}/${repo}/issues/${previousIntent.number}`}
+                  rel="prev"
+                  aria-label={`Previous issue: #${previousIntent.number} ${previousIntent.title}`}
+                  title={previousIntent.title}
+                >
+                  <ChevronLeft size={14} aria-hidden="true" /><span>Previous</span><strong>#{previousIntent.number}</strong>
+                </Link>
+              )}
+              {nextIntent && (
+                <Link
+                  href={`/${org}/${repo}/issues/${nextIntent.number}`}
+                  rel="next"
+                  aria-label={`Next issue: #${nextIntent.number} ${nextIntent.title}`}
+                  title={nextIntent.title}
+                >
+                  <span>Next</span><strong>#{nextIntent.number}</strong><ChevronRight size={14} aria-hidden="true" />
+                </Link>
+              )}
+            </nav>
+          )}
+        </div>
         <IntentTitleView
+          key={`${org}/${repo}/${intent.id}`}
           org={org}
           repo={repo}
           number={intent.number}
@@ -69,6 +111,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
         />
         <div className="intent-detail-opened">
           <IntentStatusPill
+            key={`${org}/${repo}/${intent.id}`}
             org={org}
             repo={repo}
             number={intent.number}
@@ -95,6 +138,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
       </header>
 
       <IntentDescriptionView
+        key={`${org}/${repo}/${intent.id}`}
         org={org}
         repo={repo}
         number={intent.number}
@@ -108,7 +152,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
       <div className="mb-4">
         <div className="intent-plan-header mb-2">
           <h2 className="text-base font-semibold">Implementation plan</h2>
-          <PlanActions org={org} repo={repo} number={num} hasPlan={intent.planState === "ready"} planState={intent.planState} />
+          <PlanActions key={`${org}/${repo}/${intent.id}`} org={org} repo={repo} number={num} hasPlan={intent.planState === "ready"} planState={intent.planState} />
         </div>
         {intent.planState === "drafting" && (
           <div className="card p-4 text-[13px] text-[var(--yellow)]">⟳ Drafting plan… (background worker running)</div>
@@ -167,6 +211,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
         </div>
       )}
         <IntentDiscussion
+          key={`${org}/${repo}/${intent.id}`}
           org={org}
           repo={repo}
           number={intent.number}

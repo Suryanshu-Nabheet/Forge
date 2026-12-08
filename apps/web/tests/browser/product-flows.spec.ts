@@ -1085,16 +1085,50 @@ test.describe("Forge browser product flows", () => {
     expect(secondIssueResponse.ok()).toBe(true);
     expect(await secondIssueResponse.json()).toMatchObject({ number: 2 });
     await page.goto(`/${org}/${repo}/issues/1`);
+    const firstIssueNavigation = page.getByRole("navigation", { name: "Issue navigation" });
+    await expect(firstIssueNavigation.getByRole("link", { name: /^Next issue: #2 Document artifact checksum verification$/ })).toBeVisible();
+    await expect(firstIssueNavigation.getByRole("link", { name: /^Previous issue:/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Edit", exact: true }).click();
-    await page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) }).locator("input")
-      .fill("Unsaved draft from the first issue");
-    await page.goto(`/${org}/${repo}/issues/2`);
+    const firstIssueEditor = page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) });
+    await firstIssueEditor.locator("input").fill("Unsaved draft from the first issue");
+    await firstIssueEditor.locator("textarea").fill("Unsaved description from the first issue.");
+    await page.getByLabel("Write a comment").fill("Unsaved comment from the first issue.");
+    await expectClientRouteTransition(
+      page,
+      firstIssueNavigation.getByRole("link", { name: /^Next issue: #2/ }),
+      (url) => url.pathname === `/${org}/${repo}/issues/2` && url.searchParams.has("_rsc"),
+      async () => expect(page.getByRole("heading", { name: "Document artifact checksum verification" })).toBeVisible(),
+    );
+    const secondIssueNavigation = page.getByRole("navigation", { name: "Issue navigation" });
+    await expect(secondIssueNavigation.getByRole("link", { name: /^Previous issue: #1 Browser-created issue$/ })).toBeVisible();
+    await expect(secondIssueNavigation.getByRole("link", { name: /^Next issue:/ })).toHaveCount(0);
+    await expect(page.getByLabel("Write a comment")).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Document artifact checksum verification" })).toBeVisible();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const secondIssueEditor = page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) });
     await expect(secondIssueEditor.locator("input")).toHaveValue("Document artifact checksum verification");
     await expect(secondIssueEditor.locator("textarea")).toHaveValue("Add commands for verifying release artifacts with SHA-256.");
     await expect(page.getByText("needs-triage ×", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const secondIssueDraftEditor = page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) });
+    await secondIssueDraftEditor.locator("input").fill("Unsaved draft from the second issue");
+    await secondIssueDraftEditor.locator("textarea").fill("Unsaved description from the second issue.");
+    await page.getByLabel("Write a comment").fill("Unsaved comment from the second issue.");
+    await expectClientRouteTransition(
+      page,
+      secondIssueNavigation.getByRole("link", { name: /^Previous issue: #1/ }),
+      (url) => url.pathname === `/${org}/${repo}/issues/1` && url.searchParams.has("_rsc"),
+      async () => expect(page.getByRole("heading", { name: "Browser-created issue" })).toBeVisible(),
+    );
+    await expect(page.getByLabel("Write a comment")).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const firstIssueEditorAfterReturn = page.locator(".card").filter({ has: page.getByRole("button", { name: "Save", exact: true }) });
+    await expect(firstIssueEditorAfterReturn.locator("input")).toHaveValue("Browser-created issue");
+    await expect(firstIssueEditorAfterReturn.locator("textarea")).toHaveValue("Issue details saved after retry.");
+    await expect(page.getByText("needs-triage ×", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
     const issueFixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
@@ -1482,12 +1516,14 @@ test.describe("Forge browser product flows", () => {
     const trackValidRscFallback = (request: import("@playwright/test").Request) => {
       if (request.isNavigationRequest() && request.resourceType() === "document") validRscFallbackNavigations++;
     };
+    let blockedValidRscUrlCommit = false;
+    await page.exposeFunction("forgePrUrlCommitBlocked", () => { blockedValidRscUrlCommit = true; });
     page.on("request", trackValidRscFallback);
     await page.evaluate((targetPath) => {
       const originalPushState = window.history.pushState.bind(window.history);
       window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
         if (url && new URL(String(url), window.location.href).pathname === targetPath) {
-          document.documentElement.dataset.forgePrUrlCommitBlocked = "true";
+          void (window as Window & { forgePrUrlCommitBlocked?: () => Promise<void> }).forgePrUrlCommitBlocked?.();
           return;
         }
         originalPushState(state, title, url);
@@ -1497,7 +1533,7 @@ test.describe("Forge browser product flows", () => {
     const validRsc = await validPrRscResponse;
     expect(validRsc.status()).toBe(200);
     expect(validRsc.headers()["content-type"]).toContain("text/x-component");
-    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgePrUrlCommitBlocked)).toBe("true");
+    await expect.poll(() => blockedValidRscUrlCommit).toBe(true);
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`), { timeout: 8_000 });
     await expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible();
