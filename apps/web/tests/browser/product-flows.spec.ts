@@ -1001,6 +1001,7 @@ test.describe("Forge browser product flows", () => {
     await expect.poll(() => planStatusChecks, { timeout: 8_000 }).toBeGreaterThanOrEqual(2);
     await expect(planQueuedStatus).toHaveText("The implementation plan is ready.");
     await expect(issuesTab).toBeFocused();
+    await expect(planActions).toHaveCount(1);
     planPollingStarted = false;
     await page.unroute(planEndpoint);
 
@@ -1012,9 +1013,10 @@ test.describe("Forge browser product flows", () => {
       contentType: "application/json",
       body: JSON.stringify({ queued: true, jobId: 43 }),
     }));
+    await expect(planActions).toHaveCount(1);
     await planButton.focus();
     await page.keyboard.press("Enter");
-    await expect(planQueuedStatus).toHaveText("Drafting an implementation plan…");
+    await expect(planQueuedStatus).toHaveText("Plan queued — it appears on this page when ready.");
     await expect(planButton).toBeDisabled();
     await issuesTab.focus();
     await expect(planActions.getByRole("alert")).toHaveText("The plan provider is temporarily unavailable.");
