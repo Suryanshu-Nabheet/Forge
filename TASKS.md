@@ -115,6 +115,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 ## Reliability, Performance & Test Coverage
 
 - [x] Keep architecture and operations docs aligned with migrations, checks, and actual runtime behavior.
+- [ ] Keep global PR activity SSE ticks free of cross-repository identifiers; verify the payload stays contentless.
 - [ ] Run and document the paired database and Git-storage backup/restore recovery path in CI.
 - [ ] Test upgrades from the previous released schema against both clean and already-populated databases.
 - [ ] Make the standard CI gate report recovery tests separately so backup regressions are easy to diagnose.

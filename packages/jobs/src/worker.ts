@@ -11,6 +11,7 @@ import { diffCommits, revParse, catFileText, lsTree } from "@forge/git";
 import type { DiffFile, CodeChunk } from "@forge/shared";
 import { recoverBranchDeletion } from "./branch-deletion";
 import { InvalidQueuedJobError, jobRunType, parseQueuedJob, type QueuedJob } from "./queued-job";
+import { createPublicActivitySignal } from "./activity-event";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -409,7 +410,8 @@ async function logEvent(
   await db.insert(jobEvents).values({ jobRunId: runId, level, message });
   ssePublish(`job-${runId}`, "log", { level, message });
   if (prRef) ssePublish(`${prRef.org}/${prRef.repo}/pr-${prRef.number}`, "log", { level, message });
-  ssePublish(`pr-activity`, "tick", { runId, prId: prRef?.id ?? null });
+  const activitySignal = createPublicActivitySignal();
+  ssePublish(`pr-activity`, activitySignal.event, activitySignal.data);
 }
 
 // ---------- job implementations ----------

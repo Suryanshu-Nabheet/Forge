@@ -1,4 +1,5 @@
 export { startWorker, stopWorker } from "./worker";
+export { createPublicActivitySignal } from "./activity-event";
 export { handlePostReceive, enqueue, reconcileRepositoryBranches } from "./post-receive";
 export { findPendingBranchDeletionRecovery, recordBranchDeletion, recoverBranchDeletion, scheduleBranchDeletionRecovery } from "./branch-deletion";
 export { parseBranchDeletionRecovery } from "./branch-deletion";

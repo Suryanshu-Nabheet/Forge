@@ -360,8 +360,8 @@ async function authorizeSse(req: import("node:http").IncomingMessage, pathname: 
   }
 
   if (rest === "pr-activity") {
-    // Fanout channel carrying only (runId, prId) ticks, not content; any
-    // authenticated user may listen.
+    // This global channel carries only a generic tick with no repository or
+    // job identifiers; any authenticated user may listen.
     return true;
   }
   return false;
