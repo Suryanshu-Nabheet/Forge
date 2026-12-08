@@ -1717,6 +1717,54 @@ test.describe("Forge browser product flows", () => {
     expect(commentAttempts).toBe(2);
     await page.unroute(commentEndpoint);
 
+    const inlineTrigger = page.getByRole("button", { name: /^Add inline comment to line \d+$/ }).first();
+    await expect(inlineTrigger).toBeVisible();
+    await inlineTrigger.click();
+    const inlineField = page.getByRole("textbox", { name: /^Comment on .+, line \d+$/ }).first();
+    const inlineComposer = page.locator(".diff-comment-composer").filter({ has: inlineField });
+    await expect(inlineField).toBeFocused();
+    await inlineComposer.getByRole("button", { name: "Cancel" }).click();
+    await expect(inlineField).toHaveCount(0);
+    await expect(inlineTrigger).toBeFocused();
+
+    let inlineCommentAttempts = 0;
+    await page.route(commentEndpoint, async (route) => {
+      if (route.request().method() === "POST" && inlineCommentAttempts++ === 0) {
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "inline comment service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await inlineTrigger.click();
+    await inlineField.fill("Inline comment preserved for retry.");
+    await inlineComposer.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(inlineComposer.getByRole("alert")).toHaveText("inline comment service temporarily unavailable");
+    await expect(inlineField).toHaveValue("Inline comment preserved for retry.");
+    await inlineComposer.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(page.getByText("Inline comment preserved for retry.", { exact: true })).toBeVisible();
+    await expect(inlineComposer).toHaveCount(0);
+    await expect(inlineTrigger).toBeFocused();
+    await expect(page.getByRole("status").filter({ hasText: "Inline comment posted." })).toBeAttached();
+    expect(inlineCommentAttempts).toBe(2);
+    await page.unroute(commentEndpoint);
+
+    const threadEndpoint = `**/api/${org}/${repo}/pulls/1/threads`;
+    let threadResolutionAttempts = 0;
+    await page.route(threadEndpoint, async (route) => {
+      if (route.request().method() === "POST" && threadResolutionAttempts++ === 0) {
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "thread service temporarily unavailable" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    const resolveThreadButton = page.getByRole("button", { name: "Resolve", exact: true }).first();
+    await resolveThreadButton.click();
+    await expect(page.getByRole("alert").filter({ hasText: "thread service temporarily unavailable" })).toHaveText("thread service temporarily unavailable");
+    await resolveThreadButton.click();
+    await expect(page.getByRole("button", { name: "Reopen", exact: true }).first()).toBeVisible();
+    expect(threadResolutionAttempts).toBe(2);
+    await page.unroute(threadEndpoint);
+
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible();
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");

@@ -3,8 +3,9 @@
 // Inline comment composer anchored to a diff line (path/line/side), with
 // optional threading (inReplyTo for replies).
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { MessageSquare } from "lucide-react";
 
 export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
   org: string; repo: string; number: number; rootId: number; resolved: boolean;
@@ -12,10 +13,13 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
 
   async function toggle() {
+    if (busy) return;
     setBusy(true);
     setError(null);
+    setAnnouncement(resolved ? "Reopening conversation…" : "Resolving conversation…");
     try {
       const res = await fetch(`/api/${org}/${repo}/pulls/${number}/threads`, {
         method: "POST",
@@ -24,9 +28,11 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      setAnnouncement(resolved ? "Conversation reopened." : "Conversation resolved.");
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      setAnnouncement("");
     } finally {
       setBusy(false);
     }
@@ -34,10 +40,12 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
 
   return (
     <span className="inline-flex items-center gap-1.5">
-      {error && <span className="text-[11px] text-[var(--red)]">{error}</span>}
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
+      {error && <span className="text-[11px] text-[var(--red)]" role="alert">{error}</span>}
       <button
         className="btn px-2 py-0.5 text-[10px]"
         disabled={busy}
+        aria-busy={busy}
         title={resolved ? "Reopen conversation" : "Resolve conversation"}
         onClick={() => void toggle()}
       >
@@ -58,11 +66,20 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  function restoreTriggerFocus() {
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) triggerRef.current?.focus();
+    });
+  }
 
   async function submit() {
-    if (!text.trim()) return;
+    if (!text.trim() || busy) return;
     setBusy(true);
     setError(null);
+    setAnnouncement("Posting inline comment…");
     try {
       const res = await fetch(`/${org}/${repo}/pulls/${number}/comments`, {
         method: "POST",
@@ -79,47 +96,69 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       setText("");
       setOpen(false);
+      setAnnouncement("Inline comment posted.");
       onDone?.();
       router.refresh();
+      restoreTriggerFocus();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      setAnnouncement("");
     } finally {
       setBusy(false);
     }
   }
 
-  if (!open) {
-    return (
-      <button
-        className="ml-2 text-[10px] text-[var(--text-faint)] hover:text-[var(--accent)]"
-        title="Comment on this line"
-        onClick={() => setOpen(true)}
-      >
-        💬
-      </button>
-    );
-  }
-
   return (
-    <div className="my-1.5 p-2 rounded border border-[var(--border-strong)] bg-[var(--bg)]">
-      <textarea
-        className="input mono text-[12px]"
-        rows={2}
-        autoFocus
-        placeholder={inReplyTo ? "Reply…" : "Leave an inline comment…"}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
+    <>
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
+      <button
+        ref={triggerRef}
+        type="button"
+        hidden={open}
+        aria-label={inReplyTo !== undefined ? "Reply to inline comment" : line !== undefined ? `Add inline comment to line ${line}` : "Add pull request comment"}
+        aria-expanded={open}
+        className="ml-2 inline-flex items-center text-[10px] text-[var(--text-faint)] hover:text-[var(--accent)]"
+        title={inReplyTo !== undefined ? "Reply to this comment" : "Comment on this line"}
+        onClick={() => {
+          setError(null);
+          setAnnouncement("");
+          setOpen(true);
         }}
-      />
-      {error && <div className="text-[11px] text-[var(--red)] mt-1">{error}</div>}
-      <div className="flex justify-end gap-2 mt-1.5">
-        <button className="btn px-2 py-0.5 text-xs" onClick={() => { setOpen(false); setText(""); }}>Cancel</button>
-        <button className="btn btn-primary px-2 py-0.5 text-xs" disabled={busy || !text.trim()} onClick={() => void submit()}>
-          {busy ? "Posting…" : "Comment"}
-        </button>
-      </div>
-    </div>
+      >
+        <MessageSquare size={13} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="diff-comment-composer my-1.5 p-2 rounded border border-[var(--border-strong)] bg-[var(--bg)]">
+          <textarea
+            className="input mono text-[12px]"
+            rows={2}
+            autoFocus
+            aria-label={inReplyTo !== undefined ? "Write an inline reply" : `Comment on ${path ?? "pull request"}${line !== undefined ? `, line ${line}` : ""}`}
+            placeholder={inReplyTo ? "Reply…" : "Leave an inline comment…"}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+          />
+          {error && <div className="text-[11px] text-[var(--red)] mt-1" role="alert">{error}</div>}
+          <div className="flex justify-end gap-2 mt-1.5">
+            <button className="btn px-2 py-0.5 text-xs" disabled={busy} onClick={() => {
+              setOpen(false);
+              setText("");
+              setError(null);
+              setAnnouncement("");
+              restoreTriggerFocus();
+            }}>Cancel</button>
+            <button className="btn btn-primary px-2 py-0.5 text-xs" disabled={busy || !text.trim()} onClick={() => void submit()}>
+              {busy ? "Posting…" : "Comment"}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
