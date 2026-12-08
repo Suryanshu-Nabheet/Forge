@@ -19,6 +19,8 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
       : status;
   const currentStatusRef = useRef(currentStatus);
   currentStatusRef.current = currentStatus;
+  const statusVersionRef = useRef(statusVersion);
+  statusVersionRef.current = statusVersion;
 
   useEffect(() => {
     let active = true;
@@ -30,7 +32,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     const onStatusChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; number?: number; status?: string }>).detail;
       if (detail?.org !== org || detail.repo !== repo || detail.number !== number || !detail.status) return;
-      setOptimisticStatus({ status: detail.status, baseVersion: statusVersion });
+      setOptimisticStatus({ status: detail.status, baseVersion: statusVersionRef.current });
     };
 
     const refreshStatus = async () => {
@@ -98,7 +100,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
       window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [org, repo, number, statusVersion]);
+  }, [org, repo, number]);
 
   return (
     <span className={`intent-status-pill status-${currentStatus}`}>
