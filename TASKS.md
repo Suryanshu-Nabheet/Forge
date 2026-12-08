@@ -108,7 +108,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify Git CGI processes are stopped after client disconnects and report backend failures safely before and after headers.
 
 - [ ] Paginate repository branch listings in the server page and branch-list API so large repositories do not render or serialize every ref; test continuation and default-branch behavior.
-- [ ] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds.
+- [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
