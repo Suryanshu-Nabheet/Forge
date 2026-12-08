@@ -2,6 +2,7 @@
 // Runs inside the dev server process (one-command story) and is also the
 // standalone worker entry (apps/worker) for production splits.
 
+import { performance } from "node:perf_hooks";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@forge/db";
 import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, embeddingIndexStaging, embeddingIndexes, branches, previews, organizations, intents } from "@forge/db";
@@ -29,6 +30,10 @@ const MAX_INDEX_PROGRESS_EVENTS = 32;
 const INDEX_PROGRESS_CHUNK_INTERVAL = 1024;
 // Cap in-flight jobs so a burst of pushes cannot fork-bomb the process.
 const MAX_CONCURRENT_JOBS = 8;
+const MAX_CONCURRENT_SEMANTIC_INDEX_JOBS = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_CONCURRENCY", 2, MAX_CONCURRENT_JOBS);
+const MAX_SEMANTIC_INDEX_FILES = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_MAX_FILES", 25_000);
+const MAX_SEMANTIC_INDEX_CHUNKS = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_MAX_CHUNKS", 50_000);
+const MAX_SEMANTIC_INDEX_RUNTIME_MS = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_MAX_RUNTIME_MS", 15 * 60_000);
 let inFlight = 0;
 
 let running = false;
@@ -192,37 +197,50 @@ interface ClaimedJob {
   maxAttempts: number;
 }
 
-async function claimJobs(): Promise<ClaimedJob[]> {
-  // Reclaim jobs stuck in 'active' after a grace period. No self-exclusion:
-  // a LIVE worker that stranded a job (transient DB error, run-insert
-  // fallback) must also get its own stuck rows back — waiting for a
-  // process restart loses the job on single-process deployments.
-  await db.execute(sql`
-    WITH expired AS (
-      UPDATE job_queue SET status = 'queued', locked_at = NULL, locked_by = NULL
-      WHERE status = 'active' AND locked_at < now() - (${JOB_LEASE_MS} * interval '1 millisecond')
-      RETURNING id
-    )
-    UPDATE job_runs SET status = 'failed', error = 'worker lease expired before completion', finished_at = now()
-    WHERE status = 'running' AND job_queue_id IN (SELECT id FROM expired)
-  `);
+function positiveIntegerSetting(name: string, fallback: number, maximum = Number.MAX_SAFE_INTEGER): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0 || value > maximum) {
+    throw new Error(`${name} must be a positive integer no greater than ${maximum}`);
+  }
+  return value;
+}
 
-  // Atomic claim: FOR UPDATE SKIP LOCKED via a single UPDATE ... RETURNING.
-  // Claim only what the concurrency budget allows.
-  const budget = Math.max(0, MAX_CONCURRENT_JOBS - inFlight);
+async function claimJobs(): Promise<ClaimedJob[]> {
+  // Serialize claims across replicas so the semantic-index concurrency cap is
+  // global, while non-index queues can use free slots when that cap is full.
+  const budget = Math.min(CLAIM_LIMIT, Math.max(0, MAX_CONCURRENT_JOBS - inFlight));
   if (budget === 0) return [];
-  const claimed = await db.execute(sql`
-    UPDATE job_queue SET status = 'active', locked_at = now(), locked_by = ${WORKER_ID}, attempts = attempts + 1, updated_at = now()
-    WHERE id IN (
-      SELECT id FROM job_queue
-      WHERE status = 'queued' AND run_at <= now()
-      ORDER BY id
-      FOR UPDATE SKIP LOCKED
-      LIMIT ${Math.min(CLAIM_LIMIT, budget)}
-    )
-    RETURNING id, queue, payload, attempts, max_attempts AS "maxAttempts"
-  `);
-  const rows = (claimed.rows ?? []) as unknown as ClaimedJob[];
+  const rows = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('forge:job-claim')::bigint)`);
+    const claimed: ClaimedJob[] = [];
+    for (let slot = 0; slot < budget; slot++) {
+      const result = await tx.execute(sql`
+        UPDATE job_queue SET status = 'active', locked_at = now(), locked_by = ${WORKER_ID}, attempts = attempts + 1, updated_at = now()
+        WHERE id = (
+          SELECT candidate.id FROM job_queue AS candidate
+          WHERE candidate.status = 'queued' AND candidate.run_at <= now()
+            AND (
+              candidate.queue <> 'semantic_index'
+              OR (
+                SELECT count(*) FROM job_queue AS active_index
+                WHERE active_index.status = 'active' AND active_index.queue = 'semantic_index'
+              ) < ${MAX_CONCURRENT_SEMANTIC_INDEX_JOBS}
+            )
+          ORDER BY candidate.id
+          FOR UPDATE SKIP LOCKED
+          LIMIT 1
+        )
+        RETURNING id, queue, payload, attempts, max_attempts AS "maxAttempts"
+      `);
+      const next = (result.rows ?? []) as unknown as ClaimedJob[];
+      const job = next[0];
+      if (!job) break;
+      claimed.push(job);
+    }
+    return claimed;
+  });
   for (const job of rows) {
     inFlight++;
     const completion = runJobWithLease(job)
@@ -237,7 +255,6 @@ async function claimJobs(): Promise<ClaimedJob[]> {
   }
   return rows;
 }
-
 async function runJobWithLease(job: ClaimedJob): Promise<void> {
   const heartbeat = setInterval(() => {
     void db.update(jobQueue)
@@ -348,7 +365,10 @@ async function runJob(job: Job): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[worker] job ${id} (${queue}) failed:`, message);
-    const willRetry = !(err instanceof InvalidQueuedJobError) && !(err instanceof InvalidEmbeddingIndexError) && attempts < maxAttempts;
+    const willRetry = !(err instanceof InvalidQueuedJobError)
+      && !(err instanceof InvalidEmbeddingIndexError)
+      && !(err instanceof SemanticIndexBudgetExceededError)
+      && attempts < maxAttempts;
     await db.transaction(async (tx) => {
       await tx.update(jobQueue).set({
         status: willRetry ? "queued" : "failed",
@@ -406,6 +426,13 @@ class InvalidEmbeddingIndexError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "InvalidEmbeddingIndexError";
+  }
+}
+
+class SemanticIndexBudgetExceededError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SemanticIndexBudgetExceededError";
   }
 }
 
@@ -587,11 +614,28 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     let progressEventCount = 0;
     let lastProgressChunkCount = 0;
     let dimension: number | null = null;
+    const indexingStartedAt = performance.now();
+    const assertRuntimeBudget = () => {
+      if (performance.now() - indexingStartedAt >= MAX_SEMANTIC_INDEX_RUNTIME_MS) {
+        throw new SemanticIndexBudgetExceededError(
+          `Semantic index runtime budget exceeded (${MAX_SEMANTIC_INDEX_RUNTIME_MS} ms). Raise FORGE_SEMANTIC_INDEX_MAX_RUNTIME_MS or split the repository before retrying.`,
+        );
+      }
+    };
+    const assertChunkBudget = (additionalChunks: number) => {
+      if (chunkCount + additionalChunks > MAX_SEMANTIC_INDEX_CHUNKS) {
+        throw new SemanticIndexBudgetExceededError(
+          `Semantic index chunk budget exceeded: more than ${MAX_SEMANTIC_INDEX_CHUNKS} chunks are required. Raise FORGE_SEMANTIC_INDEX_MAX_CHUNKS or split the repository before retrying.`,
+        );
+      }
+    };
     const flushStaged = async () => {
       if (values.length === 0) return;
+      assertRuntimeBudget();
       const batchChunkCount = values.length;
       await db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${"branch:" + payload.branch}))`);
+        assertRuntimeBudget();
         const owner = (await tx.select({ jobId: embeddingIndexes.jobId }).from(embeddingIndexes)
           .where(and(eq(embeddingIndexes.repoId, payload.repoId), eq(embeddingIndexes.branch, payload.branch)))
           .for("update").limit(1))[0];
@@ -614,7 +658,13 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     };
 
     for await (const filePath of listTreeFiles(gitDir, payload.commitSha)) {
+      assertRuntimeBudget();
       fileCount++;
+      if (fileCount > MAX_SEMANTIC_INDEX_FILES) {
+        throw new SemanticIndexBudgetExceededError(
+          `Semantic index file budget exceeded: more than ${MAX_SEMANTIC_INDEX_FILES} files were found. Raise FORGE_SEMANTIC_INDEX_MAX_FILES or split the repository before retrying.`,
+        );
+      }
       if (!shouldIndex(filePath)) continue;
       const blobSha = await revParse(gitDir, `${payload.commitSha}:${filePath}`);
       if (!blobSha) continue;
@@ -623,7 +673,12 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
       const chunks = chunkFile(filePath, content);
       if (chunks.length === 0) continue;
       for (let offset = 0; offset < chunks.length; offset += EMBEDDING_CHUNK_BATCH_SIZE) {
-        const embedded = await embedChunks(chunks.slice(offset, offset + EMBEDDING_CHUNK_BATCH_SIZE));
+        assertRuntimeBudget();
+        const batch = chunks.slice(offset, offset + EMBEDDING_CHUNK_BATCH_SIZE);
+        assertChunkBudget(batch.length);
+        const embedded = await embedChunks(batch);
+        assertRuntimeBudget();
+        assertChunkBudget(embedded.length);
         for (const chunk of embedded) {
           if (chunk.embedding.length === 0) throw new Error("embedding provider returned an empty vector");
           if (dimension === null) dimension = chunk.embedding.length;
@@ -656,16 +711,20 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     }
     await flushStaged();
 
+    assertRuntimeBudget();
     const result = await db.transaction(async (tx) => {
       // Keep provider calls outside this transaction; lock only the final
       // ownership check and atomic replacement of the branch vectors.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${payload.repoId}, hashtext(${"branch:" + payload.branch}))`);
+      assertRuntimeBudget();
       if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
+      assertRuntimeBudget();
       const owner = (await tx.select({ jobId: embeddingIndexes.jobId }).from(embeddingIndexes)
         .where(and(eq(embeddingIndexes.repoId, payload.repoId), eq(embeddingIndexes.branch, payload.branch)))
         .for("update").limit(1))[0];
       if (owner?.jobId !== jobId) throw new SupersededIndexBuild();
 
+      assertRuntimeBudget();
       await tx.delete(embeddings).where(and(eq(embeddings.repoId, payload.repoId), eq(embeddings.branch, payload.branch)));
       await tx.execute(sql`
         INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding)
@@ -679,6 +738,7 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
         eq(embeddingIndexStaging.jobId, jobId),
       ));
       if (await revParse(gitDir, payload.branch) !== payload.commitSha) throw new SupersededIndexBuild();
+      assertRuntimeBudget();
       await tx.insert(embeddingIndexes).values({
         repoId: payload.repoId,
         branch: payload.branch,
@@ -722,7 +782,9 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     // detailed failure remains in worker logs/job history.
     await db.update(embeddingIndexes).set({
       status: "failed",
-      error: "Index build failed. Check worker logs and embedding provider settings.",
+      error: error instanceof SemanticIndexBudgetExceededError
+        ? error.message
+        : "Index build failed. Check worker logs and embedding provider settings.",
       updatedAt: new Date(),
     }).where(and(
       eq(embeddingIndexes.repoId, payload.repoId),
