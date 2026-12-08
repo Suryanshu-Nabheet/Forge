@@ -24,6 +24,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
   statusVersionRef.current = statusVersion;
 
   useEffect(() => {
+    const statusMonitor = statusMonitorRef.current;
     let active = true;
     let refreshInFlight = false;
     let refreshPending = false;
@@ -101,9 +102,9 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     window.addEventListener("forge:repo-issue-status-changed", onStatusChanged);
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    if (statusMonitorRef.current) statusMonitorRef.current.dataset.refreshReady = "true";
+    if (statusMonitor) statusMonitor.dataset.refreshReady = "true";
     return () => {
-      if (statusMonitorRef.current) statusMonitorRef.current.dataset.refreshReady = "false";
+      if (statusMonitor) statusMonitor.dataset.refreshReady = "false";
       active = false;
       if (refreshSignalTimer !== undefined) window.clearTimeout(refreshSignalTimer);
       refreshAbort?.abort();
