@@ -866,6 +866,7 @@ test.describe("Forge browser product flows", () => {
     const fixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
     await fixtureDb.connect();
     let fixtureActivityRows: Array<{ id: number; title: string }> = [];
+    let fixtureRepositoryId: number | undefined;
     try {
       const repositoryResult = await fixtureDb.query(
         `SELECT r.id FROM repositories r JOIN organizations o ON o.id = r.org_id WHERE o.slug = $1 AND r.name = $2`,
@@ -873,6 +874,7 @@ test.describe("Forge browser product flows", () => {
       );
       expect(repositoryResult.rows).toHaveLength(1);
       const repositoryId = repositoryResult.rows[0]!.id as number;
+      fixtureRepositoryId = repositoryId;
       await fixtureDb.query(
         `INSERT INTO activities (repo_id, type, data, created_at)
          SELECT $1, 'intent_created',
@@ -881,6 +883,23 @@ test.describe("Forge browser product flows", () => {
          FROM generate_series(1, 55) AS seed_index
          ORDER BY seed_index`,
         [repositoryId],
+      );
+      const ownerResult = await fixtureDb.query("SELECT id FROM users WHERE handle = $1", [owner.handle]);
+      expect(ownerResult.rows).toHaveLength(1);
+      const ownerId = ownerResult.rows[0]!.id as number;
+      await fixtureDb.query(
+        `WITH seeded_pull_requests AS (
+           INSERT INTO pull_requests (repo_id, number, title, base_branch, head_branch, status, author_id, updated_at)
+           SELECT $1, 1000 + seed_index, 'Review queue fixture ' || lpad(seed_index::text, 2, '0'),
+             'main', 'review-queue-fixture-' || seed_index::text, 'open', $2,
+             now() - seed_index * interval '1 minute'
+           FROM generate_series(1, 25) AS seed_index
+           ORDER BY seed_index
+           RETURNING id
+         )
+         INSERT INTO pr_review_requests (pr_id, user_id, source)
+         SELECT id, $2, 'manual' FROM seeded_pull_requests`,
+        [repositoryId, ownerId],
       );
       const fixtureRowsResult = await fixtureDb.query(
         `SELECT id, data->>'title' AS title FROM activities
@@ -895,18 +914,52 @@ test.describe("Forge browser product flows", () => {
 
     const invalidInboxCursor = await page.context().request.get(`${baseURL}/api/notifications?before=invalid`);
     expect(invalidInboxCursor.status()).toBe(400);
+    const invalidReviewCursor = await page.context().request.get(`${baseURL}/api/notifications?reviewBefore=invalid`);
+    expect(invalidReviewCursor.status()).toBe(400);
     const latestInboxResponse = await page.context().request.get(`${baseURL}/api/notifications`);
     expect(latestInboxResponse.ok()).toBe(true);
     const latestInboxPage = await latestInboxResponse.json() as {
       notifications: Array<{ id: number; data: Record<string, unknown> }>;
       hasMore: boolean;
       nextCursor: string | null;
+      unread: number;
+      needsReview: Array<{ repo: string; number: number; title: string; source: string }>;
+      needsReviewCount: number;
+      needsReviewHasMore: boolean;
+      needsReviewNextCursor: string | null;
     };
     expect(latestInboxPage.notifications).toHaveLength(50);
     expect(latestInboxPage.hasMore).toBe(true);
     expect(latestInboxPage.nextCursor).toMatch(/^\d+$/);
     expect(latestInboxPage.notifications[0]?.id).toBe(fixtureActivityRows[54]?.id);
     expect(latestInboxPage.notifications.at(-1)?.id).toBe(fixtureActivityRows[5]?.id);
+    expect(latestInboxPage.needsReview).toHaveLength(20);
+    expect(latestInboxPage.needsReview[0]?.title).toBe("Review queue fixture 25");
+    expect(latestInboxPage.needsReview.at(-1)?.title).toBe("Review queue fixture 06");
+    expect(latestInboxPage.needsReviewCount).toBe(25);
+    expect(latestInboxPage.needsReviewHasMore).toBe(true);
+    expect(latestInboxPage.needsReviewNextCursor).toMatch(/^\d+$/);
+    const olderReviewResponse = await page.context().request.get(
+      `${baseURL}/api/notifications?reviewBefore=${encodeURIComponent(latestInboxPage.needsReviewNextCursor!)}`,
+    );
+    expect(olderReviewResponse.ok()).toBe(true);
+    const olderReviewPage = await olderReviewResponse.json() as {
+      needsReview: Array<{ repo: string; number: number; title: string; source: string }>;
+      needsReviewCount: number;
+      needsReviewHasMore: boolean;
+      needsReviewNextCursor: string | null;
+      unread: number;
+    };
+    expect(olderReviewPage.needsReview).toHaveLength(5);
+    expect(olderReviewPage.needsReview[0]?.title).toBe("Review queue fixture 05");
+    expect(olderReviewPage.needsReview.at(-1)?.title).toBe("Review queue fixture 01");
+    expect(olderReviewPage.needsReviewCount).toBe(25);
+    expect(olderReviewPage.needsReviewHasMore).toBe(false);
+    expect(olderReviewPage.needsReviewNextCursor).toBeNull();
+    expect(olderReviewPage.unread).toBe(latestInboxPage.unread);
+    const reviewPageKeys = [...latestInboxPage.needsReview, ...olderReviewPage.needsReview]
+      .map((reviewRequest) => `${reviewRequest.repo}#${reviewRequest.number}`);
+    expect(new Set(reviewPageKeys).size).toBe(25);
     const olderInboxResponse = await page.context().request.get(
       `${baseURL}/api/notifications?before=${encodeURIComponent(latestInboxPage.nextCursor!)}`,
     );
@@ -924,11 +977,15 @@ test.describe("Forge browser product flows", () => {
 
     let failInboxLoad = true;
     let failOlderInboxLoad = true;
+    let failOlderReviewLoad = true;
     let failMarkRead = true;
     const notificationsEndpoint = "**/api/notifications**";
     await page.route(notificationsEndpoint, async (route) => {
       const requestUrl = new URL(route.request().url());
-      if (route.request().method() === "GET" && !requestUrl.searchParams.has("before") && failInboxLoad) {
+      if (route.request().method() === "GET" && requestUrl.searchParams.has("reviewBefore") && failOlderReviewLoad) {
+        failOlderReviewLoad = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "review queue temporarily unavailable" }) });
+      } else if (route.request().method() === "GET" && !requestUrl.searchParams.has("before") && !requestUrl.searchParams.has("reviewBefore") && failInboxLoad) {
         failInboxLoad = false;
         await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "inbox temporarily unavailable" }) });
       } else if (route.request().method() === "GET" && requestUrl.searchParams.has("before") && failOlderInboxLoad) {
@@ -948,6 +1005,19 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await expect(page.locator(".inbox-notification-row")).toHaveCount(50);
     await expect(page.getByText(fixtureActivityRows[4]!.title, { exact: true })).toHaveCount(0);
+    const reviewRows = page.locator(".inbox-review-row");
+    await expect(reviewRows).toHaveCount(20);
+    await expect(page.getByText("Showing 20 of 25 pull requests waiting for you", { exact: true })).toBeVisible();
+    await expect(page.locator(".inbox-unread-count")).toContainText(`${latestInboxPage.unread} unread`);
+    await page.getByRole("button", { name: "Load more review requests" }).click();
+    await expect(page.locator(".inbox-review-pagination").getByRole("alert")).toContainText("Could not load older review requests (503)");
+    await expect(reviewRows).toHaveCount(20);
+    await page.getByRole("button", { name: "Retry loading review requests" }).click();
+    await expect(reviewRows).toHaveCount(25);
+    await expect(page.getByText("25 pull requests waiting for you", { exact: true })).toBeVisible();
+    await expect(reviewRows.first()).toContainText("Review queue fixture 25");
+    await expect(reviewRows.last()).toContainText("Review queue fixture 01");
+    await expect(page.getByRole("button", { name: "Load more review requests" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Load older notifications" })).toBeVisible();
     await page.getByRole("button", { name: "Load older notifications" }).click();
     await expect(page.locator(".inbox-pagination").getByRole("alert")).toContainText("Could not load older notifications (503)");
@@ -960,11 +1030,18 @@ test.describe("Forge browser product flows", () => {
     await cleanupDb.connect();
     try {
       await cleanupDb.query("DELETE FROM activities WHERE id = ANY($1::int[])", [fixtureActivityRows.map((activity) => activity.id)]);
+      if (fixtureRepositoryId !== undefined) {
+        await cleanupDb.query(
+          "DELETE FROM pull_requests WHERE repo_id = $1 AND head_branch LIKE 'review-queue-fixture-%'",
+          [fixtureRepositoryId],
+        );
+      }
     } finally {
       await cleanupDb.end();
     }
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await expect(page.locator(".inbox-review-row")).toHaveCount(0);
     await captureResponsiveUi(page, "inbox");
     const issueNotifications = page.locator(".inbox-notification-row").filter({ hasText: "Browser-created issue" });
     await expect(issueNotifications).toHaveCount(7);

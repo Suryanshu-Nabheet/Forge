@@ -174,6 +174,7 @@ export const prReviewRequests = pgTable(
   (t) => [
     uniqueIndex("pr_review_requests_pr_user_idx").on(t.prId, t.userId),
     index("pr_review_requests_pr_idx").on(t.prId),
+    index("pr_review_requests_user_id_idx").on(t.userId, t.id),
   ],
 );
 

@@ -8,12 +8,15 @@ import { requireUser, unauthorized } from "@/server/session";
 import { countPendingReviewRequests } from "@/server/api";
 
 const PAGE_SIZE = 50;
+const REVIEW_PAGE_SIZE = 20;
 
 export async function GET(request: Request) {
   const user = await requireUser();
   if (!user) return unauthorized();
 
-  const beforeParam = new URL(request.url).searchParams.get("before");
+  const params = new URL(request.url).searchParams;
+  const beforeParam = params.get("before");
+  const reviewBeforeParam = params.get("reviewBefore");
   let before: number | null = null;
   if (beforeParam !== null) {
     const parsedBefore = Number(beforeParam);
@@ -21,6 +24,14 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "before must be a positive notification cursor" }, { status: 400 });
     }
     before = parsedBefore;
+  }
+  let reviewBefore: number | null = null;
+  if (reviewBeforeParam !== null) {
+    const parsedReviewBefore = Number(reviewBeforeParam);
+    if (!/^\d+$/.test(reviewBeforeParam) || !Number.isSafeInteger(parsedReviewBefore) || parsedReviewBefore < 1) {
+      return NextResponse.json({ error: "reviewBefore must be a positive review request cursor" }, { status: 400 });
+    }
+    reviewBefore = parsedReviewBefore;
   }
 
   // Orgs the user belongs to (owned or member).
@@ -32,7 +43,10 @@ export async function GET(request: Request) {
       db.select({ orgId: orgMembers.orgId }).from(orgMembers).where(eq(orgMembers.userId, user.id)),
     )));
   if (myOrgs.length === 0) {
-    return NextResponse.json({ notifications: [], unread: 0, hasMore: false, nextCursor: null });
+    return NextResponse.json({
+      notifications: [], unread: 0, hasMore: false, nextCursor: null,
+      needsReview: [], needsReviewCount: 0, needsReviewHasMore: false, needsReviewNextCursor: null,
+    });
   }
   const orgIds = myOrgs.map((o) => o.orgId);
 
@@ -71,7 +85,7 @@ export async function GET(request: Request) {
       .from(activities)
       .innerJoin(repositories, eq(repositories.id, activities.repoId))
       .where(and(inArray(repositories.orgId, orgIds), gt(activities.createdAt, readAt))),
-    pendingReviewRequests(user.id, orgIds),
+    pendingReviewRequests(user.id, orgIds, reviewBefore),
     countPendingReviewRequests(user.id),
   ]);
 
@@ -88,12 +102,15 @@ export async function GET(request: Request) {
     hasMore,
     nextCursor: hasMore ? String(pageRows[pageRows.length - 1]!.id) : null,
     unreadActivity: Number(unread[0]?.n ?? 0),
-    needsReview: reviewQueue.map((q) => ({
+    needsReview: reviewQueue.items.map((q) => ({
       repo: `${q.orgSlug}/${q.repoName}`,
       number: q.number,
       title: q.title,
       source: q.source,
     })),
+    needsReviewCount: pendingReviewCount,
+    needsReviewHasMore: reviewQueue.hasMore,
+    needsReviewNextCursor: reviewQueue.nextCursor,
     unread: Number(unread[0]?.n ?? 0) + pendingReviewCount,
   });
 }
@@ -103,10 +120,17 @@ export async function GET(request: Request) {
  * pending review request. Lives in the inbox so CODEOWNERS-assigned
  * reviewers see their queue without watching every repo.
  */
-async function pendingReviewRequests(userId: number, orgIds: number[]) {
-  if (orgIds.length === 0) return [];
-  return db
+async function pendingReviewRequests(userId: number, orgIds: number[], before: number | null) {
+  if (orgIds.length === 0) return { items: [], hasMore: false, nextCursor: null };
+  const filters = [
+    eq(prReviewRequests.userId, userId),
+    eq(pullRequests.status, "open"),
+    inArray(repositories.orgId, orgIds),
+  ];
+  if (before !== null) filters.push(lt(prReviewRequests.id, before));
+  const rows = await db
     .select({
+      id: prReviewRequests.id,
       number: pullRequests.number,
       title: pullRequests.title,
       orgSlug: organizations.slug,
@@ -117,13 +141,16 @@ async function pendingReviewRequests(userId: number, orgIds: number[]) {
     .innerJoin(pullRequests, eq(pullRequests.id, prReviewRequests.prId))
     .innerJoin(repositories, eq(repositories.id, pullRequests.repoId))
     .innerJoin(organizations, eq(organizations.id, repositories.orgId))
-    .where(and(
-      eq(prReviewRequests.userId, userId),
-      eq(pullRequests.status, "open"),
-      inArray(repositories.orgId, orgIds),
-    ))
-    .orderBy(desc(pullRequests.updatedAt))
-    .limit(20);
+    .where(and(...filters))
+    .orderBy(desc(prReviewRequests.id))
+    .limit(REVIEW_PAGE_SIZE + 1);
+  const hasMore = rows.length > REVIEW_PAGE_SIZE;
+  const items = hasMore ? rows.slice(0, REVIEW_PAGE_SIZE) : rows;
+  return {
+    items,
+    hasMore,
+    nextCursor: hasMore ? String(items.at(-1)!.id) : null,
+  };
 }
 
 export async function POST() {

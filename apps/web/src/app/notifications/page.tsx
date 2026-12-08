@@ -40,6 +40,12 @@ export default function NotificationsPage() {
   const router = useRouter();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [needsReview, setNeedsReview] = useState<ReviewRequest[]>([]);
+  const [needsReviewCount, setNeedsReviewCount] = useState(0);
+  const [hasMoreReview, setHasMoreReview] = useState(false);
+  const [reviewNextCursor, setReviewNextCursor] = useState<string | null>(null);
+  const [loadingOlderReview, setLoadingOlderReview] = useState(false);
+  const [loadOlderReviewError, setLoadOlderReviewError] = useState<string | null>(null);
+  const [reviewPaginationAnnouncement, setReviewPaginationAnnouncement] = useState("");
   const [unread, setUnread] = useState(0);
   const [unreadActivity, setUnreadActivity] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -88,11 +94,18 @@ export default function NotificationsPage() {
         unread: number;
         unreadActivity?: number;
         needsReview?: ReviewRequest[];
+        needsReviewCount?: number;
+        needsReviewHasMore?: boolean;
+        needsReviewNextCursor?: string | null;
         hasMore?: boolean;
         nextCursor?: string | null;
       };
       setNotifications(data.notifications);
       setNeedsReview(data.needsReview ?? []);
+      setNeedsReviewCount(data.needsReviewCount ?? data.needsReview?.length ?? 0);
+      setHasMoreReview(Boolean(data.needsReviewHasMore));
+      setReviewNextCursor(data.needsReviewNextCursor ?? null);
+      setLoadOlderReviewError(null);
       setUnread(data.unread);
       setUnreadActivity(data.unreadActivity ?? data.unread);
       setHasMore(Boolean(data.hasMore));
@@ -121,7 +134,7 @@ export default function NotificationsPage() {
         notifications: Notification[];
         unread: number;
         unreadActivity?: number;
-        needsReview?: ReviewRequest[];
+        needsReviewCount?: number;
         hasMore?: boolean;
         nextCursor?: string | null;
       };
@@ -129,7 +142,7 @@ export default function NotificationsPage() {
         const seen = new Set(current.map((notification) => notification.id));
         return [...current, ...data.notifications.filter((notification) => !seen.has(notification.id))];
       });
-      setNeedsReview(data.needsReview ?? []);
+      setNeedsReviewCount(data.needsReviewCount ?? needsReviewCount);
       setUnread(data.unread);
       setUnreadActivity(data.unreadActivity ?? data.unread);
       setHasMore(Boolean(data.hasMore));
@@ -139,6 +152,43 @@ export default function NotificationsPage() {
       setLoadOlderError(error instanceof Error ? error.message : "Could not load older notifications. Try again.");
     } finally {
       setLoadingOlder(false);
+    }
+  }
+
+  async function loadOlderReviewRequests() {
+    if (!reviewNextCursor || loadingOlderReview) return;
+    setLoadingOlderReview(true);
+    setLoadOlderReviewError(null);
+    try {
+      const res = await fetch(`/api/notifications?reviewBefore=${encodeURIComponent(reviewNextCursor)}`);
+      if (res.status === 401) {
+        setAuthRequired(true);
+        return;
+      }
+      if (!res.ok) throw new Error(`Could not load older review requests (${res.status}).`);
+      const data = (await res.json()) as {
+        needsReview?: ReviewRequest[];
+        needsReviewCount?: number;
+        needsReviewHasMore?: boolean;
+        needsReviewNextCursor?: string | null;
+        unread?: number;
+      };
+      const olderRequests = data.needsReview ?? [];
+      const existing = new Set(needsReview.map((request) => `${request.repo}#${request.number}`));
+      const addedCount = olderRequests.filter((request) => !existing.has(`${request.repo}#${request.number}`)).length;
+      setNeedsReview((current) => {
+        const seen = new Set(current.map((request) => `${request.repo}#${request.number}`));
+        return [...current, ...olderRequests.filter((request) => !seen.has(`${request.repo}#${request.number}`))];
+      });
+      setNeedsReviewCount(data.needsReviewCount ?? needsReviewCount);
+      setHasMoreReview(Boolean(data.needsReviewHasMore));
+      setReviewNextCursor(data.needsReviewNextCursor ?? null);
+      setUnread(data.unread ?? unread);
+      setReviewPaginationAnnouncement(`Loaded ${addedCount} older review request${addedCount === 1 ? "" : "s"}.`);
+    } catch (error) {
+      setLoadOlderReviewError(error instanceof Error ? error.message : "Could not load older review requests. Try again.");
+    } finally {
+      setLoadingOlderReview(false);
     }
   }
 
@@ -153,7 +203,7 @@ export default function NotificationsPage() {
         return;
       }
       if (!res.ok) throw new Error(data.error ?? `Could not mark notifications as read (${res.status}).`);
-      setUnread(data.unread ?? needsReview.length);
+      setUnread(data.unread ?? needsReviewCount);
       setUnreadActivity(0);
       setNotifications((previous) => previous.map((notification) => ({ ...notification, unread: false })));
       router.refresh();
@@ -176,6 +226,9 @@ export default function NotificationsPage() {
   const visibleNotifications = filter === "unread"
     ? notifications.filter((notification) => notification.unread)
     : notifications;
+  const reviewSummary = needsReview.length < needsReviewCount
+    ? `Showing ${needsReview.length} of ${needsReviewCount} pull requests waiting for you`
+    : `${needsReviewCount} pull request${needsReviewCount === 1 ? "" : "s"} waiting for you`;
 
   return (
     <div className="inbox-page">
@@ -194,13 +247,13 @@ export default function NotificationsPage() {
         </div>
       </header>
 
-      {needsReview.length > 0 && (
+      {(needsReview.length > 0 || needsReviewCount > 0) && (
         <section className="inbox-review card" aria-labelledby="needs-review-heading">
           <div className="inbox-section-heading">
             <span className="inbox-section-icon"><ShieldCheck size={16} aria-hidden="true" /></span>
             <span>
               <h2 id="needs-review-heading">Needs your review</h2>
-              <p>{needsReview.length} pull request{needsReview.length === 1 ? "" : "s"} waiting for you</p>
+              <p>{reviewSummary}</p>
             </span>
           </div>
           {needsReview.map((request) => (
@@ -216,6 +269,14 @@ export default function NotificationsPage() {
               <ArrowRight size={15} aria-hidden="true" />
             </Link>
           ))}
+          {hasMoreReview && (
+            <div className="inbox-pagination inbox-review-pagination">
+              {loadOlderReviewError && <p role="alert">{loadOlderReviewError}</p>}
+              <button className="btn" disabled={loadingOlderReview} onClick={() => void loadOlderReviewRequests()}>
+                {loadingOlderReview ? "Loading review requests…" : loadOlderReviewError ? "Retry loading review requests" : "Load more review requests"}
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -267,7 +328,7 @@ export default function NotificationsPage() {
         {loaded && !authRequired && !loadError && visibleNotifications.length === 0 && (
           <div className="inbox-empty">
             <span className="inbox-empty-icon"><CheckCheck size={20} aria-hidden="true" /></span>
-            <h2>{filter === "unread" ? unreadActivity > 0 && hasMore ? "No unread notifications in loaded activity" : "No unread notifications" : notifications.length === 0 && needsReview.length === 0 ? "All caught up" : "No recent notifications"}</h2>
+            <h2>{filter === "unread" ? unreadActivity > 0 && hasMore ? "No unread notifications in loaded activity" : "No unread notifications" : notifications.length === 0 && needsReviewCount === 0 ? "All caught up" : "No recent notifications"}</h2>
             <p>{filter === "unread"
               ? unreadActivity > 0 && hasMore ? "Load older notifications to check for unread activity. Review requests stay listed above until they’re handled." : "You’ve read all activity. Review requests stay listed above until they’re handled."
               : "Activity from your organizations will appear here."}</p>
@@ -299,6 +360,7 @@ export default function NotificationsPage() {
         )}
       </div>
       {paginationAnnouncement && <p className="sr-only" role="status" aria-live="polite">{paginationAnnouncement}</p>}
+      {reviewPaginationAnnouncement && <p className="sr-only" role="status" aria-live="polite">{reviewPaginationAnnouncement}</p>}
     </div>
   );
 }
