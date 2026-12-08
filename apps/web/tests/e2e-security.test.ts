@@ -120,7 +120,7 @@ describe("authorization perimeter", () => {
   it("anonymous cannot view a private repo page", async () => {
     const res = await fetch(`${BASE}/secorg/secret`);
     const text = await res.text();
-    expect(text).toContain("Repository not found"); // gated, no repo content leaked
+    expect(text).toContain('name="next-error" content="not-found"'); // gated, no repo content leaked
     expect(text).not.toMatch(/file tree|branch switcher/i);
   });
 
@@ -139,7 +139,7 @@ describe("authorization perimeter", () => {
   it("non-member (logged in) cannot view a private repo page", async () => {
     const res = await jarFetch(mallory)("/secorg/secret");
     const text = await res.text();
-    expect(text).toContain("Repository not found");
+    expect(text).toContain('name="next-error" content="not-found"');
   });
 
   it("org owner can view the private repo page", async () => {
@@ -616,7 +616,7 @@ describe("org member management", () => {
 
     const page = await jarFetch(eve)("/secorg/secret");
     const text = await page.text();
-    expect(text).toContain("Repository not found"); // access revoked
+    expect(text).toContain('name="next-error" content="not-found"'); // access revoked
   });
 });
 describe("repo deletion", () => {
@@ -661,6 +661,6 @@ describe("repo deletion", () => {
 
     const page = await fetch(`${BASE}/secorg/doomed`);
     const text = await page.text();
-    expect(text).toContain("Repository not found");
+    expect(text).toContain('name="next-error" content="not-found"');
   });
 });
