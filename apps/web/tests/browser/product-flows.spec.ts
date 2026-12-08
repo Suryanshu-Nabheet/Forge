@@ -2621,6 +2621,10 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".workspace-repository")).toHaveCount(1);
     await expect(page.getByRole("searchbox", { name: "Search repositories" })).toHaveValue("search-fixture");
     await page.getByRole("link", { name: "Newer repositories" }).click();
+    await expect.poll(() => {
+      const url = new URL(page.url());
+      return `${url.searchParams.get("direction")}:${url.searchParams.get("q")}`;
+    }).toBe("newer:search-fixture");
     await expect(page.locator(".workspace-repository")).toHaveCount(30);
 
     await repositorySearch.fill("no-such-repository");

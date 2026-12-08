@@ -12,6 +12,8 @@ import { encodeRepoCursor, parseRepoCursor } from "@/server/repo-cursor";
 
 export const dynamic = "force-dynamic";
 
+type DashboardParams = { cursor?: string; direction?: string; q?: string };
+
 const PAGE_SIZE = 30;
 
 function pageHref(cursor: Parameters<typeof encodeRepoCursor>[0], direction: "older" | "newer", query: string): string {
@@ -20,10 +22,7 @@ function pageHref(cursor: Parameters<typeof encodeRepoCursor>[0], direction: "ol
   return `/?${params.toString()}`;
 }
 
-async function DashboardContent({ searchParams }: {
-  searchParams: Promise<{ cursor?: string; direction?: string; q?: string }>;
-}) {
-  const params = await searchParams;
+async function DashboardContent({ params }: { params: DashboardParams }) {
   const user = await currentUser();
   const cursor = parseRepoCursor(params.cursor);
   const direction = cursor && params.direction === "newer" ? "newer" : "older";
@@ -165,12 +164,14 @@ async function DashboardContent({ searchParams }: {
   );
 }
 
-export default function Dashboard({ searchParams }: {
-  searchParams: Promise<{ cursor?: string; direction?: string; q?: string }>;
+export default async function Dashboard({ searchParams }: {
+  searchParams: Promise<DashboardParams>;
 }) {
+  const params = await searchParams;
+  const boundaryKey = JSON.stringify([params.cursor ?? "", params.direction ?? "", params.q ?? ""]);
   return (
-    <Suspense fallback={<WorkspaceLoading />}>
-      <DashboardContent searchParams={searchParams} />
+    <Suspense key={boundaryKey} fallback={<WorkspaceLoading />}>
+      <DashboardContent params={params} />
     </Suspense>
   );
 }
