@@ -2815,6 +2815,8 @@ test.describe("Forge browser product flows", () => {
       const width = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
       expect(width.document, `${route} overflow at ${width.viewport}px`).toBeLessThanOrEqual(width.viewport + 1);
     }
+  });
+
   test("announces loading while keyboard navigation changes workspace routes", async ({ page }) => {
     interface NavigationGate {
       matcher: (url: URL) => boolean;
@@ -2907,8 +2909,6 @@ test.describe("Forge browser product flows", () => {
         await page.unroute(gate.matcher, gate.handler);
       }
     }
-  });
-
   });
 });
 
