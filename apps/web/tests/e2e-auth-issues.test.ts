@@ -354,6 +354,53 @@ describe("repository + intent + PR lifecycle", () => {
     const intent = (await intentRes.json()) as { number: number };
     expect(intent.number).toBe(1);
 
+    // A pair of simultaneous requests must create one plan job and charge
+    // the user's daily AI allowance only once. Hold the first insert briefly
+    // so the second request reaches the issue-row lock before it is released.
+    const planEndpoint = "/api/zoecorp/widgets/issues/1/plan";
+    const currentPlanUsage = async () => {
+      const rows = await sql(
+        `SELECT COALESCE(sum(request_count), 0)::int AS count
+         FROM ai_usage_daily
+         WHERE user_id = (SELECT id FROM users WHERE handle = 'zoe')
+           AND usage_date = (now() AT TIME ZONE 'UTC')::date`,
+      );
+      return Number(rows[0]?.count ?? 0);
+    };
+    const usageBeforePlan = await currentPlanUsage();
+    await sql("DROP TRIGGER IF EXISTS delay_intent_plan_enqueue_for_race ON job_queue");
+    await sql("DROP FUNCTION IF EXISTS delay_intent_plan_enqueue_for_race()");
+    await sql(`CREATE FUNCTION delay_intent_plan_enqueue_for_race() RETURNS trigger LANGUAGE plpgsql AS $
+      BEGIN
+        IF NEW.queue = 'intent_plan' THEN
+          PERFORM pg_sleep(0.5);
+        END IF;
+        RETURN NEW;
+      END;
+    $`);
+    await sql("CREATE TRIGGER delay_intent_plan_enqueue_for_race BEFORE INSERT ON job_queue FOR EACH ROW EXECUTE FUNCTION delay_intent_plan_enqueue_for_race()");
+    try {
+      const planResponses = await Promise.all([
+        f()(planEndpoint, { method: "POST" }),
+        f()(planEndpoint, { method: "POST" }),
+      ]);
+      expect(planResponses.map((response) => response.status).sort()).toEqual([200, 409]);
+      const planBodies = await Promise.all(planResponses.map((response) => response.json())) as Array<{ queued?: boolean; error?: string }>;
+      expect(planBodies.filter((body) => body.queued === true)).toHaveLength(1);
+      expect(planBodies.filter((body) => body.error === "a plan is already being drafted; wait for it to finish before retrying")).toHaveLength(1);
+      const planJobs = await sql(
+        "SELECT count(*)::int AS count FROM job_queue WHERE queue = 'intent_plan' AND payload->>'intentId' = $1",
+        [String(intent.number)],
+      );
+      expect(planJobs[0]?.count).toBe(1);
+      expect(await currentPlanUsage()).toBe(usageBeforePlan + 1);
+    } finally {
+      await sql("DROP TRIGGER IF EXISTS delay_intent_plan_enqueue_for_race ON job_queue");
+      await sql("DROP FUNCTION IF EXISTS delay_intent_plan_enqueue_for_race()");
+    }
+
+    // push i1-ship branch with a change
+
     // push i1-ship branch with a change
     const { mkdtemp, writeFile } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
