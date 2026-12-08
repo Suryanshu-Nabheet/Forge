@@ -2,10 +2,10 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0d1117;
+  --bg: #000000;
   --bg-raised: #161b22;
   --bg-hover: #21262d;
-  --bg-subtle: #010409;
+  --bg-subtle: #000000;
   --border: #30363d;
   --border-strong: #3d444d;
   --text: #e6edf3;

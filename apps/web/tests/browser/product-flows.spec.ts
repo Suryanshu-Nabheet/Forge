@@ -2493,11 +2493,28 @@ test.describe("Forge browser product flows", () => {
     expect(accountWidth.document, `account settings overflow at ${accountWidth.viewport}px`).toBeLessThanOrEqual(accountWidth.viewport + 1);
 
     const logoMark = page.locator(".forge-mark").first();
-    const darkLogoColor = await logoMark.evaluate((element) => getComputedStyle(element).color);
+    const darkThemeColors = await page.evaluate(() => {
+      const mark = document.querySelector(".forge-mark rect");
+      return {
+        background: getComputedStyle(document.body).backgroundColor,
+        foreground: getComputedStyle(document.body).color,
+        mark: mark ? getComputedStyle(mark).fill : "",
+      };
+    });
     await page.getByRole("button", { name: "Switch to light theme" }).click();
     await expect(page.locator("html")).toHaveClass(/light/);
-    const lightLogoColor = await logoMark.evaluate((element) => getComputedStyle(element).color);
-    expect(lightLogoColor).not.toBe(darkLogoColor);
+    const lightThemeColors = await page.evaluate(() => {
+      const mark = document.querySelector(".forge-mark rect");
+      return {
+        background: getComputedStyle(document.body).backgroundColor,
+        foreground: getComputedStyle(document.body).color,
+        mark: mark ? getComputedStyle(mark).fill : "",
+      };
+    });
+    expect(darkThemeColors.background).toBe("rgb(0, 0, 0)");
+    expect(lightThemeColors.background).toBe("rgb(255, 255, 255)");
+    expect(lightThemeColors.foreground).not.toBe(darkThemeColors.foreground);
+    expect(lightThemeColors.mark).not.toBe(darkThemeColors.mark);
     await page.reload();
     await expect(page.locator("html")).toHaveClass(/light/);
     await expect(page.getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
