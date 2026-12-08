@@ -344,6 +344,10 @@ describe("production recovery paths", () => {
       ]);
     } finally {
       await stopWorker(worker);
+      const fixtureJobIds = [terminal.rows[0]!.id, active.rows[0]!.id, queued.rows[0]!.id];
+      await workerDb.query("DELETE FROM embedding_index_staging WHERE job_id = ANY($1::int[])", [fixtureJobIds]);
+      await workerDb.query("DELETE FROM job_runs WHERE job_queue_id = ANY($1::int[])", [fixtureJobIds]);
+      await workerDb.query("DELETE FROM job_queue WHERE id = ANY($1::int[])", [fixtureJobIds]);
     }
   }, 45_000);
 
@@ -517,13 +521,13 @@ describe("production recovery paths", () => {
       expectedError: string;
     }> = [
       {
-        name: "file-count",
+        name: "files",
         additionalFiles: { "000-binary.bin": "counted even though it is not indexable" },
         environment: { FORGE_SEMANTIC_INDEX_MAX_FILES: "1" },
         expectedError: "file budget exceeded",
       },
       {
-        name: "chunk-count",
+        name: "chunks",
         additionalFiles: { "README.md": "# First\nOne chunk\n# Second\nAnother chunk\n" },
         environment: { FORGE_SEMANTIC_INDEX_MAX_CHUNKS: "1" },
         expectedError: "chunk budget exceeded",
@@ -622,7 +626,7 @@ describe("production recovery paths", () => {
       FORGE_EMBEDDINGS_DIM: "2",
       FORGE_SEMANTIC_INDEX_CONCURRENCY: "2",
     });
-    const indexIds = indexes.rows.map((row) => row.id);
+    const indexIds = indexes.map((row) => row.id);
     const qaId = qa.rows[0]!.id;
     try {
       await waitForOutput(worker, "[worker:");
