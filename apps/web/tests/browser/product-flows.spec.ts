@@ -1473,6 +1473,38 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".pull-list-empty")).toContainText("No pull requests match these filters");
     await page.getByRole("link", { name: "Clear pull request filters" }).click();
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
+    const prDetailPath = `/${org}/${repo}/pulls/1`;
+    const validPrRscResponse = page.waitForResponse((response) => {
+      const responseUrl = new URL(response.url());
+      return responseUrl.pathname === prDetailPath && responseUrl.searchParams.has("_rsc");
+    });
+    let validRscFallbackNavigations = 0;
+    const trackValidRscFallback = (request: import("@playwright/test").Request) => {
+      if (request.isNavigationRequest() && request.resourceType() === "document") validRscFallbackNavigations++;
+    };
+    page.on("request", trackValidRscFallback);
+    await page.evaluate((targetPath) => {
+      const originalPushState = window.history.pushState.bind(window.history);
+      window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
+        if (url && new URL(String(url), window.location.href).pathname === targetPath) {
+          document.documentElement.dataset.forgePrUrlCommitBlocked = "true";
+          return;
+        }
+        originalPushState(state, title, url);
+      }) as History["pushState"];
+    }, prDetailPath);
+    await page.locator(".pull-list-row").click();
+    const validRsc = await validPrRscResponse;
+    expect(validRsc.status()).toBe(200);
+    expect(validRsc.headers()["content-type"]).toContain("text/x-component");
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgePrUrlCommitBlocked)).toBe("true");
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`), { timeout: 8_000 });
+    await expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible();
+    expect(validRscFallbackNavigations).toBe(1);
+    page.off("request", trackValidRscFallback);
+    await page.goto(`/${org}/${repo}/pulls`);
+    await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
     let interruptedPrRoute = false;
     const interruptPrRoute = async (route: Route) => {
       const requestUrl = new URL(route.request().url());

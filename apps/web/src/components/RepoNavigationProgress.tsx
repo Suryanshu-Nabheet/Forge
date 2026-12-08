@@ -13,6 +13,7 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
   const pendingRef = useRef(false);
   const timeoutRef = useRef<number | null>(null);
   const routeRecoveryRef = useRef<number | null>(null);
+  const routeRecoveryTargetRef = useRef<string | null>(null);
   const historyRecoveryRef = useRef<number | null>(null);
   const renderedContentRef = useRef<string | null>(null);
 
@@ -35,7 +36,12 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
     if (previousRoute.current === routeKey) return;
     previousRoute.current = routeKey;
     const current = new URL(window.location.href);
+    const currentRoute = `${current.pathname}?${new URLSearchParams(current.search).toString()}`;
     const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
+    // Next can update its route context before the address bar commits. Keep
+    // the bounded document fallback active until both report the destination.
+    if (routeRecoveryRef.current !== null
+      && (currentRoute !== routeKey || currentRoute !== routeRecoveryTargetRef.current)) return;
     if (current.pathname === repoPath) {
       const expectedBranch = current.searchParams.get("ref") ?? defaultBranch;
       const expectedPath = current.searchParams.get("path") ?? "";
@@ -43,9 +49,11 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
         start();
         return;
       }
-    } else if (routeRecoveryRef.current !== null) {
+    }
+    if (routeRecoveryRef.current !== null) {
       window.clearTimeout(routeRecoveryRef.current);
       routeRecoveryRef.current = null;
+      routeRecoveryTargetRef.current = null;
     }
     if (historyRecoveryRef.current !== null) window.clearTimeout(historyRecoveryRef.current);
     historyRecoveryRef.current = null;
@@ -60,15 +68,20 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       const expectedPath = destination.searchParams.get("path") ?? "";
       const expectedContent = `${expectedBranch}\0${expectedPath}`;
       if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
+      routeRecoveryTargetRef.current = destinationRoute;
       routeRecoveryRef.current = window.setTimeout(() => {
         const current = new URL(window.location.href);
         const currentRoute = `${current.pathname}?${new URLSearchParams(current.search).toString()}`;
         const fileRouteDidNotRender = destination.pathname === `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`
           && renderedContentRef.current !== expectedContent;
-        if (currentRoute !== destinationRoute || fileRouteDidNotRender) {
-          window.location.assign(destination.toString());
-        }
+        const shouldFallbackToDocument = currentRoute !== destinationRoute || fileRouteDidNotRender;
         routeRecoveryRef.current = null;
+        routeRecoveryTargetRef.current = null;
+        if (shouldFallbackToDocument) {
+          window.location.assign(destination.toString());
+        } else {
+          hide();
+        }
       }, 2_000);
     };
 
@@ -112,6 +125,7 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       if (renderedContentRef.current === `${branch}\0${path}`) {
         if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
         routeRecoveryRef.current = null;
+        routeRecoveryTargetRef.current = null;
         if (historyRecoveryRef.current !== null) window.clearTimeout(historyRecoveryRef.current);
         historyRecoveryRef.current = null;
         hide();
@@ -120,6 +134,7 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
     const onHistoryNavigation = () => {
       if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
       routeRecoveryRef.current = null;
+      routeRecoveryTargetRef.current = null;
       const destination = new URL(window.location.href);
       const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
       if (destination.pathname !== repoPath) return;
@@ -162,6 +177,7 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       if (historyRecoveryRef.current !== null) window.clearTimeout(historyRecoveryRef.current);
       timeoutRef.current = null;
       routeRecoveryRef.current = null;
+      routeRecoveryTargetRef.current = null;
       historyRecoveryRef.current = null;
     };
   }, [defaultBranch, hide, org, repo, router, start]);
