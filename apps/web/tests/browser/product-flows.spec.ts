@@ -916,14 +916,25 @@ test.describe("Forge browser product flows", () => {
     });
     expect(externalIssueUpdate.ok()).toBe(true);
     expect(await externalIssueUpdate.json()).toMatchObject({ ok: true });
+    const issueStatusApiEndpoint = `**/api/${org}/${repo}/issues/1`;
+    let interruptedIssueStatusRefresh = false;
+    const interruptIssueStatusRefreshOnce = async (route: Route) => {
+      if (route.request().method() === "GET" && !interruptedIssueStatusRefresh) {
+        interruptedIssueStatusRefresh = true;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route(issueStatusApiEndpoint, interruptIssueStatusRefreshOnce);
     const issueStatusRefresh = page.waitForResponse((response) =>
       response.request().method() === "GET" && new URL(response.url()).pathname === `/api/${org}/${repo}/issues/1`,
-      { timeout: 5_000 },
+      { timeout: 12_000 },
     ).catch(() => null);
     const issueStatusDocumentRefresh = page.waitForRequest((request) =>
       request.isNavigationRequest() && request.resourceType() === "document"
       && new URL(request.url()).pathname === `/${org}/${repo}/issues/1`,
-      { timeout: 5_000 },
+      { timeout: 12_000 },
     ).catch(() => null);
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
@@ -942,6 +953,8 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
     await expect(repoNavigation.getByRole("link", { name: "Issues 1 open", exact: true })).toBeVisible();
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open issue count is now 1.");
+    expect(interruptedIssueStatusRefresh).toBe(true);
+    await page.unroute(issueStatusApiEndpoint, interruptIssueStatusRefreshOnce);
 
     let planPollingStarted = false;
     let planStatusChecks = 0;

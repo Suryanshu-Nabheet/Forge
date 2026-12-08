@@ -26,6 +26,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     let refreshTimer: number | null = null;
     let refreshInFlight = false;
     let refreshPending = false;
+    let refreshAbort: AbortController | null = null;
     const onStatusChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; number?: number; status?: string }>).detail;
       if (detail?.org !== org || detail.repo !== repo || detail.number !== number || !detail.status) return;
@@ -51,8 +52,11 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
       }
       lastRefresh = now;
       refreshInFlight = true;
+      const controller = new AbortController();
+      refreshAbort = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 3_000);
       try {
-        const response = await fetch(`/api/${org}/${repo}/issues/${number}`, { cache: "no-store" });
+        const response = await fetch(`/api/${org}/${repo}/issues/${number}`, { cache: "no-store", signal: controller.signal });
         const data = await response.json().catch(() => ({})) as { status?: string; updatedAt?: string };
         if (!active || !response.ok || typeof data.status !== "string" || typeof data.updatedAt !== "string" || !Number.isFinite(Date.parse(data.updatedAt))) return;
         setRemoteStatus({ status: data.status, updatedAt: data.updatedAt });
@@ -69,8 +73,11 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
           }));
         }
       } catch {
-        // Keep the last known status and try again on the next visibility change.
+        // Keep the last known status and retry a queued refresh or the next
+        // visibility change; a stalled request must not block status updates.
       } finally {
+        window.clearTimeout(timeout);
+        if (refreshAbort === controller) refreshAbort = null;
         refreshInFlight = false;
         if (active && refreshPending) {
           refreshPending = false;
@@ -86,6 +93,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     return () => {
       active = false;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshAbort?.abort();
       window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
       window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);

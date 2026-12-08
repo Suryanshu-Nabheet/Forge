@@ -26,7 +26,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [x] Reconcile optimistic issue and pull-request status after refresh errors or external updates.
-- [x] Refresh issue status and sidebar controls from the read-authorized issue API when a repository tab regains focus; cover external updates after an aborted RSC refresh.
+- [ ] Refresh issue status and sidebar controls from the read-authorized issue API when a repository tab regains focus; keep a stalled refresh from blocking the queued retry.
 - [x] Keep client route transitions intact while carrying new pull-request counts into the destination and announcing them accessibly.
 - [x] Cover focus restoration and Escape behavior when file-finder navigation succeeds or fails.
 - [x] Add repository and workflow error boundaries with accessible retry controls and browser coverage.
