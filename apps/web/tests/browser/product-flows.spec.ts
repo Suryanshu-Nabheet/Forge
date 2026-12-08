@@ -1559,8 +1559,11 @@ test.describe("Forge browser product flows", () => {
       if (request.isNavigationRequest() && request.resourceType() === "document") validRscFallbackNavigations++;
     };
     const urlCommitBlockedMarker = "forge-pr-url-commit-blocked";
+    const urlCommitBlockDisabledKey = `${urlCommitBlockedMarker}:disabled`;
     page.on("request", trackValidRscFallback);
-    await page.evaluate(({ targetPath, marker }) => {
+    // Next captures the History methods during boot, so arm the blocker before reloading.
+    await page.addInitScript(({ targetPath, sourcePath, marker, disabledKey }) => {
+      if (window.location.pathname !== sourcePath || window.sessionStorage.getItem(disabledKey) === "true") return;
       const originalPushState = window.history.pushState.bind(window.history);
       const originalReplaceState = window.history.replaceState.bind(window.history);
       const commitUrl = (url?: string | URL | null) => {
@@ -1579,7 +1582,14 @@ test.describe("Forge browser product flows", () => {
         originalReplaceState(state, title, url);
       }) as History["replaceState"];
       window.sessionStorage.removeItem(marker);
-    }, { targetPath: prDetailPath, marker: urlCommitBlockedMarker });
+    }, {
+      targetPath: prDetailPath,
+      sourcePath: `/${org}/${repo}/pulls`,
+      marker: urlCommitBlockedMarker,
+      disabledKey: urlCommitBlockDisabledKey,
+    });
+    await page.goto(`/${org}/${repo}/pulls`);
+    await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
     await page.locator(".pull-list-row").click();
     const validRsc = await validPrRscResponse;
     expect(validRsc.status()).toBe(200);
@@ -1589,7 +1599,10 @@ test.describe("Forge browser product flows", () => {
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`), { timeout: 8_000 });
     await expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible();
     expect(validRscFallbackNavigations).toBe(1);
-    await page.evaluate((marker) => window.sessionStorage.removeItem(marker), urlCommitBlockedMarker);
+    await page.evaluate(({ marker, disabledKey }) => {
+      window.sessionStorage.removeItem(marker);
+      window.sessionStorage.setItem(disabledKey, "true");
+    }, { marker: urlCommitBlockedMarker, disabledKey: urlCommitBlockDisabledKey });
     page.off("request", trackValidRscFallback);
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
