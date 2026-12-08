@@ -129,10 +129,12 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Pin the sandbox builder's `node:22-alpine` image by digest and document its reviewed update procedure.
 - [ ] Pin PostgreSQL images in CI and Compose by reviewed digest and document the update procedure.
 - [x] Test provider failure after a committed staging batch preserves the prior public index and removes partial staged vectors.
-- [ ] Reconcile job-scoped staged vectors left behind when a worker is terminated and no retry runs.
-- [ ] Enforce a maximum embedding dimension and per-chunk byte limit before buffering provider vectors.
+- [x] Reconcile job-scoped staged vectors left behind when a worker is terminated and no retry runs.
+- [x] Enforce a maximum embedding dimension and per-chunk byte limit before buffering provider vectors.
 - [ ] Verify a branch-tip change during staged promotion rolls back the swap and cleans only the superseded job’s staging rows.
+- [x] Cap streamed embedding provider responses before JSON parsing; cancel oversized responses and cover the streaming limit.
 - [ ] Report bounded semantic-index batch progress without logging repository source text or embedding values.
+- [ ] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 
 ## Completed foundation (historical)
 

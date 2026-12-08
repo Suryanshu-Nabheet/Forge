@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel, aiProviderTimeoutMs, isAiProviderRateLimit, isAiProviderTimeout, isValidEmbeddedChunks, MAX_EMBED_DIM, MAX_EMBED_CHUNK_BYTES } from "@forge/ai";
+import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel, aiProviderTimeoutMs, isAiProviderRateLimit, isAiProviderTimeout, isValidEmbeddedChunks, MAX_EMBED_DIM, MAX_EMBED_CHUNK_BYTES, MAX_EMBED_RESPONSE_BYTES } from "@forge/ai";
 import type { CodeChunk } from "@forge/shared";
 
 const chunk: CodeChunk = {
@@ -61,6 +61,25 @@ describe("configured embedding provider", () => {
     vi.stubEnv("FORGE_EMBEDDINGS_DIM", "");
     await expect(embedQuery("question")).rejects.toThrow("maximum supported dimension");
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("cancels streamed provider responses that exceed the byte limit", async () => {
+    vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://embeddings.example.test/v1/embeddings");
+    let cancelled = false;
+    const responseBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(MAX_EMBED_RESPONSE_BYTES + 1));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(responseBody, {
+      headers: { "Content-Type": "application/json" },
+    })));
+
+    await expect(embedQuery("question")).rejects.toThrow("response exceeds");
+    expect(cancelled).toBe(true);
   });
 
   it("records a stable non-secret provider identity that changes with model or dimension", () => {

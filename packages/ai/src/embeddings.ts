@@ -8,6 +8,7 @@ import { aiProviderTimeoutMs } from "./config";
 export const EMBED_DIM = 256;
 export const MAX_EMBED_DIM = 4096;
 export const MAX_EMBED_CHUNK_BYTES = 64 * 1024;
+export const MAX_EMBED_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 export interface EmbeddedChunk extends CodeChunk {
   embedding: number[];
@@ -171,6 +172,56 @@ export async function embedQuery(text: string): Promise<number[]> {
  * FORGE_EMBEDDINGS_API_KEY (optional for self-hosted), FORGE_EMBEDDINGS_DIM
  * (optional; validates the output dimension).
  */
+type EmbeddingApiResponse = { data?: Array<{ embedding?: unknown; index?: unknown }> };
+
+async function readEmbeddingResponse(response: Response): Promise<EmbeddingApiResponse> {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (contentLength > MAX_EMBED_RESPONSE_BYTES) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`embeddings API response exceeds the ${MAX_EMBED_RESPONSE_BYTES}-byte limit`);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("embeddings API returned an empty response");
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_EMBED_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`embeddings API response exceeds the ${MAX_EMBED_RESPONSE_BYTES}-byte limit`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error("embeddings API returned malformed UTF-8");
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+    return parsed as EmbeddingApiResponse;
+  } catch {
+    throw new Error("embeddings API returned malformed JSON");
+  }
+}
+
 async function embedViaApi(inputs: string[]): Promise<number[][]> {
   const url = process.env.FORGE_EMBEDDINGS_URL!;
   const configuredDim = process.env.FORGE_EMBEDDINGS_DIM;
@@ -202,7 +253,7 @@ async function embedViaApi(inputs: string[]): Promise<number[][]> {
       signal: AbortSignal.timeout(aiProviderTimeoutMs()),
     });
     if (!res.ok) throw new Error(`embeddings API request failed with status ${res.status}`);
-    const data = (await res.json()) as { data?: Array<{ embedding?: unknown; index?: unknown }> };
+    const data = await readEmbeddingResponse(res);
     if (!Array.isArray(data.data) || data.data.length !== batch.length) {
       throw new Error("embeddings API returned a malformed payload");
     }
