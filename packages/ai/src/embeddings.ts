@@ -11,6 +11,47 @@ export interface EmbeddedChunk extends CodeChunk {
   embedding: number[];
 }
 
+/** Validate persisted chunks before passing database rows into ranking or AI code. */
+export function isValidEmbeddedChunks(
+  value: unknown,
+  expectedDimension: number | null,
+): value is EmbeddedChunk[] {
+  if (!Array.isArray(value)) return false;
+  if (expectedDimension !== null && (!Number.isSafeInteger(expectedDimension) || expectedDimension <= 0)) return false;
+  if (expectedDimension === null && value.length > 0) return false;
+
+  for (let index = 0; index < value.length; index++) {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) return false;
+    const chunk: unknown = value[index];
+    if (!chunk || typeof chunk !== "object" || Array.isArray(chunk)) return false;
+    const row = chunk as Record<string, unknown>;
+    if (typeof row.path !== "string" || !row.path.trim() ||
+        typeof row.branch !== "string" || !row.branch.trim() ||
+        !Number.isSafeInteger(row.lineStart) || (row.lineStart as number) < 1 ||
+        !Number.isSafeInteger(row.lineEnd) || (row.lineEnd as number) < (row.lineStart as number) ||
+        (row.symbol !== null && typeof row.symbol !== "string") ||
+        (row.kind !== "symbol" && row.kind !== "text") ||
+        typeof row.content !== "string" ||
+        !Array.isArray(row.embedding) || row.embedding.length === 0 ||
+        (expectedDimension !== null && row.embedding.length !== expectedDimension)) {
+      return false;
+    }
+
+    // Ranking uses dot products as cosine similarity, so stored vectors must
+    // remain normalized as well as finite and dimensionally consistent.
+    let squaredNorm = 0;
+    for (let vectorIndex = 0; vectorIndex < row.embedding.length; vectorIndex++) {
+      if (!Object.prototype.hasOwnProperty.call(row.embedding, vectorIndex)) return false;
+      const entry: unknown = row.embedding[vectorIndex];
+      if (typeof entry !== "number" || !Number.isFinite(entry)) return false;
+      squaredNorm += entry * entry;
+    }
+    const norm = Math.sqrt(squaredNorm);
+    if (!Number.isFinite(norm) || Math.abs(norm - 1) > 0.01) return false;
+  }
+  return true;
+}
+
 /** Stable, non-secret identifier for the active embedding provider/model. */
 export function embeddingProviderKey(): string {
   if (!process.env.FORGE_EMBEDDINGS_URL) return "local-hash-v1";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel, aiProviderTimeoutMs, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
+import { embedChunks, embedQuery, rankChunks, embeddingProviderKey, embeddingProviderModel, aiProviderTimeoutMs, isAiProviderRateLimit, isAiProviderTimeout, isValidEmbeddedChunks } from "@forge/ai";
 import type { CodeChunk } from "@forge/shared";
 
 const chunk: CodeChunk = {
@@ -18,6 +18,22 @@ afterEach(() => {
 });
 
 describe("configured embedding provider", () => {
+  it("validates persisted Q&A chunks before ranking", () => {
+    const valid = { ...chunk, embedding: [0.6, 0.8] };
+    expect(isValidEmbeddedChunks([valid], 2)).toBe(true);
+    expect(isValidEmbeddedChunks([valid], 3)).toBe(false);
+    expect(isValidEmbeddedChunks([{ ...valid, embedding: [Number.NaN, 1] }], 2)).toBe(false);
+    expect(isValidEmbeddedChunks([{ ...valid, embedding: [0, 0] }], 2)).toBe(false);
+    const sparseVector = [0.6, 0.8];
+    delete sparseVector[1];
+    expect(isValidEmbeddedChunks([{ ...valid, embedding: sparseVector }], 2)).toBe(false);
+    expect(isValidEmbeddedChunks(new Array(1), 2)).toBe(false);
+    expect(isValidEmbeddedChunks([{ ...valid, lineEnd: 0 }], 2)).toBe(false);
+    expect(isValidEmbeddedChunks([{ ...valid, kind: "unknown" }], 2)).toBe(false);
+    expect(isValidEmbeddedChunks([valid], null)).toBe(false);
+    expect(isValidEmbeddedChunks([], null)).toBe(true);
+  });
+
   it("records a stable non-secret provider identity that changes with model or dimension", () => {
     vi.stubEnv("FORGE_EMBEDDINGS_URL", "https://user:password@embeddings.example.test/v1?token=private");
     vi.stubEnv("FORGE_EMBEDDINGS_MODEL", "model-a");

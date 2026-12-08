@@ -1106,6 +1106,37 @@ describe("semantic index + Q&A", () => {
     const rebuiltStatus = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
     expect(((await rebuiltStatus.json()) as { status: string }).status).toBe("ready");
 
+    await db.query(`UPDATE embeddings SET embedding = array_fill('NaN'::real, ARRAY[256]) WHERE id = (
+      SELECT id FROM embeddings WHERE repo_id=(SELECT id FROM repositories WHERE name='fresh') AND branch='i1-health' LIMIT 1
+    )`);
+    const malformedAsk = await sfetch(`/api/acme2/fresh/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "where is health defined?", branch: "i1-health" }),
+    });
+    const malformedBody = (await malformedAsk.json()) as { error?: string; needsReindex?: boolean; status?: string };
+    expect(malformedAsk.status).toBe(409);
+    expect(malformedBody).toMatchObject({
+      error: "the semantic index contains invalid data; rebuild this branch's index",
+      needsReindex: true,
+      status: "stale",
+    });
+
+    const repairedIndex = await sfetch(`/api/acme2/fresh/index`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ branch: "i1-health" }),
+    });
+    expect(repairedIndex.status).toBe(202);
+    await waitForIndexReady("fresh", "i1-health");
+    const repairedAsk = await sfetch(`/api/acme2/fresh/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "where is health defined?", branch: "i1-health" }),
+    });
+    expect(repairedAsk.ok).toBe(true);
+    expect(((await repairedAsk.json()) as { citations: Array<{ path: string }> }).citations.length).toBeGreaterThan(0);
+
     const search = await serverFetch(`${BASE}/api/search`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

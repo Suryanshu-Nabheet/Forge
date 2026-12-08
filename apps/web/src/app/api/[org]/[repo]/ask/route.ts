@@ -4,9 +4,8 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db, embeddings, embeddingIndexes } from "@forge/db";
-import { aiMode, answerQuestion, embedQuery, embeddingProviderKey, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
+import { aiMode, answerQuestion, embedQuery, embeddingProviderKey, isAiProviderRateLimit, isAiProviderTimeout, isValidEmbeddedChunks } from "@forge/ai";
 import { repoGitDir, revParse } from "@forge/git";
-import type { EmbeddedChunk } from "@forge/ai";
 import { findVisibleRepo } from "@/server/authz";
 import { consumeAiUsage } from "@forge/db";
 import { aiProviderFailureResponse, aiUsageLimitResponse, estimateAiTokens } from "@/server/ai-usage";
@@ -50,9 +49,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     .from(embeddings)
     .where(and(eq(embeddings.repoId, r.repoId), eq(embeddings.branch, branch)));
   if ((profile.dimension === null && chunks.length > 0) ||
-      (profile.dimension !== null && chunks.some((chunk) => chunk.embedding.length !== profile.dimension))) {
+      (profile.dimension !== null && chunks.some((chunk) => !Array.isArray(chunk.embedding) || chunk.embedding.length !== profile.dimension))) {
     return NextResponse.json({
       error: "the semantic index has inconsistent vector dimensions",
+      status: "stale",
+      needsReindex: true,
+    }, { status: 409 });
+  }
+  if (!isValidEmbeddedChunks(chunks, profile.dimension)) {
+    return NextResponse.json({
+      error: "the semantic index contains invalid data; rebuild this branch's index",
       status: "stale",
       needsReindex: true,
     }, { status: 409 });
@@ -76,7 +82,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
         needsReindex: true,
       }, { status: 409 });
     }
-    const answer = await answerQuestion(question, chunks as unknown as EmbeddedChunk[], queryVector);
+    const answer = await answerQuestion(question, chunks, queryVector);
     return NextResponse.json(answer);
   } catch (error) {
     console.error("[ask] query embedding failed:", error);
