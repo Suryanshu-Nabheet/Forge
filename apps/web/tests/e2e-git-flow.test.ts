@@ -35,10 +35,57 @@ let cookie = "";
 
 /** Session-authenticated fetch. */
 async function sfetch(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(`${BASE}${path}`, {
+  return serverFetch(`${BASE}${path}`, {
     ...init,
     headers: { ...(init?.headers ?? {}), ...(cookie ? { cookie } : {}) },
   });
+}
+
+/** Use a one-shot socket so long-running Git subprocesses cannot leave API
+ * requests dependent on an idle keep-alive connection from an earlier test. */
+async function serverFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+  const url = new URL(input, BASE);
+  const headers = Object.fromEntries(new Headers(init?.headers).entries());
+  const body = init?.body;
+
+  try {
+    return await new Promise<Response>((resolve, reject) => {
+      const request = httpRequest(url, {
+        method: init?.method,
+        headers,
+        agent: false,
+        signal: init?.signal,
+      }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer | string) => chunks.push(Buffer.from(chunk)));
+        response.on("error", reject);
+        response.on("end", () => {
+          const responseHeaders = new Headers();
+          for (const [name, value] of Object.entries(response.headers)) {
+            if (value === undefined) continue;
+            for (const part of Array.isArray(value) ? value : [value]) responseHeaders.append(name, part);
+          }
+          const status = response.statusCode ?? 502;
+          const responseBody = status === 204 || status === 205 || status === 304 ? null : Buffer.concat(chunks);
+          resolve(new Response(responseBody, { status, headers: responseHeaders }));
+        });
+      });
+      request.on("error", reject);
+      if (typeof body === "string" || body instanceof Uint8Array) request.write(body);
+      else if (body !== undefined && body !== null) {
+        reject(new Error("Git-flow serverFetch only supports string and byte request bodies"));
+        request.destroy();
+        return;
+      }
+      request.end();
+    });
+  } catch (error) {
+    const log = await readFile("/tmp/forge-e2e-server.log", "utf8").catch(() => "");
+    const recentLog = log.slice(-4_000);
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    const serverState = server ? `pid=${server.pid}, exit=${server.exitCode}, signal=${server.signalCode}` : "not started";
+    throw new Error(`Git-flow HTTP request to ${url.pathname} failed (${detail}); server ${serverState}.${recentLog ? `\nRecent server log:\n${recentLog}` : ""}`);
+  }
 }
 const db = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
 
@@ -46,11 +93,9 @@ async function waitForServer(timeoutMs = 90_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`${BASE}/login`);
+      const res = await serverFetch(`${BASE}/login`);
       if (res.ok) {
-        // Drain the SSR response before returning so undici can safely reuse
-        // its connection after the test's long-running Git transfers.
-        await res.arrayBuffer();
+        // serverFetch consumes each response before resolving.
         return;
       }
       await res.body?.cancel();
@@ -260,7 +305,7 @@ describe("seed + users", () => {
     const r = await db.query(`SELECT count(*)::int AS n FROM users`);
     expect((r.rows[0] as { n: number }).n).toBe(0);
 
-    const reg = await fetch(`${BASE}/api/auth/register`, {
+    const reg = await serverFetch(`${BASE}/api/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: "ada@acme.dev", name: "Ada Lovelace", handle: "ada", password: "longpassword1" }),
@@ -319,7 +364,7 @@ describe("git over HTTP", () => {
   });
 
   it("negotiates protocol v2 for HTTP fetches", async () => {
-    const advertisement = await fetch(
+    const advertisement = await serverFetch(
       `${BASE}/git/acme2/fresh.git/info/refs?service=git-upload-pack`,
       { headers: { "Git-Protocol": "version=2" } },
     );
@@ -327,7 +372,7 @@ describe("git over HTTP", () => {
     expect(advertisement.headers.get("content-type")).toContain("git-upload-pack-advertisement");
     expect(await advertisement.text()).toContain("version 2");
 
-    const unsupportedAdvertisement = await fetch(
+    const unsupportedAdvertisement = await serverFetch(
       `${BASE}/git/acme2/fresh.git/info/refs?service=git-upload-pack`,
       { headers: { "Git-Protocol": "version=1" } },
     );
@@ -348,7 +393,7 @@ describe("git over HTTP", () => {
     expect(tokenResponse.ok).toBe(true);
     const { token } = (await tokenResponse.json()) as { token: string };
 
-    const pushAdvertisement = await fetch(
+    const pushAdvertisement = await serverFetch(
       `${BASE}/git/acme2/fresh.git/info/refs?service=git-receive-pack`,
       { headers: { Authorization: `Basic ${Buffer.from(`ada:${token}`).toString("base64")}` } },
     );
@@ -485,7 +530,7 @@ describe("git over HTTP", () => {
 
     // A historical successful build can still be displayed as a completed check.
     await db.query(`UPDATE previews SET status = 'running' WHERE id = $1`, [preview.id]);
-    const prPage = await fetch(`${BASE}/acme2/fresh/pulls/${pr.number}`);
+    const prPage = await serverFetch(`${BASE}/acme2/fresh/pulls/${pr.number}`);
     const prHtml = await prPage.text();
     expect(prHtml).toContain("heuristic mode");
     expect(prHtml).toContain("Build check");
@@ -529,7 +574,7 @@ describe("git over HTTP", () => {
     `);
     expect(hook.rows).toHaveLength(1);
 
-    const retry = await fetch(`${BASE}/internal/hooks/post-receive`, {
+    const retry = await serverFetch(`${BASE}/internal/hooks/post-receive`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
       body: JSON.stringify({
@@ -543,7 +588,7 @@ describe("git over HTTP", () => {
     expect(retry.status).toBe(200);
     expect(await waitForPushWebhookCount(hook.rows[0]!.id, 1)).toBe(1);
 
-    const duplicateRetry = await fetch(`${BASE}/internal/hooks/post-receive`, {
+    const duplicateRetry = await serverFetch(`${BASE}/internal/hooks/post-receive`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
       body: JSON.stringify({
@@ -631,7 +676,7 @@ describe("git over HTTP", () => {
     `);
     await db.query("CREATE TRIGGER fail_preview_enqueue BEFORE INSERT ON job_queue FOR EACH ROW EXECUTE FUNCTION fail_preview_enqueue()");
     try {
-      const failedCallback = await fetch(`${BASE}/internal/hooks/post-receive`, {
+      const failedCallback = await serverFetch(`${BASE}/internal/hooks/post-receive`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
         body: JSON.stringify({ org: "acme2", repo: "fresh", updates: [{ old: oldSha, new: newSha, ref: "refs/heads/i1-health" }] }),
@@ -655,7 +700,7 @@ describe("git over HTTP", () => {
     expect(prAfterFailure.rows).toEqual([{ head_sha: oldSha }]);
     expect(jobsAfterFailure.rows[0]?.count).toBe(0);
 
-    const replay = await fetch(`${BASE}/internal/hooks/post-receive`, {
+    const replay = await serverFetch(`${BASE}/internal/hooks/post-receive`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
       body: JSON.stringify({ org: "acme2", repo: "fresh", updates: [{ old: oldSha, new: newSha, ref: "refs/heads/i1-health" }] }),
@@ -754,7 +799,7 @@ describe("git over HTTP", () => {
       `SELECT queue, count(*)::int AS count FROM job_queue
        WHERE queue IN ('pr_review', 'preview_build', 'semantic_index') GROUP BY queue ORDER BY queue`,
     );
-    const staleCallback = await fetch(`${BASE}/internal/hooks/post-receive`, {
+    const staleCallback = await serverFetch(`${BASE}/internal/hooks/post-receive`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forge-Hook-Token": HOOK_TOKEN },
       body: JSON.stringify({
@@ -938,7 +983,7 @@ describe("merge", () => {
     expect(self.status).toBe(403);
 
     // A second user registers, is added to the org, and approves.
-    const reg = await fetch(`${BASE}/api/auth/register`, {
+    const reg = await serverFetch(`${BASE}/api/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: "grace@acme.dev", name: "Grace Hopper", handle: "grace", password: "longpassword1" }),
@@ -950,7 +995,7 @@ describe("merge", () => {
        WHERE o.slug='acme2' AND u.handle='grace'`,
     );
 
-    const approve = await fetch(`${BASE}/api/acme2/fresh/pulls/${num}/approvals`, {
+      const approve = await serverFetch(`${BASE}/api/acme2/fresh/pulls/${num}/approvals`, {
       method: "POST",
       headers: { "Content-Type": "application/json", cookie: graceCookie },
       body: JSON.stringify({ state: "approved" }),
@@ -983,7 +1028,7 @@ describe("semantic index + Q&A", () => {
     const emb = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM embeddings`);
     expect((emb.rows[0] as { n: number }).n).toBeGreaterThan(0);
 
-    const res = await fetch(`${BASE}/api/acme2/fresh/ask`, {
+    const res = await serverFetch(`${BASE}/api/acme2/fresh/ask`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question: "where is health defined?", branch: "i1-health" }),
@@ -1061,7 +1106,7 @@ describe("semantic index + Q&A", () => {
     const rebuiltStatus = await sfetch(`/api/acme2/fresh/index?branch=i1-health`);
     expect(((await rebuiltStatus.json()) as { status: string }).status).toBe("ready");
 
-    const search = await fetch(`${BASE}/api/search`, {
+    const search = await serverFetch(`${BASE}/api/search`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ q: "health" }),
