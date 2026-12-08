@@ -353,17 +353,21 @@ describe("repository + intent + PR lifecycle", () => {
     });
     const intent = (await intentRes.json()) as { number: number };
     expect(intent.number).toBe(1);
+    const planIntentId = Number((await sql("SELECT id FROM intents WHERE number = $1", [intent.number]))[0]?.id);
+    expect(Number.isSafeInteger(planIntentId) && planIntentId > 0).toBe(true);
 
     // A pair of simultaneous requests must create one plan job and charge
     // the user's daily AI allowance only once. Hold the first insert briefly
     // so the second request reaches the issue-row lock before it is released.
     const planEndpoint = "/api/zoecorp/widgets/issues/1/plan";
+    const usageDate = new Date().toISOString().slice(0, 10);
     const currentPlanUsage = async () => {
       const rows = await sql(
         `SELECT COALESCE(sum(request_count), 0)::int AS count
          FROM ai_usage_daily
          WHERE user_id = (SELECT id FROM users WHERE handle = 'zoe')
-           AND usage_date = (now() AT TIME ZONE 'UTC')::date`,
+           AND usage_date = $1::date`,
+        [usageDate],
       );
       return Number(rows[0]?.count ?? 0);
     };
@@ -383,7 +387,7 @@ describe("repository + intent + PR lifecycle", () => {
       expect(planBodies.filter((body) => body.error === "a plan is already being drafted; wait for it to finish before retrying")).toHaveLength(1);
       const planJobs = await sql(
         "SELECT count(*)::int AS count FROM job_queue WHERE queue = 'intent_plan' AND payload->>'intentId' = $1",
-        [String(intent.number)],
+        [String(planIntentId)],
       );
       expect(planJobs[0]?.count).toBe(1);
       expect(await currentPlanUsage()).toBe(usageBeforePlan + 1);

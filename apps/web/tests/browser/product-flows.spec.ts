@@ -934,7 +934,11 @@ test.describe("Forge browser product flows", () => {
     await page.route((url) => url.pathname === issueStatusApiPath && !url.searchParams.has("planStatus"), issueStatusRoute);
     try {
       expect(await page.evaluate(() => document.visibilityState)).toBe("visible");
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForTimeout(125);
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
       await expect.poll(() => ({ requests: issueStatusRequests.length, intercepted: issueStatusRefreshes }))
         .toEqual({ requests: 1, intercepted: 1 });
 
@@ -943,7 +947,10 @@ test.describe("Forge browser product flows", () => {
       });
       expect(externalIssueReopen.ok()).toBe(true);
       await page.waitForTimeout(125);
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
       const releaseStaleResponse = () => releaseStaleIssueStatusResponse();
       releaseStaleResponse();
       await expect.poll(() => issueStatusRefreshes).toBeGreaterThanOrEqual(2);
