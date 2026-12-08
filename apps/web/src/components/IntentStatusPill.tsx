@@ -26,7 +26,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     let active = true;
     let refreshInFlight = false;
     let refreshPending = false;
-    let lastRefreshSignalAt = 0;
+    let refreshSignalTimer: number | undefined;
     let refreshAbort: AbortController | null = null;
     const onStatusChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ org?: string; repo?: string; number?: number; status?: string }>).detail;
@@ -80,16 +80,18 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     };
     const queueRefresh = () => {
       if (document.visibilityState !== "visible") return;
-      const now = Date.now();
-      // Browsers commonly emit focus and visibilitychange together for one
-      // tab return. Treat that pair as one refresh signal.
-      if (now - lastRefreshSignalAt < 100) return;
-      lastRefreshSignalAt = now;
-      void refreshStatus();
+      if (refreshSignalTimer !== undefined) window.clearTimeout(refreshSignalTimer);
+      // Debounce paired focus and visibility signals without dropping a real
+      // refresh when the browser delivers them close together.
+      refreshSignalTimer = window.setTimeout(() => {
+        refreshSignalTimer = undefined;
+        if (document.visibilityState === "visible") void refreshStatus();
+      }, 75);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") {
-        lastRefreshSignalAt = 0;
+        if (refreshSignalTimer !== undefined) window.clearTimeout(refreshSignalTimer);
+        refreshSignalTimer = undefined;
         return;
       }
       queueRefresh();
@@ -100,6 +102,7 @@ export function IntentStatusPill({ org, repo, number, status, statusVersion }: {
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
+      if (refreshSignalTimer !== undefined) window.clearTimeout(refreshSignalTimer);
       refreshAbort?.abort();
       window.removeEventListener("forge:repo-issue-status-changed", onStatusChanged);
       window.removeEventListener("focus", onWindowFocus);
