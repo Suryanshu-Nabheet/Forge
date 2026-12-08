@@ -1767,6 +1767,8 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("status").filter({ hasText: "Inline comment posted." })).toBeAttached();
     expect(inlineCommentAttempts).toBe(2);
     await page.unroute(commentEndpoint);
+    await page.reload();
+    await expect(page.getByText("Inline comment preserved for retry.", { exact: true })).toBeVisible();
 
     const threadEndpoint = `**/api/${org}/${repo}/pulls/1/threads`;
     let threadResolutionAttempts = 0;
@@ -1778,6 +1780,7 @@ test.describe("Forge browser product flows", () => {
       }
     });
     const resolveThreadButton = page.getByRole("button", { name: "Resolve", exact: true }).first();
+    await expect(resolveThreadButton).toBeVisible({ timeout: 5_000 });
     await resolveThreadButton.click();
     await expect(page.getByRole("alert").filter({ hasText: "thread service temporarily unavailable" })).toHaveText("thread service temporarily unavailable");
     await resolveThreadButton.click();
