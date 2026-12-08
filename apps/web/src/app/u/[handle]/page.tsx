@@ -8,6 +8,8 @@ import { currentUser } from "@/server/session";
 import { listProfileActivityPage, listProfileReposPage } from "@/server/api";
 import { encodeRepoCursor, parseRepoCursor } from "@/server/repo-cursor";
 import Link from "next/link";
+import { Suspense } from "react";
+import { WorkspaceLoading } from "@/components/WorkspaceLoading";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +47,17 @@ export default async function ProfilePage({ params, searchParams }: {
     return <div className="p-8 text-center text-[var(--text-dim)]">No such user: {handle}</div>;
   }
 
+  return (
+    <Suspense fallback={<WorkspaceLoading />}>
+      <ProfileWorkspace userRow={userRow} searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function ProfileWorkspace({ userRow, searchParams }: {
+  userRow: Pick<typeof users.$inferSelect, "id" | "name" | "handle" | "createdAt">;
+  searchParams: Promise<{ cursor?: string; direction?: string; activityBefore?: string; activityAfter?: string }>;
+}) {
   const viewer = await currentUser();
   const pageParams = await searchParams;
   const cursor = parseRepoCursor(pageParams.cursor);

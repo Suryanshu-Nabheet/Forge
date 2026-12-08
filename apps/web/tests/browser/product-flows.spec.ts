@@ -2929,8 +2929,7 @@ test.describe("Forge browser product flows", () => {
         async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
 
       const profilePath = "/u/" + owner.handle;
-      const profileGate = await deferRoute(profilePath);
-      await navigateWithRouteGate(profilePath, profileGate, async () => {
+      await navigateWithRepositoryLock(profilePath, async () => {
         const accountMenu = page.getByRole("button", { name: "Account menu for " + owner.name });
         await accountMenu.focus();
         await accountMenu.press("Enter");
