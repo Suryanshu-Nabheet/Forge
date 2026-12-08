@@ -91,7 +91,6 @@ export async function POST(req: Request, { params }: RouteParams) {
       .limit(1))[0];
 
     if (existing?.commitSha === commitSha && existing.providerKey === providerKey) {
-      if (existing.status === "ready") return { status: "ready" as const, jobId: null };
       if (existing.status === "queued" || existing.status === "indexing") {
         return { status: existing.status, jobId: null };
       }
