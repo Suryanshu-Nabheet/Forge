@@ -1227,6 +1227,135 @@ describe("literal code search + pagination", () => {
     }
   }, 30_000);
 
+  it("keeps private repositories visible only to owners and members across cursor pages", async () => {
+    const suffix = `${process.pid}-${Date.now()}`;
+    const orgSlug = `search-privacy-${suffix}`;
+    const ownerHandle = `search-owner-${suffix}`;
+    const memberHandle = `search-member-${suffix}`;
+    const query = `private-visibility-${suffix}`;
+    const gitDir = path.join(DATA, "repos", orgSlug, "privacy-private.git");
+    const worktree = await mkdtemp(path.join(tmpdir(), "forge-search-privacy-"));
+    let orgId: number | undefined;
+
+    const register = async (handle: string): Promise<string> => {
+      const response = await fetch(`${BASE}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: `${handle}@corp.dev`,
+          name: handle,
+          handle,
+          password: "longpassword1",
+        }),
+      });
+      expect(response.ok, await response.clone().text()).toBe(true);
+      return (response.headers.get("set-cookie") ?? "").split(";")[0]!;
+    };
+
+    type SearchPage = {
+      matches: Array<{ repo: string; branch: string; path: string; line: number; content: string }>;
+      scannedRepos: number;
+      repoWindowSize: number;
+      hasMoreRepos: boolean;
+      nextRepoCursor: string | null;
+    };
+    const search = async (sessionCookie?: string, repoCursor?: string): Promise<SearchPage> => {
+      const response = await fetch(`${BASE}/api/search`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(sessionCookie ? { cookie: sessionCookie } : {}),
+        },
+        body: JSON.stringify({ mode: "literal", q: query, ...(repoCursor ? { repoCursor } : {}) }),
+      });
+      expect(response.ok, await response.clone().text()).toBe(true);
+      return await response.json() as SearchPage;
+    };
+
+    try {
+      const ownerCookie = await register(ownerHandle);
+      const memberCookie = await register(memberHandle);
+      const users = await db.query<{ id: number; handle: string }>(
+        "SELECT id, handle FROM users WHERE handle = ANY($1::text[])",
+        [[ownerHandle, memberHandle]],
+      );
+      const owner = users.rows.find((user) => user.handle === ownerHandle);
+      const member = users.rows.find((user) => user.handle === memberHandle);
+      expect(owner).toBeDefined();
+      expect(member).toBeDefined();
+
+      const createdOrg = await db.query<{ id: number }>(
+        "INSERT INTO organizations (slug, name, owner_id) VALUES ($1, $2, $3) RETURNING id",
+        [orgSlug, orgSlug, owner!.id],
+      );
+      orgId = createdOrg.rows[0]!.id;
+      await db.query(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'read')",
+        [orgId, member!.id],
+      );
+
+      await db.query(`
+        INSERT INTO repositories (org_id, name, visibility, updated_at)
+        SELECT $1, 'privacy-public-' || lpad(seed::text, 3, '0'), 'public',
+          '2037-01-02T03:04:05.123456Z'::timestamptz
+        FROM generate_series(1, 21) AS seed
+        ORDER BY seed
+      `, [orgId]);
+      await db.query(
+        `INSERT INTO repositories (org_id, name, visibility, updated_at)
+         VALUES ($1, 'privacy-private', 'private', '2036-01-02T03:04:05.123456Z'::timestamptz)`,
+        [orgId],
+      );
+
+      await mkdir(path.dirname(gitDir), { recursive: true });
+      await exec("git", ["init", "--bare", "--quiet", gitDir]);
+      await exec("git", ["init", "--quiet", worktree]);
+      await exec("git", ["-C", worktree, "config", "user.name", "Search Privacy Fixture"]);
+      await exec("git", ["-C", worktree, "config", "user.email", "search-privacy@example.test"]);
+      await writeFile(path.join(worktree, "private.txt"), `${query}\n`);
+      await exec("git", ["-C", worktree, "add", "private.txt"]);
+      await exec("git", ["-C", worktree, "commit", "--quiet", "-m", "private search fixture"]);
+      await exec("git", ["-C", worktree, "push", "--quiet", gitDir, "HEAD:refs/heads/main"]);
+
+      const ownerFirst = await search(ownerCookie);
+      expect(ownerFirst).toMatchObject({ scannedRepos: 20, repoWindowSize: 20, hasMoreRepos: true });
+      expect(ownerFirst.matches).toHaveLength(0);
+      expect(ownerFirst.nextRepoCursor).toBeTruthy();
+      const ownerSecond = await search(ownerCookie, ownerFirst.nextRepoCursor!);
+      expect(ownerSecond.matches).toContainEqual(expect.objectContaining({
+        repo: `${orgSlug}/privacy-private`,
+        branch: "main",
+        path: "private.txt",
+        line: 1,
+        content: query,
+      }));
+
+      const memberFirst = await search(memberCookie);
+      expect(memberFirst).toMatchObject({ scannedRepos: 20, repoWindowSize: 20, hasMoreRepos: true });
+      expect(memberFirst.nextRepoCursor).toBe(ownerFirst.nextRepoCursor);
+      const memberSecond = await search(memberCookie, memberFirst.nextRepoCursor!);
+      expect(memberSecond.matches).toContainEqual(expect.objectContaining({
+        repo: `${orgSlug}/privacy-private`,
+        path: "private.txt",
+        content: query,
+      }));
+
+      const anonymousFirst = await search();
+      expect(anonymousFirst).toMatchObject({ scannedRepos: 20, repoWindowSize: 20, hasMoreRepos: true });
+      expect(anonymousFirst.nextRepoCursor).toBe(ownerFirst.nextRepoCursor);
+      expect(anonymousFirst.matches).toHaveLength(0);
+      const anonymousSecond = await search(undefined, anonymousFirst.nextRepoCursor!);
+      expect(anonymousSecond.matches).not.toContainEqual(expect.objectContaining({
+        repo: `${orgSlug}/privacy-private`,
+      }));
+      expect(JSON.stringify(anonymousSecond.matches)).not.toContain(query);
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+      await rm(path.join(DATA, "repos", orgSlug), { recursive: true, force: true });
+      if (orgId !== undefined) await db.query("DELETE FROM organizations WHERE id = $1", [orgId]);
+    }
+  }, 90_000);
+
   it("paginates the pulls list with ?before=", async () => {
     const page1 = await fetch(`${BASE}/corp/widget/pulls`);
     expect(page1.ok).toBe(true);
