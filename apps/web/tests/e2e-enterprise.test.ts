@@ -1127,12 +1127,13 @@ describe("literal code search + pagination", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode: "literal", q: "Hello" }),
     });
-    const data = (await res.json()) as { matches: Array<{ repo: string; path: string; line: number; content: string }>; scannedRepos: number };
+    const data = (await res.json()) as { matches: Array<{ repo: string; branch: string; path: string; line: number; content: string }>; scannedRepos: number };
     expect(res.ok).toBe(true);
     expect(data.scannedRepos).toBeGreaterThan(0);
     const hit = data.matches.find((m) => m.path === "README.md");
     expect(hit).toBeDefined();
     expect(hit!.content).toContain("Hello **world**.");
+    expect(hit).toMatchObject({ repo: "corp/grep-repo", branch: "main", path: "README.md", line: 3 });
 
     const re = await sfetch(`/api/search`, {
       method: "POST",
@@ -1184,7 +1185,7 @@ describe("literal code search + pagination", () => {
         body: JSON.stringify({ mode: "literal", q: "window-search-unique-token" }),
       });
       const firstPage = await first.json() as {
-        matches: Array<{ repo: string; path: string; line: number; content: string }>;
+        matches: Array<{ repo: string; branch: string; path: string; line: number; content: string }>;
         scannedRepos: number;
         repoWindowSize: number;
         hasMoreRepos: boolean;
@@ -1208,6 +1209,7 @@ describe("literal code search + pagination", () => {
       expect(second.ok).toBe(true);
       expect(secondPage.matches).toContainEqual(expect.objectContaining({
         repo: `corp/${matchRepo.name}`,
+        branch: "main",
         path: "result.txt",
         content: "window-search-unique-token",
       }));

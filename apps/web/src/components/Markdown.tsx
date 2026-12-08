@@ -34,41 +34,52 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   return out;
 }
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({ text, className, lineAnchors = false }: { text: string; className?: string; lineAnchors?: boolean }) {
   const lines = text.split("\n");
   const blocks: React.ReactNode[] = [];
-  let listItems: string[] = [];
-  let codeLines: string[] | null = null;
+  let listItems: Array<{ text: string; lineNumber: number }> = [];
+  let codeLines: Array<{ text: string; lineNumber: number }> | null = null;
+  let codeBlockStartLine: number | null = null;
   let key = 0;
 
   const flushList = () => {
     if (listItems.length === 0) return;
     blocks.push(
       <ul key={`ul-${key++}`} className="list-disc pl-5 space-y-0.5 my-1">
-        {listItems.map((li, i) => <li key={i}>{renderInline(li, `li${key}-${i}`)}</li>)}
+        {listItems.map(({ text: item, lineNumber }, i) => (
+          <li key={i} id={lineAnchors ? `L${lineNumber}` : undefined}>{renderInline(item, `li${key}-${i}`)}</li>
+        ))}
       </ul>,
     );
     listItems = [];
   };
 
-  for (const raw of lines) {
+  for (const [index, raw] of lines.entries()) {
+    const lineNumber = index + 1;
     const line = raw.replace(/\s+$/, "");
     if (line.trimStart().startsWith("```")) {
       if (codeLines === null) {
         flushList();
         codeLines = [];
+        codeBlockStartLine = lineNumber;
       } else {
         blocks.push(
-          <pre key={`pre-${key++}`} className="mono text-[12px] bg-[var(--bg-hover)] border rounded p-3 overflow-x-auto my-1">
-            {codeLines.join("\n")}
+          <pre key={`pre-${key++}`} id={lineAnchors && codeBlockStartLine !== null ? `L${codeBlockStartLine}` : undefined}
+            className="mono text-[12px] bg-[var(--bg-hover)] border rounded p-3 overflow-x-auto my-1">
+            {lineAnchors
+              ? codeLines.map(({ text: codeLine, lineNumber: codeLineNumber }) => (
+                <span key={codeLineNumber} id={`L${codeLineNumber}`} className="block">{codeLine || " "}</span>
+              ))
+              : codeLines.map(({ text: codeLine }) => codeLine).join("\n")}
           </pre>,
         );
         codeLines = null;
+        codeBlockStartLine = null;
       }
       continue;
     }
     if (codeLines !== null) {
-      codeLines.push(raw);
+      codeLines.push({ text: raw, lineNumber });
       continue;
     }
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
@@ -77,24 +88,31 @@ export function Markdown({ text, className }: { text: string; className?: string
       const level = h[1]!.length;
       const sizes = ["text-[15px]", "text-[14px]", "text-[13px]", "text-[13px]"];
       blocks.push(
-        <div key={`h-${key++}`} className={`${sizes[level - 1]} font-semibold mt-2 mb-1`}>{renderInline(h[2]!, `h${key}`)}</div>,
+        <div key={`h-${key++}`} id={lineAnchors ? `L${lineNumber}` : undefined}
+          className={`${sizes[level - 1]} font-semibold mt-2 mb-1`}>{renderInline(h[2]!, `h${key}`)}</div>,
       );
       continue;
     }
     const li = /^\s*[-*]\s+(.*)$/.exec(line);
     if (li) {
-      listItems.push(li[1]!);
+      listItems.push({ text: li[1]!, lineNumber });
       continue;
     }
     flushList();
     if (line.trim() === "") continue;
-    blocks.push(<p key={`p-${key++}`} className="my-0.5">{renderInline(line, `p${key}`)}</p>);
+    blocks.push(<p key={`p-${key++}`} id={lineAnchors ? `L${lineNumber}` : undefined}
+      className="my-0.5">{renderInline(line, `p${key}`)}</p>);
   }
   flushList();
   if (codeLines !== null) {
     blocks.push(
-      <pre key={`pre-${key++}`} className="mono text-[12px] bg-[var(--bg-hover)] border rounded p-3 overflow-x-auto my-1">
-        {codeLines.join("\n")}
+      <pre key={`pre-${key++}`} id={lineAnchors && codeBlockStartLine !== null ? `L${codeBlockStartLine}` : undefined}
+        className="mono text-[12px] bg-[var(--bg-hover)] border rounded p-3 overflow-x-auto my-1">
+        {lineAnchors
+          ? codeLines.map(({ text: codeLine, lineNumber: codeLineNumber }) => (
+            <span key={codeLineNumber} id={`L${codeLineNumber}`} className="block">{codeLine || " "}</span>
+          ))
+          : codeLines.map(({ text: codeLine }) => codeLine).join("\n")}
       </pre>,
     );
   }

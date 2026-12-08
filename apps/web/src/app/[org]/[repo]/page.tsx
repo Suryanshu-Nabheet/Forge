@@ -393,7 +393,7 @@ function FileView({ org, repo, branch, sha, path, blob, highlighted }: {
         <div className="px-4 py-8 text-center text-[var(--text-dim)] text-[13px]">File too large to display</div>
       ) : isMarkdown ? (
         <div className="p-4 text-[13px] leading-relaxed">
-          <Markdown text={blob.content} />
+          <Markdown text={blob.content} lineAnchors />
         </div>
       ) : highlighted ? (
         <div className="file-code-highlighted overflow-x-auto" style={{ maxHeight: "70vh" }}

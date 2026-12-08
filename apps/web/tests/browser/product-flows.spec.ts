@@ -475,6 +475,46 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.locator("pre").filter({ hasText: sentinel })).toBeVisible();
     await verifyGlobalSearchRaceRecovery(page);
+    await page.getByLabel("Search code").fill(sentinel);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const literalFileMatch = page.getByRole("link", { name: "search-target.txt:1", exact: true });
+    await expect(literalFileMatch).toBeVisible();
+    await expect(literalFileMatch).toHaveAttribute("href", `/${org}/${repo}?ref=main&path=search-target.txt#L1`);
+    await expectClientRouteTransition(
+      page,
+      literalFileMatch,
+      (url) => url.pathname === `/${org}/${repo}`
+        && url.searchParams.get("ref") === "main"
+        && url.searchParams.get("path") === "search-target.txt"
+        && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page.locator("#L1")).toContainText(sentinel);
+        await expect(page).toHaveURL(/#L1$/);
+      },
+      undefined,
+      false,
+    );
+    await page.goto("/search");
+    await page.getByRole("button", { name: "Literal / regex" }).click();
+    await page.getByLabel("Search code").fill("browser coverage");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const markdownFileMatch = page.getByRole("link", { name: "README.md:3", exact: true });
+    await expect(markdownFileMatch).toBeVisible();
+    await expect(markdownFileMatch).toHaveAttribute("href", `/${org}/${repo}?ref=main&path=README.md#L3`);
+    await expectClientRouteTransition(
+      page,
+      markdownFileMatch,
+      (url) => url.pathname === `/${org}/${repo}`
+        && url.searchParams.get("ref") === "main"
+        && url.searchParams.get("path") === "README.md"
+        && url.searchParams.has("_rsc"),
+      async () => {
+        await expect(page.locator("#L3")).toContainText("A repository for browser coverage.");
+        await expect(page).toHaveURL(/#L3$/);
+      },
+      undefined,
+      false,
+    );
 
     await page.goto("/login");
     await expect(page.getByRole("heading", { name: "Sign in to Forge" })).toBeVisible();
@@ -1516,18 +1556,31 @@ test.describe("Forge browser product flows", () => {
     const trackValidRscFallback = (request: import("@playwright/test").Request) => {
       if (request.isNavigationRequest() && request.resourceType() === "document") validRscFallbackNavigations++;
     };
+    const urlCommitBlockedMarker = "forge-pr-url-commit-blocked";
     let blockedValidRscUrlCommit = false;
-    await page.exposeFunction("forgePrUrlCommitBlocked", () => { blockedValidRscUrlCommit = true; });
+    const trackBlockedUrlCommit = (message: import("@playwright/test").ConsoleMessage) => {
+      if (message.text() === urlCommitBlockedMarker) blockedValidRscUrlCommit = true;
+    };
+    page.on("console", trackBlockedUrlCommit);
     page.on("request", trackValidRscFallback);
     await page.evaluate((targetPath) => {
       const originalPushState = window.history.pushState.bind(window.history);
-      window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
+      const originalReplaceState = window.history.replaceState.bind(window.history);
+      const commitUrl = (url?: string | URL | null) => {
         if (url && new URL(String(url), window.location.href).pathname === targetPath) {
-          void (window as Window & { forgePrUrlCommitBlocked?: () => Promise<void> }).forgePrUrlCommitBlocked?.();
-          return;
+          console.info("forge-pr-url-commit-blocked");
+          return true;
         }
+        return false;
+      };
+      window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
+        if (commitUrl(url)) return;
         originalPushState(state, title, url);
       }) as History["pushState"];
+      window.history.replaceState = ((state: unknown, title: string, url?: string | URL | null) => {
+        if (commitUrl(url)) return;
+        originalReplaceState(state, title, url);
+      }) as History["replaceState"];
     }, prDetailPath);
     await page.locator(".pull-list-row").click();
     const validRsc = await validPrRscResponse;
@@ -1538,6 +1591,7 @@ test.describe("Forge browser product flows", () => {
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`), { timeout: 8_000 });
     await expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible();
     expect(validRscFallbackNavigations).toBe(1);
+    page.off("console", trackBlockedUrlCommit);
     page.off("request", trackValidRscFallback);
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
@@ -2097,7 +2151,7 @@ test.describe("Forge browser product flows", () => {
           status: 200,
           contentType: "application/json",
           body: JSON.stringify({
-            matches: [{ repo: "older/legacy-repo", path: "src/legacy.ts", line: 8, content: "older repository match" }],
+            matches: [{ repo: "older/legacy-repo", branch: "release/1", path: "src/legacy.ts", line: 8, content: "older repository match" }],
             scannedRepos: 20,
             repoWindowSize: 20,
             truncated: false,
@@ -2111,8 +2165,8 @@ test.describe("Forge browser product flows", () => {
           contentType: "application/json",
           body: JSON.stringify({
             matches: [
-              { repo: "recent/current-repo", path: "src/current.ts", line: 3, content: "recent repository match" },
-              { repo: "recent/another-repo", path: "src/another.ts", line: 5, content: "another recent match" },
+              { repo: "recent/current-repo", branch: "feature/search", path: "src/current.ts", line: 3, content: "recent repository match" },
+              { repo: "recent/another-repo", branch: "main", path: "src/another.ts", line: 5, content: "another recent match" },
             ],
             scannedRepos: 20,
             repoWindowSize: 20,
@@ -2127,14 +2181,18 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("textbox", { name: "Search code" }).fill("window needle");
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const literalScope = page.getByRole("region", { name: "Literal search repository scope" });
+    await expect(page.getByRole("link", { name: "src/current.ts:3", exact: true }))
+      .toHaveAttribute("href", "/recent/current-repo?ref=feature%2Fsearch&path=src%2Fcurrent.ts#L3");
     await expect(literalScope).toContainText("Searched 20 repositories so far. Older repositories have not been searched yet.");
-    await expect(page.getByText("src/current.ts", { exact: true })).toBeVisible();
-    await expect(page.getByText("src/legacy.ts", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "src/current.ts:3", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "src/legacy.ts:8", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Search older repositories" }).click();
     await expect(literalScope.getByRole("alert")).toHaveText("search service temporarily unavailable");
-    await expect(page.getByText("src/current.ts", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "src/current.ts:3", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Retry searching older repositories" }).click();
-    await expect(page.getByText("src/legacy.ts", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "src/legacy.ts:8", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "src/legacy.ts:8", exact: true }))
+      .toHaveAttribute("href", "/older/legacy-repo?ref=release%2F1&path=src%2Flegacy.ts#L8");
     await expect(literalScope).toContainText("Searched 40 repositories. No older repository window remains.");
     await expect(literalScope.getByRole("button", { name: "Search older repositories" })).toHaveCount(0);
     await expect(literalScope.locator('[role="status"]')).toHaveText("Searched 20 more repositories.");
@@ -2361,7 +2419,7 @@ async function verifyGlobalSearchRaceRecovery(page: Page): Promise<void> {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ matches: [{ path: "src/literal.ts", line: 42, content: "current literal result" }], repo: `${org}/${repo}`, truncated: false }),
+        body: JSON.stringify({ matches: [{ path: "src/literal.ts", branch: "main", line: 42, content: "current literal result" }], repo: `${org}/${repo}`, truncated: false }),
       });
       return;
     }

@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Code2, Search, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { groupSearchHits, type GroupedSearchHit, type SearchHit } from "@/server/search-results";
 
 interface GrepMatch {
   repo?: string;
+  branch?: string;
   path: string;
   line: number;
   content: string;
@@ -373,11 +375,15 @@ export default function SearchPage() {
         ))}
         {matches?.map((m, i) => {
           const resultRepo = m.repo ?? matchRepo;
+          const resultHref = resultRepo
+            ? `/${resultRepo}?${m.branch ? `ref=${encodeURIComponent(m.branch)}&` : ""}path=${encodeURIComponent(m.path)}#L${m.line}`
+            : null;
           return (
             <div key={`${resultRepo ?? "repo"}:${m.path}:${m.line}:${i}`} className="card p-4">
               <div className="flex items-center gap-2 text-[13px] mb-1.5">
-                <span className="mono">{m.path}</span>
-                <span className="mono text-xs text-[var(--text-faint)]">:{m.line}</span>
+                {resultHref
+                  ? <Link href={resultHref} title={`${m.path}:${m.line}`} className="mono min-w-0 max-w-[420px] truncate text-[var(--accent)] hover:underline">{m.path}:{m.line}</Link>
+                  : <span className="mono">{m.path}:{m.line}</span>}
                 <span className="flex-1" />
                 {resultRepo && <a href={`/${resultRepo}`} className="text-[var(--accent)] mono text-xs">{resultRepo}</a>}
               </div>

@@ -118,7 +118,7 @@ async function grepAcrossVisible(
   const hasMoreRepoRows = repoRows.length > GREP_REPOS_PER_PAGE;
   const repos = repoRows.slice(0, GREP_REPOS_PER_PAGE);
 
-  const matches: Array<GrepMatch & { repo: string }> = [];
+  const matches: Array<GrepMatch & { repo: string; branch: string }> = [];
   let scannedRepos = 0;
   let lastScannedRepo: typeof repoRows[number] | undefined;
   for (const r of repos) {
@@ -128,7 +128,7 @@ async function grepAcrossVisible(
     const sha = await revParse(gitDir, r.defaultBranch);
     if (!sha) continue;
     const found = await grepTree(gitDir, sha, q, { regex, maxResults: 50 });
-    for (const m of found) matches.push({ ...m, repo: `${r.orgSlug}/${r.name}` });
+    for (const m of found) matches.push({ ...m, repo: `${r.orgSlug}/${r.name}`, branch: r.defaultBranch });
     if (matches.length >= 200) break;
   }
   const stoppedBeforeWindowEnd = scannedRepos < repos.length;
