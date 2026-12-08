@@ -907,7 +907,7 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
     await page.keyboard.press("Escape");
     const issueStatusApiPath = `/api/${org}/${repo}/issues/1`;
-    let issueStatusRequests: string[] = [];
+    const issueStatusRequests: string[] = [];
     const trackIssueStatusRequest = (request: Request) => {
       const url = new URL(request.url());
       if (request.method() === "GET" && url.pathname === issueStatusApiPath) issueStatusRequests.push(url.href);
