@@ -208,6 +208,16 @@ function positiveIntegerSetting(name: string, fallback: number, maximum = Number
 }
 
 async function claimJobs(): Promise<ClaimedJob[]> {
+  // Requeue expired leases and close the attempt row before claiming work again.
+  await db.execute(sql`
+    WITH expired AS (
+      UPDATE job_queue SET status = 'queued', locked_at = NULL, locked_by = NULL
+      WHERE status = 'active' AND locked_at < now() - (${JOB_LEASE_MS} * interval '1 millisecond')
+      RETURNING id
+    )
+    UPDATE job_runs SET status = 'failed', error = 'worker lease expired before completion', finished_at = now()
+    WHERE status = 'running' AND job_queue_id IN (SELECT id FROM expired)
+  `);
   // Serialize claims across replicas so the semantic-index concurrency cap is
   // global, while non-index queues can use free slots when that cap is full.
   const budget = Math.min(CLAIM_LIMIT, Math.max(0, MAX_CONCURRENT_JOBS - inFlight));
@@ -255,6 +265,7 @@ async function claimJobs(): Promise<ClaimedJob[]> {
   }
   return rows;
 }
+
 async function runJobWithLease(job: ClaimedJob): Promise<void> {
   const heartbeat = setInterval(() => {
     void db.update(jobQueue)
