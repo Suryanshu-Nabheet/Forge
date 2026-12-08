@@ -1,4 +1,4 @@
-export default function Loading() {
+export function WorkspaceLoading() {
   return (
     <section
       className="space-y-4"

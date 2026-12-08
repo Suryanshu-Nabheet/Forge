@@ -1,6 +1,7 @@
 // /org — organization landing: its repositories and members.
 
 import { and, count, eq } from "drizzle-orm";
+import { Suspense } from "react";
 import { db, organizations, repositories } from "@forge/db";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -9,6 +10,7 @@ import {
   LockKeyhole, Plus, Search,
 } from "lucide-react";
 import { OrgMembers } from "@/components/OrgMembers";
+import { WorkspaceLoading } from "@/components/WorkspaceLoading";
 import { currentUser } from "@/server/session";
 import { roleCanWrite, roleInOrg } from "@/server/authz";
 import { listOrgReposPage } from "@/server/api";
@@ -29,11 +31,23 @@ export default async function OrgPage({ params, searchParams }: {
   searchParams: Promise<{ cursor?: string; direction?: string; q?: string }>;
 }) {
   const { org: orgSlug } = await params;
-  const pageParams = await searchParams;
   const orgRows = await db.select().from(organizations).where(eq(organizations.slug, orgSlug)).limit(1);
   const org = orgRows[0];
   if (!org) notFound();
 
+  return (
+    <Suspense fallback={<WorkspaceLoading />}>
+      <OrgWorkspace org={org} searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function OrgWorkspace({ org, searchParams }: {
+  org: typeof organizations.$inferSelect;
+  searchParams: Promise<{ cursor?: string; direction?: string; q?: string }>;
+}) {
+  const orgSlug = org.slug;
+  const pageParams = await searchParams;
   const user = await currentUser();
   const you = user ? await roleInOrg(org.id, user.id) : "none";
   const query = (pageParams.q ?? "").trim().slice(0, 100);

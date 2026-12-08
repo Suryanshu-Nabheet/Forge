@@ -3,7 +3,9 @@ import {
   GitMerge, GitPullRequest, Globe2, LockKeyhole, Plus, Search, Tag,
 } from "lucide-react";
 import Link from "next/link";
+import { Suspense } from "react";
 import { ForgeMark } from "@/components/ForgeBrand";
+import { WorkspaceLoading } from "@/components/WorkspaceLoading";
 import { listReposPage, recentActivity } from "@/server/api";
 import { currentUser } from "@/server/session";
 import { encodeRepoCursor, parseRepoCursor } from "@/server/repo-cursor";
@@ -18,7 +20,7 @@ function pageHref(cursor: Parameters<typeof encodeRepoCursor>[0], direction: "ol
   return `/?${params.toString()}`;
 }
 
-export default async function Dashboard({ searchParams }: {
+async function DashboardContent({ searchParams }: {
   searchParams: Promise<{ cursor?: string; direction?: string; q?: string }>;
 }) {
   const params = await searchParams;
@@ -160,6 +162,16 @@ export default async function Dashboard({ searchParams }: {
         </aside>
       </div>
     </div>
+  );
+}
+
+export default function Dashboard({ searchParams }: {
+  searchParams: Promise<{ cursor?: string; direction?: string; q?: string }>;
+}) {
+  return (
+    <Suspense fallback={<WorkspaceLoading />}>
+      <DashboardContent searchParams={searchParams} />
+    </Suspense>
   );
 }
 
