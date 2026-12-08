@@ -645,6 +645,89 @@ describe("production recovery paths", () => {
     }
   }, 60_000);
 
+  it("keeps the prior index and only reaps its own staging after the branch tip moves", async () => {
+    const storageRoot = path.join(tempRoot, "worker-storage-branch-tip-race");
+    const repoName = "index-branch-tip-race";
+    const markdown = Array.from({ length: 205 }, (_, index) => `# Section ${index}\nIndexed section ${index}`).join("\n");
+    const repoId = await createIndexRaceRepository(storageRoot, repoName, { "README.md": markdown });
+    const { port, requestCount, releaseThirdRequest, close } = await startStagingEmbeddingFixture();
+    const endpoint = `http://127.0.0.1:${port}/embeddings`;
+    const providerKey = testEmbeddingProviderKey(endpoint, "batch-model", "2");
+    const queued = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('semantic_index', $1, 2) RETURNING id
+    `, [{ repoId: repoId.id, branch: "main", commitSha: repoId.commitSha }]);
+    const jobId = queued.rows[0]!.id;
+    await workerDb.query(`
+      INSERT INTO embedding_indexes (repo_id, branch, commit_sha, provider_key, model, dimension, status, job_id)
+      VALUES ($1, 'main', $2, $3, 'batch-model', NULL, 'queued', $4)
+    `, [repoId.id, repoId.commitSha, providerKey, jobId]);
+    await workerDb.query(`
+      INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding)
+      VALUES ($1, 'main', 'previous.ts', 1, 1, 'previous', 'symbol', 'previous branch index', ARRAY[0, 1]::real[])
+    `, [repoId.id]);
+
+    const worker = startWorker(30_000, {
+      FORGE_STORAGE_ROOT: storageRoot,
+      FORGE_EMBEDDINGS_URL: endpoint,
+      FORGE_EMBEDDINGS_MODEL: "batch-model",
+      FORGE_EMBEDDINGS_DIM: "2",
+    });
+    try {
+      await waitForOutput(worker, "[worker:");
+      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000);
+      const staged = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main' AND job_id = $2
+      `, [repoId.id, jobId]);
+      expect(staged.rows[0]?.count).toBe(64);
+
+      const worktree = path.join(tempRoot, `${repoName}-worktree`);
+      const bareRepo = path.join(storageRoot, "repos", `index-race-${suffix}-${repoName}`, `${repoName}.git`);
+      await writeFile(path.join(worktree, "tip.txt"), "new branch tip\n");
+      await exec("git", ["-C", worktree, "add", "tip.txt"]);
+      await exec("git", ["-C", worktree, "commit", "--quiet", "-m", "move branch tip during index build"]);
+      const newCommitSha = (await exec("git", ["-C", worktree, "rev-parse", "HEAD"])).stdout.trim();
+      await exec("git", ["-C", worktree, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+
+      const successor = await workerDb.query<{ id: number }>(`
+        INSERT INTO job_queue (queue, payload, max_attempts, run_at)
+        VALUES ('semantic_index', $1, 2, now() + interval '1 hour') RETURNING id
+      `, [{ repoId: repoId.id, branch: "main", commitSha: newCommitSha }]);
+      const successorJobId = successor.rows[0]!.id;
+      await workerDb.query(`
+        INSERT INTO embedding_index_staging (job_id, repo_id, branch, path, line_start, line_end, kind, content, embedding)
+        VALUES ($1, $2, 'main', 'successor.ts', 1, 1, 'text', 'successor staged vector', ARRAY[1::real])
+      `, [successorJobId, repoId.id]);
+
+      releaseThirdRequest();
+      await waitFor(async () => {
+        const result = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [jobId]);
+        return result.rows[0]?.status;
+      }, (status) => status === "done", "superseded index job to finish", 30_000);
+
+      const movedTip = (await exec("git", ["--git-dir", bareRepo, "rev-parse", "refs/heads/main"])).stdout.trim();
+      const index = await workerDb.query<{ status: string; commitSha: string }>(`
+        SELECT status, commit_sha AS "commitSha" FROM embedding_indexes WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      const publicIndex = await workerDb.query<{ path: string; content: string }>(`
+        SELECT path, content FROM embeddings WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      const remainingStaging = await workerDb.query<{ jobId: number; content: string }>(`
+        SELECT job_id AS "jobId", content FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main' ORDER BY job_id
+      `, [repoId.id]);
+      expect(movedTip).toBe(newCommitSha);
+      expect(index.rows).toEqual([{ status: "stale", commitSha: repoId.commitSha }]);
+      expect(publicIndex.rows).toEqual([{ path: "previous.ts", content: "previous branch index" }]);
+      expect(remainingStaging.rows).toEqual([{ jobId: successorJobId, content: "successor staged vector" }]);
+    } finally {
+      releaseThirdRequest();
+      await stopWorker(worker);
+      await close();
+    }
+  }, 60_000);
+
   it.skipIf(!canRunBackupRestore())("backs up and restores matching database and Git repository data", async () => {
     const storageRoot = path.join(tempRoot, "storage-source");
     const repoPath = path.join(storageRoot, "repos", "recovery-org", "recovery-repo.git");
