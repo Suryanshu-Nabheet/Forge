@@ -297,6 +297,59 @@ describe("production recovery paths", () => {
     }
   }, 45_000);
 
+  it("rejects malformed persisted Q&A rows with rebuild guidance and no futile retry", async () => {
+    const repo = await createIndexRaceRepository(path.join(tempRoot, "worker-storage"), "malformed-qna");
+    await workerDb.query(
+      "INSERT INTO branches (repo_id, name, commit_sha, is_default) VALUES ($1, 'main', $2, true)",
+      [repo.id, repo.commitSha],
+    );
+    await workerDb.query(
+      "INSERT INTO embedding_indexes (repo_id, branch, commit_sha, provider_key, model, dimension, status) VALUES ($1, 'main', $2, 'local-hash-v1', 'local-hash-v1', 256, 'ready')",
+      [repo.id, repo.commitSha],
+    );
+    await workerDb.query(
+      "INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding) VALUES ($1, 'main', '', 1, 1, NULL, 'text', 'malformed fixture path', ARRAY[1::real] || array_fill(0::real, ARRAY[255]))",
+      [repo.id],
+    );
+    const queued = await workerDb.query<{ id: number }>(
+      "INSERT INTO job_queue (queue, payload, max_attempts) VALUES ('qa_answer', $1, 5) RETURNING id",
+      [{ repoId: repo.id, branch: "main", question: "Where is authentication handled?", askerId: null }],
+    );
+
+    const worker = startWorker(30_000, {
+      FORGE_EMBEDDINGS_URL: "",
+      FORGE_EMBEDDINGS_MODEL: "",
+      FORGE_EMBEDDINGS_DIM: "",
+    });
+    try {
+      await waitForOutput(worker, "[worker:");
+      await waitFor(async () => {
+        const row = await workerDb.query<{ status: string }>(
+          "SELECT status FROM job_queue WHERE id = $1",
+          [queued.rows[0]!.id],
+        );
+        return row.rows[0]?.status;
+      }, (status) => status === "failed", "malformed Q&A index data to fail without retry");
+
+      const job = await workerDb.query<{ status: string; attempts: number; error: string | null }>(
+        "SELECT status, attempts, error FROM job_queue WHERE id = $1",
+        [queued.rows[0]!.id],
+      );
+      expect(job.rows[0]).toMatchObject({ status: "failed", attempts: 1 });
+      expect(job.rows[0]?.error).toContain("malformed embedding data");
+      expect(job.rows[0]?.error).toContain("rebuild the index");
+
+      const index = await workerDb.query<{ status: string; error: string | null }>(
+        "SELECT status, error FROM embedding_indexes WHERE repo_id = $1 AND branch = 'main'",
+        [repo.id],
+      );
+      expect(index.rows[0]?.status).toBe("stale");
+      expect(index.rows[0]?.error).toContain("rebuild the index");
+    } finally {
+      await stopWorker(worker);
+    }
+  }, 45_000);
+
   it("keeps a newer provider index when an outdated worker finishes behind it", async () => {
     const storageRoot = path.join(tempRoot, "worker-storage");
     const repoName = "index-race";

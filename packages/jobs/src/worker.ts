@@ -6,7 +6,7 @@ import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@forge/db";
 import { jobQueue, jobRuns, jobEvents, pullRequests, reviewComments, repositories, embeddings, embeddingIndexStaging, embeddingIndexes, branches, previews, organizations, intents } from "@forge/db";
 import { repoGitDir } from "@forge/git";
-import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQuery, embeddingProviderKey, embeddingProviderModel, isAiProviderRateLimit, isAiProviderTimeout } from "@forge/ai";
+import { analyzeDiffForReview, answerQuestion, generatePlan, embedChunks, embedQuery, embeddingProviderKey, embeddingProviderModel, isAiProviderRateLimit, isAiProviderTimeout, isValidEmbeddedChunks } from "@forge/ai";
 import { diffCommits, revParse, catFileText, lsTree } from "@forge/git";
 import type { DiffFile, CodeChunk } from "@forge/shared";
 import { recoverBranchDeletion } from "./branch-deletion";
@@ -334,7 +334,7 @@ async function runJob(job: Job): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[worker] job ${id} (${queue}) failed:`, message);
-    const willRetry = !(err instanceof InvalidQueuedJobError) && attempts < maxAttempts;
+    const willRetry = !(err instanceof InvalidQueuedJobError) && !(err instanceof InvalidEmbeddingIndexError) && attempts < maxAttempts;
     await db.transaction(async (tx) => {
       await tx.update(jobQueue).set({
         status: willRetry ? "queued" : "failed",
@@ -386,6 +386,13 @@ function asPayloadRecord(value: unknown): Record<string, unknown> | null {
 
 function safePositiveId(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+class InvalidEmbeddingIndexError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidEmbeddingIndexError";
+  }
 }
 
 /**
@@ -787,7 +794,7 @@ async function runQaAnswer(payload: { repoId: number; branch: string; question: 
   if (queryVector && queryVector.length !== profile.dimension) {
     throw new Error("semantic index dimension does not match the active query provider; rebuild the index");
   }
-  const answer = await answerQuestion(payload.question, chunks as never, queryVector);
+  const answer = await answerQuestion(payload.question, chunks, queryVector);
   return { answer: answer.answer, citations: answer.citations.length, mode: answer.mode };
 }
 
@@ -806,7 +813,7 @@ async function runIntentPlan(payload: { repoId: number; intentId: number }, runI
     if (queryVector && queryVector.length !== profile.dimension) {
       throw new Error("semantic index dimension does not match the active query provider; rebuild the index");
     }
-    const plan = await generatePlan({ title: intent.title, description: intent.description ?? "" }, chunks as never, queryVector);
+    const plan = await generatePlan({ title: intent.title, description: intent.description ?? "" }, chunks, queryVector);
     await db.update(intents).set({ plan, planState: "ready", planError: null }).where(eq(intents.id, payload.intentId));
     return { steps: plan.steps.length };
   } catch (error) {
@@ -833,9 +840,24 @@ async function loadReadyEmbeddings(repoId: number, branch: string) {
   }
   const chunks = await db.select().from(embeddings)
     .where(and(eq(embeddings.repoId, repoId), eq(embeddings.branch, branch)));
-  if ((profile.dimension === null && chunks.length > 0) ||
-      (profile.dimension !== null && chunks.some((chunk) => chunk.embedding.length !== profile.dimension))) {
-    throw new Error(`semantic index for ${branch} contains inconsistent vector dimensions; rebuild the index`);
+  if (!isValidEmbeddedChunks(chunks, profile.dimension)) {
+    const message = `semantic index for ${branch} contains malformed embedding data; rebuild the index`;
+    const markedStale = await db.update(embeddingIndexes).set({
+      status: "stale",
+      error: message,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(embeddingIndexes.repoId, repoId),
+      eq(embeddingIndexes.branch, branch),
+      eq(embeddingIndexes.commitSha, profile.commitSha),
+      eq(embeddingIndexes.providerKey, profile.providerKey),
+      eq(embeddingIndexes.status, "ready"),
+      profile.jobId === null ? isNull(embeddingIndexes.jobId) : eq(embeddingIndexes.jobId, profile.jobId),
+    )).returning({ repoId: embeddingIndexes.repoId });
+    if (markedStale.length === 0) {
+      throw new Error(`semantic index for ${branch} changed during validation; retry this request`);
+    }
+    throw new InvalidEmbeddingIndexError(message);
   }
   return { profile, chunks };
 }
