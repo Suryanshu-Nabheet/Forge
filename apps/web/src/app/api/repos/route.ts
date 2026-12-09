@@ -13,8 +13,10 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}$/;
 // GET /api/repos?q=term — search repositories visible to the current user.
 export async function GET(req: Request) {
   const user = await currentUser();
-  const query = new URL(req.url).searchParams.get("q")?.trim().slice(0, 100) ?? "";
-  if (!query) {
+  const params = new URL(req.url).searchParams;
+  const query = params.get("q")?.trim().slice(0, 100) ?? "";
+  const includeRecent = params.get("recent") === "1";
+  if (!query && !includeRecent) {
     return NextResponse.json({ repos: [] }, { headers: { "Cache-Control": "private, no-store" } });
   }
   const page = await listReposPage(user?.id ?? null, { query, limit: 30 });

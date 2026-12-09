@@ -2522,6 +2522,7 @@ test.describe("Forge browser product flows", () => {
     await expect(mobilePalette).toHaveAttribute("placeholder", /issues/);
     const commandResults = page.getByRole("listbox", { name: "Command results" });
     const commandOptions = commandResults.getByRole("option");
+    await expect(commandOptions.filter({ hasText: `${org}/${repo}` })).toBeVisible();
     const lastCommandOption = `command-option-${(await commandOptions.count()) - 1}`;
     await expect(mobilePalette).toHaveAttribute("aria-activedescendant", "command-option-0");
     await mobilePalette.press("ArrowUp");

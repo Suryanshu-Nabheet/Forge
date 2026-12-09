@@ -105,14 +105,17 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
     const value = query.trim();
     setRemoteRepos([]);
     setSearchingRepos(false);
-    if (!open || !value) return;
+    if (!open) return;
 
     const controller = new AbortController();
     let active = true;
     const timer = window.setTimeout(async () => {
       setSearchingRepos(true);
       try {
-        const response = await fetch("/api/repos?q=" + encodeURIComponent(value), { signal: controller.signal });
+        const endpoint = value
+          ? "/api/repos?q=" + encodeURIComponent(value)
+          : "/api/repos?recent=1";
+        const response = await fetch(endpoint, { signal: controller.signal });
         if (!response.ok) {
           if (active) setRemoteRepos([]);
           return;
@@ -124,7 +127,7 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
       } finally {
         if (active) setSearchingRepos(false);
       }
-    }, 125);
+    }, value ? 125 : 0);
 
     return () => {
       active = false;
