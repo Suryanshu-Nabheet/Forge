@@ -206,6 +206,7 @@ export default function NotificationsPage() {
       setUnread(data.unread ?? needsReviewCount);
       setUnreadActivity(0);
       setNotifications((previous) => previous.map((notification) => ({ ...notification, unread: false })));
+      window.dispatchEvent(new Event("forge:notifications-updated"));
       router.refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not mark notifications as read. Try again.");

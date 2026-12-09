@@ -1341,7 +1341,9 @@ test.describe("Forge browser product flows", () => {
     const notificationsEndpoint = "**/api/notifications**";
     await page.route(notificationsEndpoint, async (route) => {
       const requestUrl = new URL(route.request().url());
-      if (route.request().method() === "GET" && requestUrl.searchParams.has("reviewBefore") && failOlderReviewLoad) {
+      if (requestUrl.searchParams.has("summary")) {
+        await route.continue();
+      } else if (route.request().method() === "GET" && requestUrl.searchParams.has("reviewBefore") && failOlderReviewLoad) {
         failOlderReviewLoad = false;
         await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "review queue temporarily unavailable" }) });
       } else if (route.request().method() === "GET" && !requestUrl.searchParams.has("before") && !requestUrl.searchParams.has("reviewBefore") && failInboxLoad) {

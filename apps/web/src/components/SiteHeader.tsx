@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Command, Inbox, LayoutDashboard, Plus, Search } from "lucide-react";
@@ -11,6 +12,46 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
   const pathname = usePathname();
   const isDashboard = pathname === "/";
   const isInbox = pathname.startsWith("/notifications");
+  const [notificationUnread, setNotificationUnread] = useState(unread);
+
+  useEffect(() => setNotificationUnread(unread), [unread]);
+
+  useEffect(() => {
+    if (!userHandle) {
+      setNotificationUnread(0);
+      return;
+    }
+
+    let active = true;
+    let currentRequest: AbortController | undefined;
+    const refreshUnread = async () => {
+      currentRequest?.abort();
+      const controller = new AbortController();
+      currentRequest = controller;
+      try {
+        const response = await fetch("/api/notifications?summary=1", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const payload = await response.json() as { unread?: unknown };
+        if (active && typeof payload.unread === "number" && Number.isSafeInteger(payload.unread) && payload.unread >= 0) {
+          setNotificationUnread(payload.unread);
+        }
+      } catch {
+        // Keep the last known count when the notification service is unavailable.
+      }
+    };
+    const handleNotificationsUpdated = () => { void refreshUnread(); };
+
+    void refreshUnread();
+    window.addEventListener("forge:notifications-updated", handleNotificationsUpdated);
+    return () => {
+      active = false;
+      currentRequest?.abort();
+      window.removeEventListener("forge:notifications-updated", handleNotificationsUpdated);
+    };
+  }, [userHandle]);
 
   return (
     <header className="site-header sticky top-0 z-40">
@@ -22,7 +63,11 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
           </Link>
           <Link href="/notifications" aria-current={isInbox ? "page" : undefined} className={"site-nav-link" + (isInbox ? " is-active" : "")}>
             <Inbox size={16} aria-hidden="true" /><span>Inbox</span>
-            {unread > 0 && <span className="notification-count">{unread > 99 ? "99+" : unread}</span>}
+            {notificationUnread > 0 && (
+              <span className="notification-count" aria-label={`${notificationUnread} unread notifications`} aria-live="polite">
+                {notificationUnread > 99 ? "99+" : notificationUnread}
+              </span>
+            )}
           </Link>
         </div>
         <button

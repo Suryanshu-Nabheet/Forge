@@ -85,7 +85,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [ ] Add a root `global-error.tsx` boundary for root-layout failures with accessible recovery and a home link; verify the production build and recovery flow in a browser test.
 - [x] Add a root `not-found.tsx` page with clear home and search navigation; cover direct navigation to a missing route.
-- [x] Add a root loading state for non-repository routes and verify delayed dashboard, search, profile, and organization navigation with keyboard and screen-reader feedback.
+- [x] Keep repository and unread-count queries out of the shared layout render path; verify accessible delayed loading for dashboard, search, profile, and organization routes while preserving missing-route HTTP 404 responses.
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 

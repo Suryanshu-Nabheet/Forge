@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { db, activities, organizations, repositories, orgMembers, users, pullRequests, prReviewRequests } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
-import { countPendingReviewRequests } from "@/server/api";
+import { countPendingReviewRequests, countUnreadNotifications } from "@/server/api";
 
 const PAGE_SIZE = 50;
 const REVIEW_PAGE_SIZE = 20;
@@ -15,6 +15,11 @@ export async function GET(request: Request) {
   if (!user) return unauthorized();
 
   const params = new URL(request.url).searchParams;
+  if (params.get("summary") === "1") {
+    const unread = await countUnreadNotifications(user.id);
+    return NextResponse.json({ unread }, { headers: { "Cache-Control": "private, no-store" } });
+  }
+
   const beforeParam = params.get("before");
   const reviewBeforeParam = params.get("reviewBefore");
   let before: number | null = null;
