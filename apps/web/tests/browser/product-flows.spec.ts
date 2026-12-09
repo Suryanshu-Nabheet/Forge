@@ -2925,7 +2925,7 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator(".code-layout")).toBeVisible();
     await navigateWithRepositoryLock("/", async () => {
       await page.goto("/", { waitUntil: "commit" });
-    }, async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
+    }, async () => await expect(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible());
 
     const profilePath = "/u/" + owner.handle;
     await navigateWithRepositoryLock(profilePath, async () => {
