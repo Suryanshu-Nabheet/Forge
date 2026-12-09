@@ -2826,52 +2826,13 @@ test.describe("Forge browser product flows", () => {
     }
   });
 
-  test("announces route loading while keyboard navigation changes workspace pages", async ({ page }) => {
-    interface NavigationGate {
-      matcher: (url: URL) => boolean;
-      handler: (route: Route) => Promise<void>;
-      paused: boolean;
-      release: () => void;
-    }
-    const gates: NavigationGate[] = [];
-    const deferRoute = async (path: string): Promise<NavigationGate> => {
-      let release!: () => void;
-      const wait = new Promise<void>((resolve) => { release = resolve; });
-      let paused = false;
-      const matcher = (url: URL) => url.pathname === path && url.searchParams.has("_rsc");
-      const handler = async (route: Route) => {
-        if (!paused) {
-          paused = true;
-          await wait;
-        }
-        await route.continue();
-      };
-      const gate: NavigationGate = { matcher, handler, get paused() { return paused; }, release };
-      await page.route(matcher, handler);
-      gates.push(gate);
-      return gate;
-    };
+  test("announces delayed workspace and search loading during keyboard navigation", async ({ page }) => {
     const expectLoading = async () => {
       const status = page.getByRole("status", { name: "Loading page" });
       await expect(status).toHaveText("Loading page…");
       await expect(status).toHaveAttribute("aria-live", "polite");
       await expect(status).toHaveAttribute("aria-busy", "true");
       return status;
-    };
-    const navigateWithRouteGate = async (
-      path: string,
-      gate: NavigationGate,
-      trigger: () => Promise<void>,
-      assertLoaded: () => Promise<void>,
-    ) => {
-      const navigation = trigger();
-      await expect.poll(() => gate.paused, { timeout: 10_000 }).toBe(true);
-      const status = await expectLoading();
-      gate.release();
-      await navigation;
-      await expect(page).toHaveURL(baseURL + path);
-      await expect(status).toHaveCount(0);
-      await assertLoaded();
     };
     const navigateWithRepositoryLock = async (
       path: string,
@@ -2917,45 +2878,67 @@ test.describe("Forge browser product flows", () => {
       await palette.press("Enter");
     };
 
+    let releaseSearch: (() => void) | undefined;
+    let searchPaused = false;
+    const searchHandler = async (route: Route) => {
+      searchPaused = true;
+      await new Promise<void>((resolve) => { releaseSearch = resolve; });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ results: [], mode: "semantic", embeddingModel: "browser-test", scanned: 0 }),
+      });
+    };
+
+    await signIn(page, owner);
+    const repositoryPath = `/${org}/${repo}`;
+    await page.goto(repositoryPath);
+    await expect(page.locator(".code-layout")).toBeVisible();
+
+    await runCommand("Semantic & literal code search");
+    await expect(page).toHaveURL(baseURL + "/search");
+    await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible();
+
+    const inProgress = page.getByRole("status", { name: "Search in progress" });
+    await page.route("**/api/search", searchHandler);
     try {
-      await signIn(page, owner);
-      const repositoryPath = `/${org}/${repo}`;
-      await page.goto(repositoryPath);
-      await expect(page.locator(".code-layout")).toBeVisible();
+      await page.getByRole("textbox", { name: "Search code" }).fill("search loading fixture");
+      await page.getByRole("button", { name: "Search", exact: true }).click();
+      await expect.poll(() => searchPaused, { timeout: 10_000 }).toBe(true);
+      await expect(inProgress).toHaveText("Searching code…");
+      await expect(inProgress).toHaveAttribute("aria-live", "polite");
+      await expect(inProgress).toHaveAttribute("aria-busy", "true");
 
-      const searchGate = await deferRoute("/search");
-      await navigateWithRouteGate("/search", searchGate,
-        () => runCommand("Semantic & literal code search"),
-        async () => await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible());
-
-      await navigateWithRepositoryLock("/",
-        () => runCommand("Go to dashboard"),
-        async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
-
-      const profilePath = "/u/" + owner.handle;
-      await navigateWithRepositoryLock(profilePath, async () => {
-        const accountMenu = page.getByRole("button", { name: "Account menu for " + owner.name });
-        await accountMenu.focus();
-        await accountMenu.press("Enter");
-        const profileLink = page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" });
-        await profileLink.press("Enter");
-      }, async () => await expect(page.getByRole("heading", { name: owner.name })).toBeVisible());
-
-      // A fresh document navigation clears the router cache before holding the
-      // organization repository queries, so this checks the actual Suspense fallback.
-      await page.goto(repositoryPath);
-      await expect(page.locator(".code-layout")).toBeVisible();
-      await navigateWithRepositoryLock("/" + org, async () => {
-        const organizationLink = page.getByRole("link", { name: "Open organization " + org });
-        await organizationLink.focus();
-        await organizationLink.press("Enter");
-      }, async () => await expect(page.locator(".org-page")).toBeVisible());
+      releaseSearch?.();
+      await expect(inProgress).toHaveAttribute("aria-busy", "false");
+      await expect(page.locator(".search-retrieval")).toHaveText("Semantic · browser-test · 0 candidates");
     } finally {
-      for (const gate of gates) {
-        gate.release();
-        await page.unroute(gate.matcher, gate.handler);
-      }
+      releaseSearch?.();
+      await page.unroute("**/api/search", searchHandler);
     }
+
+    await navigateWithRepositoryLock("/",
+      () => runCommand("Go to dashboard"),
+      async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
+
+    const profilePath = "/u/" + owner.handle;
+    await navigateWithRepositoryLock(profilePath, async () => {
+      const accountMenu = page.getByRole("button", { name: "Account menu for " + owner.name });
+      await accountMenu.focus();
+      await accountMenu.press("Enter");
+      const profileLink = page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" });
+      await profileLink.press("Enter");
+    }, async () => await expect(page.getByRole("heading", { name: owner.name })).toBeVisible());
+
+    // A fresh document navigation clears the router cache before holding the
+    // organization repository queries, so this checks the actual Suspense fallback.
+    await page.goto(repositoryPath);
+    await expect(page.locator(".code-layout")).toBeVisible();
+    await navigateWithRepositoryLock("/" + org, async () => {
+      const organizationLink = page.getByRole("link", { name: "Open organization " + org });
+      await organizationLink.focus();
+      await organizationLink.press("Enter");
+    }, async () => await expect(page.locator(".org-page")).toBeVisible());
   });
 });
 

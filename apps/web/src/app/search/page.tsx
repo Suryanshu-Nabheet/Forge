@@ -264,6 +264,9 @@ export default function SearchPage() {
           <button className="btn btn-primary search-submit" type="submit" disabled={busy || loadingMoreRepos || !q.trim()}>
             <Search size={15} aria-hidden="true" />{busy ? "Searching…" : "Search"}
           </button>
+          <span role="status" aria-label="Search in progress" aria-live="polite" aria-busy={busy} className="sr-only">
+            {busy ? "Searching code…" : ""}
+          </span>
         </form>
       {mode === "literal" && (
         <div className="search-options">
