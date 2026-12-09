@@ -79,7 +79,7 @@ export function SignOutButton({ name, handle }: { name: string; handle: string }
             <span className="account-menu-handle">@{handle}</span>
           </div>
           <nav aria-label="Account menu" className="account-menu-links">
-            <Link href={`/u/${encodeURIComponent(handle)}`} onClick={() => setOpen(false)}>
+            <Link prefetch={false} href={`/u/${encodeURIComponent(handle)}`} onClick={() => setOpen(false)}>
               <UserRound size={15} aria-hidden="true" /> Your profile
             </Link>
             <Link href="/settings" onClick={() => setOpen(false)}>

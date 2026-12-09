@@ -2834,39 +2834,40 @@ test.describe("Forge browser product flows", () => {
       await expect(status).toHaveAttribute("aria-busy", "true");
       return status;
     };
-    const navigateWithRouteGate = async (
+    const navigateWithRepositoryLock = async (
       path: string,
       trigger: () => Promise<void>,
       assertLoaded: () => Promise<void>,
     ) => {
-      let release!: () => void;
-      const wait = new Promise<void>((resolve) => { release = resolve; });
-      let paused = false;
-      const matcher = (url: URL) => url.pathname === path && url.searchParams.has("_rsc");
-      const handler = async (route: Route) => {
-        const headers = route.request().headers();
-        if (headers["next-router-prefetch"] === "1" || headers.purpose === "prefetch") {
-          await route.continue();
-          return;
-        }
-        paused = true;
-        await wait;
-        await route.continue();
+      const blocker = new pg.Client({ connectionString: browserDatabaseUrl() });
+      await blocker.connect();
+      await blocker.query("BEGIN");
+      await blocker.query('LOCK TABLE "repositories" IN ACCESS EXCLUSIVE MODE');
+      let released = false;
+      const release = async () => {
+        if (released) return;
+        released = true;
+        await blocker.query("ROLLBACK");
       };
-      await page.route(matcher, handler);
 
       try {
         const navigation = trigger();
-        await expect.poll(() => paused, { timeout: 10_000 }).toBe(true);
+        await expect.poll(async () => {
+          const result = await blocker.query(
+            "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query ILIKE $1",
+            ["%repositories%"],
+          );
+          return result.rows[0]?.waiting ?? 0;
+        }, { timeout: 10_000 }).toBeGreaterThan(0);
         const status = await expectLoading();
-        release();
+        await release();
         await navigation;
         await expect(page).toHaveURL(baseURL + path);
         await expect(status).toHaveCount(0);
         await assertLoaded();
       } finally {
-        release();
-        await page.unroute(matcher, handler);
+        await release();
+        await blocker.end();
       }
     };
     const runCommand = async (query: string) => {
@@ -2919,12 +2920,16 @@ test.describe("Forge browser product flows", () => {
     // Start from a fresh document so this route tests the loading boundary without stale RSC data.
     await page.goto(repositoryPath);
     await expect(page.locator(".code-layout")).toBeVisible();
-    await navigateWithRouteGate("/",
-      () => runCommand("Go to dashboard"),
+    await navigateWithRepositoryLock("/",
+      async () => {
+        const dashboardLink = page.getByRole("link", { name: "Dashboard" });
+        await dashboardLink.focus();
+        await dashboardLink.press("Enter");
+      },
       async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
 
     const profilePath = "/u/" + owner.handle;
-    await navigateWithRouteGate(profilePath, async () => {
+    await navigateWithRepositoryLock(profilePath, async () => {
       const accountMenu = page.getByRole("button", { name: "Account menu for " + owner.name });
       await accountMenu.focus();
       await accountMenu.press("Enter");
@@ -2936,7 +2941,7 @@ test.describe("Forge browser product flows", () => {
     // organization transition, so this checks the actual Suspense fallback.
     await page.goto(repositoryPath);
     await expect(page.locator(".code-layout")).toBeVisible();
-    await navigateWithRouteGate("/" + org, async () => {
+    await navigateWithRepositoryLock("/" + org, async () => {
       const organizationLink = page.getByRole("link", { name: "Open organization " + org });
       await organizationLink.focus();
       await organizationLink.press("Enter");
