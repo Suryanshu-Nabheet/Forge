@@ -2917,16 +2917,12 @@ test.describe("Forge browser product flows", () => {
       await page.unroute("**/api/search", searchHandler);
     }
 
-    // Start from a fresh document so this route tests the loading boundary without stale RSC data.
+    // A document request makes the delayed dashboard boundary independent of cached App Router segments.
     await page.goto(repositoryPath);
     await expect(page.locator(".code-layout")).toBeVisible();
-    await navigateWithRepositoryLock("/",
-      async () => {
-        const dashboardLink = page.getByRole("link", { name: "Dashboard" });
-        await dashboardLink.focus();
-        await dashboardLink.press("Enter");
-      },
-      async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
+    await navigateWithRepositoryLock("/", async () => {
+      await page.goto("/", { waitUntil: "commit" });
+    }, async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
 
     const profilePath = "/u/" + owner.handle;
     await navigateWithRepositoryLock(profilePath, async () => {
