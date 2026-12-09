@@ -2917,6 +2917,9 @@ test.describe("Forge browser product flows", () => {
       await page.unroute("**/api/search", searchHandler);
     }
 
+    // Discard dashboard data prefetched by the command palette before testing its loading boundary.
+    await page.goto(repositoryPath);
+    await expect(page.locator(".code-layout")).toBeVisible();
     await navigateWithRepositoryLock("/",
       () => runCommand("Go to dashboard"),
       async () => await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible());
