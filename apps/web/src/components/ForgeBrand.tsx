@@ -14,7 +14,7 @@ export function ForgeMark({ size = 26 }: { size?: number }) {
 
 export function ForgeBrand({ href = "/", compact = false }: { href?: string; compact?: boolean }) {
   return (
-    <Link href={href} aria-label="Forge home" className="forge-brand">
+    <Link href={href} prefetch={false} aria-label="Forge home" className="forge-brand">
       <ForgeMark />
       {!compact && <span>Forge</span>}
     </Link>

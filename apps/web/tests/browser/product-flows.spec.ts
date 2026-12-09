@@ -2917,7 +2917,7 @@ test.describe("Forge browser product flows", () => {
       await page.unroute("**/api/search", searchHandler);
     }
 
-    // Discard dashboard data prefetched by the command palette before testing its loading boundary.
+    // Start from a fresh document so this route tests the loading boundary without stale RSC data.
     await page.goto(repositoryPath);
     await expect(page.locator(".code-layout")).toBeVisible();
     await navigateWithRepositoryLock("/",
