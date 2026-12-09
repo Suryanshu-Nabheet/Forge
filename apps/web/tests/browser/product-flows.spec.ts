@@ -2844,10 +2844,14 @@ test.describe("Forge browser product flows", () => {
       let paused = false;
       const matcher = (url: URL) => url.pathname === path && url.searchParams.has("_rsc");
       const handler = async (route: Route) => {
+        const headers = route.request().headers();
+        if (headers["next-router-prefetch"] === "1" || headers.purpose === "prefetch") {
+          await route.continue();
+          return;
+        }
         paused = true;
         await wait;
-        const response = await route.fetch();
-        await route.fulfill({ response });
+        await route.continue();
       };
       await page.route(matcher, handler);
 
