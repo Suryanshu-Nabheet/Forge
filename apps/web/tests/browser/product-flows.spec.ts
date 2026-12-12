@@ -2031,6 +2031,23 @@ test.describe("Forge browser product flows", () => {
     });
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
+    // Re-arm after Next has initialized so a later history shim cannot replace the blocker.
+    await page.evaluate(({ targetPath, marker }) => {
+      const originalPushState = window.history.pushState.bind(window.history);
+      const originalReplaceState = window.history.replaceState.bind(window.history);
+      const blocksTarget = (url?: string | URL | null) => {
+        if (!url || new URL(String(url), window.location.href).pathname !== targetPath) return false;
+        window.sessionStorage.setItem(marker, "blocked");
+        return true;
+      };
+      window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
+        if (!blocksTarget(url)) originalPushState(state, title, url);
+      }) as History["pushState"];
+      window.history.replaceState = ((state: unknown, title: string, url?: string | URL | null) => {
+        if (!blocksTarget(url)) originalReplaceState(state, title, url);
+      }) as History["replaceState"];
+      window.sessionStorage.removeItem(marker);
+    }, { targetPath: prDetailPath, marker: urlCommitBlockedMarker });
     page.on("request", trackValidRscFallback);
     await page.locator(".pull-list-row").click();
     const validRsc = await validPrRscResponse;
