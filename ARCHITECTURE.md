@@ -207,7 +207,7 @@ Per-repo hooks (`webhooks` table) receive events on push (from the post-receive 
 pull_request open (auto + manual), pr_merged (from the merge route), and ping (on hook
 creation). Delivery: POST the JSON payload with `X-Forge-Event`, `X-Forge-Delivery`, and
 `X-Forge-Signature: sha256=<HMAC-SHA256(secret, body)>` headers. Hardened: http(s) URLs,
-no redirect-following, 10s timeout, 64KB response cap, and rejection of loopback,
+redirect responses are recorded as failures and never followed, 10s timeout, 64KB response cap, and rejection of loopback,
 private, link-local, reserved, and metadata addresses. DNS results are checked and
 the chosen public address is pinned for each request to prevent rebinding. Every
 attempt is a `webhook_deliveries` row (status, responseStatus, durationMs, error). Delivery failures

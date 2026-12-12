@@ -623,15 +623,24 @@ describe("webhook failure delivery", () => {
 describe("bounded webhook failures", () => {
   it("records timeout and oversized-response failures within the diagnostic limit and permits redelivery", async () => {
     const port = await freePort();
-    const modes = new Map<string, "timeout" | "oversized" | "success">([
+    const modes = new Map<string, "timeout" | "oversized" | "redirect" | "success">([
       ["/timeout", "timeout"],
       ["/oversized", "oversized"],
+      ["/redirect", "redirect"],
     ]);
     const timers = new Set<NodeJS.Timeout>();
+    let redirectTargetHits = 0;
     const receiver = createServer((req, res) => {
       req.resume();
       req.once("end", () => {
-        const mode = modes.get(new URL(req.url ?? "/", "http://localhost").pathname);
+        const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+        if (pathname === "/redirect-target") {
+          redirectTargetHits += 1;
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        const mode = modes.get(pathname);
         if (mode === "timeout") {
           const timer = setTimeout(() => res.end("too late"), 12_000);
           timers.add(timer);
@@ -642,6 +651,9 @@ describe("bounded webhook failures", () => {
         } else if (mode === "oversized") {
           res.writeHead(200);
           res.end(Buffer.alloc(70 * 1024, "x"));
+        } else if (mode === "redirect") {
+          res.writeHead(302, { Location: `http://127.0.0.1:${port}/redirect-target` });
+          res.end();
         } else {
           res.writeHead(204);
           res.end();
@@ -662,6 +674,7 @@ describe("bounded webhook failures", () => {
       };
       const timeoutHook = await createHook("/timeout");
       const oversizedHook = await createHook("/oversized");
+      const redirectHook = await createHook("/redirect");
 
       const pat = await sfetch("/api/pats", {
         method: "POST",
@@ -678,8 +691,8 @@ describe("bounded webhook failures", () => {
       const waitForDelivery = async (hookId: number) => {
         const deadline = Date.now() + 30_000;
         while (Date.now() < deadline) {
-          const result = await db.query<{ id: number; status: string; error: string | null }>(
-            `SELECT id, status, error FROM webhook_deliveries WHERE webhook_id = $1 AND event = 'push' ORDER BY id DESC LIMIT 1`,
+          const result = await db.query<{ id: number; status: string; error: string | null; responseStatus: number | null }>(
+            `SELECT id, status, error, response_status AS "responseStatus" FROM webhook_deliveries WHERE webhook_id = $1 AND event = 'push' ORDER BY id DESC LIMIT 1`,
             [hookId],
           );
           const row = result.rows[0];
@@ -691,12 +704,16 @@ describe("bounded webhook failures", () => {
 
       const timeoutDelivery = await waitForDelivery(timeoutHook);
       const oversizedDelivery = await waitForDelivery(oversizedHook);
+      const redirectDelivery = await waitForDelivery(redirectHook);
       expect(timeoutDelivery.status).toBe("failed");
       expect(timeoutDelivery.error).toContain("timed out");
       expect(timeoutDelivery.error!.length).toBeLessThanOrEqual(512);
       expect(oversizedDelivery.status).toBe("failed");
       expect(oversizedDelivery.error).toContain("size limit");
       expect(oversizedDelivery.error!.length).toBeLessThanOrEqual(512);
+      expect(redirectDelivery.status).toBe("failed");
+      expect(redirectDelivery.responseStatus).toBe(302);
+      expect(redirectTargetHits).toBe(0);
 
       modes.set("/timeout", "success");
       const redelivery = await sfetch("/api/corp/widget/hooks", {

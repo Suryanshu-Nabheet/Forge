@@ -142,7 +142,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Limit authenticated SSE connections per user and release quota on disconnect; verify normal multi-tab use and reject excessive connections without affecting other users.
 - [ ] Validate `FORGE_WEBHOOK_EGRESS` and `FORGE_WEBHOOK_PRIVATE_CIDRS` during startup; reject malformed CIDRs and out-of-range prefixes with an actionable configuration error.
 - [ ] Test webhook DNS answers containing mixed public/private addresses and IPv4-mapped IPv6 targets; confirm every resolved address is checked before delivery.
-- [ ] Verify webhook HTTP redirects are recorded as failed deliveries without following them to an unchecked destination.
+- [x] Verify webhook HTTP redirects are recorded as failed deliveries without following them to an unchecked destination (enterprise integration asserts a 302 failure and zero requests to the redirect target; 36 tests passed).
 - [x] Serialize migration adoption and execution across concurrent web and worker processes with a database advisory lock; verify two competing startup processes, failure rollback, and retry. Full `pnpm check` passed (285 application tests; 20 recovery tests, 1 skipped).
 
 ## Reliability, Performance & Test Coverage
