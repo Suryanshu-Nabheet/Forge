@@ -47,6 +47,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Key issue sidebar state by repository and issue identity; verify each issue renders its own title, description, and labels after navigation.
 - [x] Add previous/next issue navigation and reset unsaved client state on same-segment issue transitions; verify both directions in Chromium.
 - [ ] Split browser product flows into independently provisioned scenarios so focused reruns do not depend on hidden test order.
+- [ ] Verify command-palette and file-finder keyboard navigation at 320px and 200% zoom; prevent clipped focus indicators and provide browser coverage for recovery and selection.
 - [x] Reconcile repository star/watch state when client navigation reuses the repository layout; verify fork-to-upstream navigation and counts in Chromium.
 - [x] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
 - [x] Recover manual pull-request creation when a valid RSC response does not commit; emit the repository navigation intent and retain the bounded document fallback.
@@ -83,7 +84,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Keep release publishing navigation reliable after normal success and a successful retry when the response was lost; verify the browser route and release list.
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
 
-- [ ] Add a root `global-error.tsx` boundary for root-layout failures with accessible recovery and a home link; verify the production build and recovery flow in a browser test.
+- [x] Add a root `global-error.tsx` boundary for root-layout failures with focused accessible recovery and a home link; production build and focused Chromium recovery test passed.
 - [x] Add a root `not-found.tsx` page with clear home and search navigation; cover direct navigation to a missing route.
 - [x] Keep repository and unread-count queries out of the shared layout render path; verify accessible delayed loading for dashboard, search, profile, and organization routes while preserving missing-route HTTP 404 responses.
 
@@ -111,6 +112,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Replace unbounded branch arrays passed to repository code and compare pages with bounded searchable selectors; verify branches outside the initial page remain selectable without serializing every ref in server props. Full `pnpm check` and all 8 browser flows passed.
 - [x] Replace the new pull request form's unbounded branch response with bounded, searchable base and head selectors; validate selected refs server-side. Full `pnpm check` and all 8 browser flows passed.
 - [x] Replace the blame page's unbounded branch lookup with an exact branch existence query; verify an explicit branch URL falls back safely without loading the full branch list (14 focused tests and workspace typecheck passed).
+- [ ] Cursor-paginate pull-request build-log replay beyond the newest 200 events; verify older pages and reconnect merging remain ordered and duplicate-free.
 - [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
 - [x] Reject invalid worker concurrency settings before job claims; test zero, fractional, out-of-range values, setting-specific errors, and queued-work preservation (CI run 235 passed).
 - [x] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; reject non-decimal integer syntax before job claims and preserve queued work.
@@ -126,6 +128,12 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [x] Verify semantic-index concurrency across two independent worker processes; correct the current single-worker fairness test name and prove other queues progress at the global cap (CI runs 234–235 passed).
 - [ ] Exercise Redis pull-request log fanout across two server processes, including reconnect replay, duplicate event IDs, and publish or subscriber failure; verify repository authorization.
+- [ ] Retry Redis SSE publisher/subscriber initialization after an initial outage; verify recovery, bounded retry behavior, and no duplicate client deliveries.
+- [ ] Validate Redis SSE envelopes for allowed channel shapes and serialized frame size before cross-process delivery; reject malformed and oversized frames.
+- [ ] Bound SSE writes for slow clients and clean up stalled response streams; verify one slow reader cannot grow process memory without limit or block healthy clients.
+- [ ] Close Redis publisher/subscriber connections during graceful shutdown; verify both web replicas exit after active work drains or the shutdown deadline expires.
+- [ ] Await HTTP server close and drain active requests before process exit; verify in-flight Git/API requests complete within the configured deadline.
+- [ ] Limit authenticated SSE connections per user and release quota on disconnect; verify normal multi-tab use and reject excessive connections without affecting other users.
 - [x] Serialize migration adoption and execution across concurrent web and worker processes with a database advisory lock; verify two competing startup processes, failure rollback, and retry. Full `pnpm check` passed (285 application tests; 20 recovery tests, 1 skipped).
 
 ## Reliability, Performance & Test Coverage

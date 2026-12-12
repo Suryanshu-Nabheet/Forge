@@ -13,6 +13,10 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
+  if (process.env.FORGE_TEST_ROOT_LAYOUT_ERROR === "1"
+    && cookieStore.get("forge-test-root-layout-error")?.value === "1") {
+    throw new Error("test-only root layout failure");
+  }
   const theme = cookieStore.get("forge-theme")?.value === "light" ? "light" : "dark";
   const user = await currentUser().catch(() => null);
   return (

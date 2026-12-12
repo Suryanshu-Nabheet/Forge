@@ -56,6 +56,7 @@ export default defineConfig({
       FORGE_SSH_PORT: String(sshPort),
       FORGE_SECRET: "forge-browser-test-secret-not-for-production",
       FORGE_HOOK_TOKEN: "forge-browser-test-hook-token",
+      FORGE_TEST_ROOT_LAYOUT_ERROR: "1",
       ANTHROPIC_API_KEY: "",
       NODE_ENV: "production",
     },

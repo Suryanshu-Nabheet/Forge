@@ -34,6 +34,28 @@ let reviewerContext: BrowserContext | null = null;
 test.describe("Forge browser product flows", () => {
   test.describe.configure({ mode: "serial" });
 
+  test("recovers from a root layout failure with an accessible retry", async ({ page }) => {
+    await page.context().addCookies([{
+      name: "forge-test-root-layout-error",
+      value: "1",
+      url: baseURL,
+      httpOnly: false,
+    }]);
+    await page.goto("/");
+
+    const heading = page.getByRole("heading", { name: "Forge could not start this page" });
+    await expect(heading).toBeVisible();
+    await expect(heading).toBeFocused();
+    await expect(page.getByRole("link", { name: "Back to Forge" })).toHaveAttribute("href", "/");
+    expect(await page.getByRole("alert").innerText()).not.toContain("test-only root layout failure");
+
+    await page.evaluate(() => {
+      document.cookie = "forge-test-root-layout-error=; Max-Age=0; Path=/";
+    });
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
+  });
+
   test("offers recovery links and focus for missing organizations and repositories", async ({ page }) => {
     const response = await page.goto("/this-route-does-not-exist");
     expect(response?.status()).toBe(404);
