@@ -82,14 +82,21 @@ describe("production recovery paths", () => {
       dialect: "postgresql",
       entries: [{ idx: 0, version: "7", when: 1000, tag: "0000_recovery_base", breakpoints: true }],
     }));
-    await writeFile(basePath, "CREATE TABLE recovery_baseline (id integer PRIMARY KEY);");
+    await writeFile(basePath, [
+      "CREATE TABLE recovery_baseline (id integer PRIMARY KEY);",
+      "--> statement-breakpoint",
+      "SELECT pg_sleep(1);",
+    ].join("\n"));
     await writeFile(interruptedPath, [
       "CREATE TABLE recovery_partial (id integer PRIMARY KEY);",
       "--> statement-breakpoint",
       "SELECT 1 / 0;",
     ].join("\n"));
 
-    await runMigrationProcess(migrationDbUrl, migrationsDir);
+    await Promise.all([
+      runMigrationProcess(migrationDbUrl, migrationsDir),
+      runMigrationProcess(migrationDbUrl, migrationsDir),
+    ]);
     await writeFile(journalPath, JSON.stringify({
       version: "7",
       dialect: "postgresql",

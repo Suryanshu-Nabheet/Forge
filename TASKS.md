@@ -126,7 +126,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [x] Verify semantic-index concurrency across two independent worker processes; correct the current single-worker fairness test name and prove other queues progress at the global cap (CI runs 234–235 passed).
 - [ ] Exercise Redis pull-request log fanout across two server processes, including reconnect replay, duplicate event IDs, and publish or subscriber failure; verify repository authorization.
-- [ ] Serialize migration startup across concurrent web and worker processes; test competing startups and recovery after a migration failure.
+- [x] Serialize migration adoption and execution across concurrent web and worker processes with a database advisory lock; verify two competing startup processes, failure rollback, and retry. Full `pnpm check` passed (285 application tests; 20 recovery tests, 1 skipped).
 
 ## Reliability, Performance & Test Coverage
 

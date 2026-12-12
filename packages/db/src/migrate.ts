@@ -14,12 +14,17 @@ import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { sql } from "drizzle-orm";
-import { db } from "./db";
+import { withAdvisoryLock, type DbSession } from "./db";
 
 const JOURNAL = "drizzle.__drizzle_migrations";
+const MIGRATION_LOCK_NAMESPACE = 0x464f5247; // "FORG"; stable across web and worker processes.
 
 /** Apply pending migrations. Idempotent; safe to call at every boot. */
 export async function runMigrations(): Promise<void> {
+  await withAdvisoryLock(MIGRATION_LOCK_NAMESPACE, "schema-migrations", migrateLocked);
+}
+
+async function migrateLocked(migrationDb: DbSession): Promise<void> {
   // The SQL files live next to the web app that owns drizzle.config.ts.
   // Resolve from the monorepo root so both dev (apps/web cwd) and the
   // standalone worker work.
@@ -63,13 +68,13 @@ export async function runMigrations(): Promise<void> {
         tag: e.tag,
       };
     });
-    const adopted = await adoptPreMigrationDatabase(hashes, dir);
+    const adopted = await adoptPreMigrationDatabase(migrationDb, hashes, dir);
     if (adopted) {
       console.log(`[db] adopted pre-migration schema entries (journal was empty; objects verified per entry)`);
     }
   }
 
-  await migrate(db, { migrationsFolder: dir });
+  await migrate(migrationDb, { migrationsFolder: dir });
 }
 
 /**
@@ -93,17 +98,18 @@ function allCreatedTables(sqlText: string): string[] {
 }
 
 async function adoptPreMigrationDatabase(
+  migrationDb: DbSession,
   entries: Array<{ hash: string; when: number; probe: string | null; tag: string }>,
   dir: string,
 ): Promise<boolean> {
-  const journalExists = await db.execute(sql`SELECT to_regclass(${JOURNAL}) AS t`);
+  const journalExists = await migrationDb.execute(sql`SELECT to_regclass(${JOURNAL}) AS t`);
   const hasJournal = Boolean((journalExists.rows[0] as { t: string | null } | undefined)?.t);
   if (!hasJournal) return false; // fresh DB — migrate() creates the journal
 
-  const journalRows = await db.execute(sql`SELECT count(*)::int AS n FROM ${sql.raw(JOURNAL)}`);
+  const journalRows = await migrationDb.execute(sql`SELECT count(*)::int AS n FROM ${sql.raw(JOURNAL)}`);
   if ((journalRows.rows[0] as { n: number }).n > 0) return false;
 
-  const userTables = await db.execute(sql`
+  const userTables = await migrationDb.execute(sql`
     SELECT count(*)::int AS n FROM information_schema.tables
     WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
   `);
@@ -135,7 +141,7 @@ async function adoptPreMigrationDatabase(
       // re-push-synced by an operator who accepts the drift.
       const missing = [];
       for (const t of created) {
-        const ex = await db.execute(sql`SELECT to_regclass(${`public.${t}`}) AS t`);
+        const ex = await migrationDb.execute(sql`SELECT to_regclass(${`public.${t}`}) AS t`);
         if (!Boolean((ex.rows[0] as { t: string | null } | undefined)?.t)) missing.push(t);
       }
       if (missing.length > 0) {
@@ -148,9 +154,9 @@ async function adoptPreMigrationDatabase(
       );
     }
     if (e.probe === null) continue;
-    const exists = await db.execute(sql`SELECT to_regclass(${`public.${e.probe}`}) AS t`);
+    const exists = await migrationDb.execute(sql`SELECT to_regclass(${`public.${e.probe}`}) AS t`);
     if (Boolean((exists.rows[0] as { t: string | null } | undefined)?.t)) {
-      await db.execute(sql`
+      await migrationDb.execute(sql`
         INSERT INTO ${sql.raw(JOURNAL)} (hash, created_at)
         VALUES (${e.hash}, ${e.when + i})
       `);
