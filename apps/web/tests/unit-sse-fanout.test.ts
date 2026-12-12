@@ -78,4 +78,68 @@ describe("Redis SSE fanout", () => {
     expect(frames).toEqual(['event: log\ndata: {"id":9}\n\n']);
     expect(initialize).toHaveBeenCalledOnce();
   });
+
+  it("recovers an idle replica with capped background retries and delivers each event once", async () => {
+    vi.useFakeTimers();
+    try {
+      const subscribers = new Set<Subscriber>();
+      const localFrames: string[] = [];
+      const remoteFrames: string[] = [];
+      let attempts = 0;
+      const initialize = vi.fn(async (onMessage: Subscriber): Promise<SseFanoutPublisher> => {
+        attempts += 1;
+        if (attempts < 4) throw new Error("Redis unavailable");
+        subscribers.add(onMessage);
+        return {
+          publish: async (_channel, message) => {
+            for (const subscriber of subscribers) subscriber(message);
+            return subscribers.size;
+          },
+        };
+      });
+      const publisherReplica = createSseFanout({
+        origin: 303,
+        enabled: true,
+        initialize,
+        deliverLocal: (_channel, frame) => localFrames.push(frame),
+        retry: { baseDelayMs: 100, maxDelayMs: 200 },
+      });
+      const receiverReplica = createSseFanout({
+        origin: 404,
+        enabled: true,
+        initialize: async (onMessage) => {
+          subscribers.add(onMessage);
+          return { publish: async (_channel, message) => {
+            for (const subscriber of subscribers) subscriber(message);
+            return subscribers.size;
+          } };
+        },
+        deliverLocal: (_channel, frame) => remoteFrames.push(frame),
+      });
+
+      expect(await publisherReplica.start()).toBe(false);
+      expect(await receiverReplica.start()).toBe(true);
+      expect(initialize).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(initialize).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(199);
+      expect(initialize).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(initialize).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(199);
+      expect(initialize).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(initialize).toHaveBeenCalledTimes(4);
+
+      publisherReplica.publish("acme/widget/pr-7", "log", { id: 77, message: "recovered" });
+      await vi.waitFor(() => expect(remoteFrames).toHaveLength(1));
+      expect(localFrames).toEqual(['event: log\ndata: {"id":77,"message":"recovered"}\n\n']);
+      expect(remoteFrames).toEqual(localFrames);
+      await publisherReplica.close();
+      await receiverReplica.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
