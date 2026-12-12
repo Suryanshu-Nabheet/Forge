@@ -9,6 +9,7 @@ import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 import { livenessResponse, readinessResponse } from "./health";
 import { createRetryingInitializer } from "./retrying-initializer";
 import { formatSseFrame, parseSseEnvelope, serializeSseEnvelope } from "./sse-envelope";
+import { SseClientRegistry } from "./sse-clients";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -140,7 +141,7 @@ async function main() {
           res.end("authentication required");
           return;
         }
-        await handleSse(req, res, pathname);
+        await handleSse(res, pathname);
         return;
       }
 
@@ -213,7 +214,7 @@ function readBody(req: import("node:http").IncomingMessage, limit = 10 * 1024 * 
 }
 
 // ---- SSE plumbing: channels keyed by subject (e.g. /api/sse/pr-12) ----
-const sseClients = new Map<string, Set<import("node:http").ServerResponse>>();
+const sseClients = new SseClientRegistry();
 
 // ---------- Redis pub/sub fanout (multi-replica) ----------
 // With REDIS_URL set, publishes also go to a Redis channel and every
@@ -273,11 +274,7 @@ const getSsePublisher = createRetryingInitializer<PubSubLike>(async () => {
 
 /** Deliver a frame to this process's local subscribers only. */
 function deliverLocal(channel: string, frame: string): void {
-  const clients = sseClients.get(channel);
-  if (!clients) return;
-  for (const res of clients) {
-    res.write(frame);
-  }
+  sseClients.publish(channel, frame);
 }
 
 export function ssePublish(channel: string, event: string, data: unknown): void {
@@ -384,7 +381,7 @@ async function authorizeSseRepo(
   return member.length > 0 && roleCanRead(member[0]!.role);
 }
 
-async function handleSse(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, pathname: string) {
+async function handleSse(res: import("node:http").ServerResponse, pathname: string) {
   const channel = pathname.replace(/^\/api\/sse\//, "");
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -392,19 +389,15 @@ async function handleSse(req: import("node:http").IncomingMessage, res: import("
     Connection: "keep-alive",
     "X-Accel-Buffering": "no",
   });
-  res.write(": connected\n\n");
+  sseClients.add(channel, res);
+  sseClients.send(res, ": connected\n\n");
   // Heartbeat keeps proxies with idle read timeouts (nginx default 60s)
   // from closing the stream during quiet builds.
   const heartbeat = setInterval(() => {
-    res.write(": ping\n\n");
+    sseClients.send(res, ": ping\n\n");
   }, 15_000);
-  const set = sseClients.get(channel) ?? new Set();
-  set.add(res);
-  sseClients.set(channel, set);
-  req.on("close", () => {
+  res.on("close", () => {
     clearInterval(heartbeat);
-    set.delete(res);
-    if (set.size === 0) sseClients.delete(channel);
   });
 }
 

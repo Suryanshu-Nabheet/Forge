@@ -193,6 +193,8 @@ Postgres-backed queue: `job_queue` table, atomic claim via a single `UPDATE … 
 
 Known job queues: `semantic_index`, `pr_review`, `qa_answer`, `intent_plan`, `preview_build`, and `branch_delete_reconcile`. Before dispatch, the worker validates each persisted queue name and its required payload fields. Unknown queues and malformed payloads fail immediately with an error recorded on both the queue row and its `job_runs` diagnostic row; unknown names use the `unknown` run type. Transient handler failures continue through the normal retry policy. Each claimed attempt gets a `job_runs` row, and handlers emit progress to `job_events` where applicable (streamed to the UI over SSE for pull-request jobs).
 
+Authenticated SSE streams use allowlisted channel shapes and a 64 KiB serialized Redis envelope limit. Redis fanout is optional; each process delivers locally and uses a dedicated subscriber to relay validated frames from other replicas while suppressing its own publications. Each connected client has a 256 KiB pending-frame budget; further frames queue while the socket is backpressured, and an over-budget or non-draining client is closed. A 30-second drain deadline bounds how long a blocked response remains registered. Heartbeats use the same per-client bounds. Pull-request log clients recover missed lines from the persisted log replay endpoint after reconnecting.
+
 ## 6b. Webhooks (`packages/jobs/src/webhooks.ts`)
 
 Per-repo hooks (`webhooks` table) receive events on push (from the post-receive handler),

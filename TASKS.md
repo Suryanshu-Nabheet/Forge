@@ -130,7 +130,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Exercise Redis pull-request log fanout across two server processes, including reconnect replay, duplicate event IDs, and publish or subscriber failure; verify repository authorization.
 - [ ] Retry Redis SSE publisher/subscriber initialization after an initial outage; verify recovery, bounded retry behavior, and no duplicate client deliveries.
 - [ ] Validate Redis SSE envelopes for allowed channel shapes and serialized frame size before cross-process delivery; reject malformed and oversized frames.
-- [ ] Bound SSE writes for slow clients and clean up stalled response streams; verify one slow reader cannot grow process memory without limit or block healthy clients.
+- [x] Bound SSE writes for slow clients and clean up stalled response streams; verify one slow reader cannot grow process memory without limit or block healthy clients (four focused tests; full `pnpm check` passed: 295 application tests, 20 recovery tests, 1 skipped).
 - [ ] Close Redis publisher/subscriber connections during graceful shutdown; verify both web replicas exit after active work drains or the shutdown deadline expires.
 - [ ] Await HTTP server close and drain active requests before process exit; verify in-flight Git/API requests complete within the configured deadline.
 - [ ] Limit authenticated SSE connections per user and release quota on disconnect; verify normal multi-tab use and reject excessive connections without affecting other users.
