@@ -207,6 +207,48 @@ describe("authorization perimeter", () => {
     expect(res.status).toBe(401);
   });
 
+  it("limits active SSE streams per user and returns quota after disconnect", async () => {
+    const adaFetch = jarFetch(ada);
+    const malloryFetch = jarFetch(mallory);
+    const adaStreams: Response[] = [];
+    const otherUserStreams: Response[] = [];
+    try {
+      for (let index = 0; index < 5; index++) {
+        const response = await adaFetch("/api/sse/pr-activity");
+        expect(response.status).toBe(200);
+        adaStreams.push(response);
+      }
+
+      const overLimit = await adaFetch("/api/sse/pr-activity");
+      expect(overLimit.status).toBe(429);
+      expect(overLimit.headers.get("retry-after")).toBe("15");
+      expect(await overLimit.text()).toContain("close an unused tab");
+
+      const otherUser = await malloryFetch("/api/sse/pr-activity");
+      expect(otherUser.status).toBe(200);
+      otherUserStreams.push(otherUser);
+
+      await adaStreams[0]!.body?.cancel();
+      let replacement: Response | undefined;
+      const deadline = Date.now() + 1_000;
+      while (!replacement && Date.now() < deadline) {
+        const candidate = await adaFetch("/api/sse/pr-activity");
+        if (candidate.status === 200) replacement = candidate;
+        else {
+          expect(candidate.status).toBe(429);
+          await candidate.text();
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
+      expect(replacement?.status).toBe(200);
+      if (replacement) adaStreams.push(replacement);
+    } finally {
+      await Promise.all([...adaStreams, ...otherUserStreams].map(async (response) => {
+        await response.body?.cancel().catch(() => {});
+      }));
+    }
+  });
+
   it("PAT revocation: create → use → revoke → rejected", async () => {
     const af = jarFetch(ada);
     const created = await af("/api/pats", {

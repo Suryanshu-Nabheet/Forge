@@ -159,13 +159,13 @@ async function main() {
 
       // 3. SSE stream for job logs / PR page live updates (auth required)
       if (pathname.startsWith("/api/sse/")) {
-        const allowed = await authorizeSse(req, pathname);
-        if (!allowed) {
+        const userId = await authorizeSse(req, pathname);
+        if (userId === null) {
           res.writeHead(401, { "Content-Type": "text/plain" });
           res.end("authentication required");
           return;
         }
-        await handleSse(res, pathname);
+        await handleSse(res, pathname, userId);
         return;
       }
 
@@ -341,22 +341,22 @@ export function ssePublish(channel: string, event: string, data: unknown): void 
 }
 
 /** SSE auth: session cookie required; channel subjects verify repo read access. */
-async function authorizeSse(req: import("node:http").IncomingMessage, pathname: string): Promise<boolean> {
+async function authorizeSse(req: import("node:http").IncomingMessage, pathname: string): Promise<number | null> {
   const { userFromSessionToken, db, pullRequests, jobRuns, repositories, organizations, orgMembers } = await import("@forge/db");
   const { and, eq } = await import("drizzle-orm");
 
   // Extract the session cookie from the raw header (no Next context here).
   const cookieHeader = String(req.headers.cookie ?? "");
   const match = /(?:^|;\s*)forge_session=([^;]+)/.exec(cookieHeader);
-  if (!match) return false;
+  if (!match) return null;
   let token: string;
   try {
     token = decodeURIComponent(match[1]!);
   } catch {
-    return false;
+    return null;
   }
   const user = await userFromSessionToken(token);
-  if (!user) return false;
+  if (!user) return null;
 
   // Channel forms:
   //   <org>/<repo>/pr-<number>   PR live logs (repo-scoped, by display number)
@@ -379,7 +379,7 @@ async function authorizeSse(req: import("node:http").IncomingMessage, pathname: 
         eq(pullRequests.number, Number(numStr)),
       ))
       .limit(1);
-    return await authorizeSseRepo(rows[0], user.id, db, orgMembers, and, eq);
+    return (await authorizeSseRepo(rows[0], user.id, db, orgMembers, and, eq)) ? user.id : null;
   }
 
   const legacyPr = /^pr-(\d+)$/.exec(rest);
@@ -391,7 +391,7 @@ async function authorizeSse(req: import("node:http").IncomingMessage, pathname: 
       .innerJoin(organizations, eq(organizations.id, repositories.orgId))
       .where(eq(pullRequests.id, Number(legacyPr[1])))
       .limit(1);
-    return await authorizeSseRepo(rows[0], user.id, db, orgMembers, and, eq);
+    return (await authorizeSseRepo(rows[0], user.id, db, orgMembers, and, eq)) ? user.id : null;
   }
 
   const jobMatch = /^job-(\d+)$/.exec(rest);
@@ -403,15 +403,15 @@ async function authorizeSse(req: import("node:http").IncomingMessage, pathname: 
       .innerJoin(organizations, eq(organizations.id, repositories.orgId))
       .where(eq(jobRuns.id, Number(jobMatch[1])))
       .limit(1);
-    return await authorizeSseRepo(rows[0], user.id, db, orgMembers, and, eq);
+    return (await authorizeSseRepo(rows[0], user.id, db, orgMembers, and, eq)) ? user.id : null;
   }
 
   if (rest === "pr-activity") {
     // This global channel carries only a generic tick with no repository or
     // job identifiers; any authenticated user may listen.
-    return true;
+    return user.id;
   }
-  return false;
+  return null;
 }
 
 async function authorizeSseRepo(
@@ -433,15 +433,23 @@ async function authorizeSseRepo(
   return member.length > 0 && roleCanRead(member[0]!.role);
 }
 
-async function handleSse(res: import("node:http").ServerResponse, pathname: string) {
+async function handleSse(res: import("node:http").ServerResponse, pathname: string, userId: number) {
   const channel = pathname.replace(/^\/api\/sse\//, "");
+  if (!sseClients.add(channel, res, userId)) {
+    res.writeHead(429, {
+      "Content-Type": "text/plain",
+      "Retry-After": "15",
+      "Cache-Control": "no-store",
+    });
+    res.end("too many open event streams for this account; close an unused tab and retry");
+    return;
+  }
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache, no-transform",
     Connection: "keep-alive",
     "X-Accel-Buffering": "no",
   });
-  sseClients.add(channel, res);
   sseClients.send(res, ": connected\n\n");
   // Heartbeat keeps proxies with idle read timeouts (nginx default 60s)
   // from closing the stream during quiet builds.

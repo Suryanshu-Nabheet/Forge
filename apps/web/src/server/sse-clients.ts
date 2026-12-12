@@ -20,13 +20,18 @@ interface Client {
 export class SseClientRegistry {
   private readonly channels = new Map<string, Set<Client>>();
   private readonly byResponse = new WeakMap<SseWritable, Client>();
+  private readonly byUser = new Map<number, Set<Client>>();
 
   constructor(
     private readonly slowClientTimeoutMs = 30_000,
     private readonly maxQueuedBytes = 256 * 1024,
+    private readonly maxConnectionsPerUser = 5,
   ) {}
 
-  add(channel: string, response: SseWritable): () => void {
+  add(channel: string, response: SseWritable, userId: number): (() => void) | null {
+    const userClients = this.byUser.get(userId) ?? new Set<Client>();
+    if (userClients.size >= this.maxConnectionsPerUser) return null;
+
     const clients = this.channels.get(channel) ?? new Set<Client>();
     const client: Client = {
       response,
@@ -42,6 +47,9 @@ export class SseClientRegistry {
     client.remove = () => {
       if (!clients.delete(client)) return;
       this.byResponse.delete(response);
+      const userSet = this.byUser.get(userId);
+      userSet?.delete(client);
+      if (userSet?.size === 0) this.byUser.delete(userId);
       response.off("close", closeListener);
       if (client.drainListener) response.off("drain", client.drainListener);
       if (client.timeout) clearTimeout(client.timeout);
@@ -53,6 +61,8 @@ export class SseClientRegistry {
     };
     clients.add(client);
     this.channels.set(channel, clients);
+    userClients.add(client);
+    this.byUser.set(userId, userClients);
     this.byResponse.set(response, client);
     response.on("close", closeListener);
     return client.remove;
