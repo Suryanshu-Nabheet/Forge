@@ -9,12 +9,17 @@ interface BranchSwitcherProps {
   org: string;
   repo: string;
   branch: string;
-  branches: string[];
+  branchCount: number;
   path: string;
   destination?: string;
 }
 
-export function BranchSwitcher({ org, repo, branch, branches, path, destination }: BranchSwitcherProps) {
+interface BranchPageResponse {
+  branches: string[];
+  nextCursor: string | null;
+}
+
+export function BranchSwitcher({ org, repo, branch, branchCount, path, destination }: BranchSwitcherProps) {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -22,9 +27,41 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const availableBranches = branches.length > 0 ? branches : [branch];
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const matches = availableBranches.filter((candidate) => candidate.toLocaleLowerCase().includes(normalizedQuery));
+  const [matches, setMatches] = useState<string[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(false);
+      const params = new URLSearchParams({ limit: "50", q: query });
+      void fetch(`/api/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/branches?${params}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      }).then(async (response) => {
+        if (!response.ok) throw new Error("Branch search failed");
+        const page = await response.json() as BranchPageResponse;
+        setMatches(page.branches);
+        setNextCursor(page.nextCursor);
+      }).catch((cause: unknown) => {
+        if (cause instanceof DOMException && cause.name === "AbortError") return;
+        setMatches([]);
+        setNextCursor(null);
+        setError(true);
+      }).finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, org, query, repo, retry]);
 
   useEffect(() => {
     if (!open) return;
@@ -61,6 +98,24 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
   const close = () => {
     setOpen(false);
     setQuery("");
+  };
+
+  const loadMore = async () => {
+    if (!nextCursor || loading) return;
+    setLoading(true);
+    setError(false);
+    const params = new URLSearchParams({ limit: "50", q: query, cursor: nextCursor });
+    try {
+      const response = await fetch(`/api/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/branches?${params}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Branch search failed");
+      const page = await response.json() as BranchPageResponse;
+      setMatches((current) => [...current, ...page.branches]);
+      setNextCursor(page.nextCursor);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const selectBranch = (selected: string) => {
@@ -126,8 +181,15 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
               spellCheck={false}
             />
           </div>
-          <div id="branch-switcher-options" className="branch-switcher-options" role="listbox" aria-label="Branches">
-            {matches.length === 0 ? (
+          <div id="branch-switcher-options" className="branch-switcher-options" role="listbox" aria-label="Branches" aria-busy={loading}>
+            {loading && matches.length === 0 ? (
+              <p className="branch-switcher-empty" role="status">Loading branches…</p>
+            ) : error && matches.length === 0 ? (
+              <div className="branch-switcher-empty" role="alert">
+                <span>Could not load branches.</span>
+                <button type="button" className="btn text-xs" onClick={() => setRetry((value) => value + 1)}>Retry</button>
+              </div>
+            ) : matches.length === 0 ? (
               <p className="branch-switcher-empty" role="status">No branches match “{query.trim()}”.</p>
             ) : matches.map((candidate, index) => (
               <Link
@@ -159,7 +221,11 @@ export function BranchSwitcher({ org, repo, branch, branches, path, destination 
             ))}
           </div>
           <div className="branch-switcher-footer">
-            <span>{availableBranches.length} {availableBranches.length === 1 ? "branch" : "branches"}</span>
+            {error && matches.length > 0 && <span role="alert">Could not load more branches.</span>}
+            {nextCursor && <button type="button" className="link-button" onClick={() => void loadMore()} disabled={loading}>
+              {loading ? "Loading…" : "Load more branches"}
+            </button>}
+            <span>{branchCount} {branchCount === 1 ? "branch" : "branches"}</span>
             <kbd>↑</kbd><kbd>↓</kbd><span>move</span><kbd>Enter</kbd><span>switch</span>
           </div>
         </div>

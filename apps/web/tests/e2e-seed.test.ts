@@ -211,7 +211,10 @@ describe("first-run demo seed", () => {
 
     const repository = await fetch(`${BASE}/acme/iris`);
     expect(repository.status).toBe(200);
-    expect(await repository.text()).toContain("i3-admin-revocation");
+    expect(await repository.text()).toContain("Repository files on main");
+    const branchResponse = await fetch(`${BASE}/api/acme/iris/branches`);
+    expect(branchResponse.status).toBe(200);
+    expect((await branchResponse.json() as { branches: string[] }).branches).toContain("i3-admin-revocation");
 
     const login = await fetch(`${BASE}/api/auth/login`, {
       method: "POST",

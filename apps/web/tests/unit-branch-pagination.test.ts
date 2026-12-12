@@ -3,6 +3,7 @@ import {
   encodeBranchCursor,
   parseBranchCursor,
   parseBranchPageSize,
+  parseBranchSearchQuery,
 } from "../src/server/branch-pagination";
 
 describe("branch pagination cursors", () => {
@@ -37,5 +38,14 @@ describe("branch page size", () => {
     for (const value of ["", "0", "101", "2.5", "1e2", "-1"]) {
       expect(parseBranchPageSize(value)).toBeNull();
     }
+  });
+});
+
+describe("branch search query", () => {
+  it("trims queries and enforces a UTF-8 byte limit", () => {
+    expect(parseBranchSearchQuery(undefined)).toBe("");
+    expect(parseBranchSearchQuery("  feature/search  ")).toBe("feature/search");
+    expect(parseBranchSearchQuery("é".repeat(128))).toBe("é".repeat(128));
+    expect(parseBranchSearchQuery("é".repeat(129))).toBeNull();
   });
 });

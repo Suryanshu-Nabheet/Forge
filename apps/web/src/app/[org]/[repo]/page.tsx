@@ -1,6 +1,6 @@
 import { findVisibleRepo } from "@/server/authz";
 import Link from "next/link";
-import { listBranchesDb, resolveBranchSha, repoTree, repoBlob, repoCommits } from "@/server/api";
+import { branchExistsDb, countBranchesDb, resolveBranchSha, repoTree, repoBlob, repoCommits } from "@/server/api";
 import { repoGitDir, treePathCommits, type TreePathCommit } from "@forge/git";
 import { Markdown } from "@/components/Markdown";
 import { highlightCode, langFor } from "@/server/highlight";
@@ -28,8 +28,11 @@ export default async function CodePage({ params, searchParams }: PageProps) {
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
   const gitDir = repoGitDir(org, repo);
 
-  const branches = await listBranchesDb(info.repoId);
-  const branch = branchParam && branches.includes(branchParam) ? branchParam : info.defaultBranch;
+  const [requestedBranchExists, branchCount] = await Promise.all([
+    branchParam ? branchExistsDb(info.repoId, branchParam) : Promise.resolve(false),
+    countBranchesDb(info.repoId),
+  ]);
+  const branch = branchParam && requestedBranchExists ? branchParam : info.defaultBranch;
   const sha = await resolveBranchSha(gitDir, branch, info.defaultBranch);
   const treePath = pathParam ?? "";
 
@@ -78,10 +81,10 @@ export default async function CodePage({ params, searchParams }: PageProps) {
       <section className="min-w-0">
         <div className="code-toolbar">
           <Link prefetch={false} href={"/" + org} className="code-toolbar-link" aria-label={"Open organization " + org}>{org}</Link>
-          <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} path={treePath} />
+          <BranchSwitcher org={org} repo={repo} branch={branch} branchCount={branchCount} path={treePath} />
           <FileFinder org={org} repo={repo} branch={branch} path={treePath} />
-          {branches.length > 1 && (
-            <a href={`/${org}/${repo}/branches`} className="code-toolbar-link">{branches.length} branches</a>
+          {branchCount > 1 && (
+            <a href={`/${org}/${repo}/branches`} className="code-toolbar-link">{branchCount} branches</a>
           )}
           <div className="flex-1" />
           <CloneControl url={cloneBase() + "/git/" + org + "/" + repo + ".git"} />
@@ -157,7 +160,7 @@ export default async function CodePage({ params, searchParams }: PageProps) {
             <p>{info.description || "No repository description has been added yet."}</p>
             <div className="sidebar-detail"><span>Visibility</span><strong className="inline-flex items-center gap-1.5">{info.visibility === "public" ? <Globe2 size={13} aria-hidden="true" /> : <LockKeyhole size={13} aria-hidden="true" />}{info.visibility}</strong></div>
             <div className="sidebar-detail"><span>Default branch</span><strong className="inline-flex items-center gap-1.5 mono text-[11px]"><GitBranch size={13} aria-hidden="true" />{info.defaultBranch}</strong></div>
-            <div className="sidebar-detail"><span>Branches</span><strong>{branches.length}</strong></div>
+            <div className="sidebar-detail"><span>Branches</span><strong>{branchCount}</strong></div>
             <div className="sidebar-detail"><span>Latest commit</span><strong className="mono text-[11px]">{sha?.slice(0, 7) ?? "—"}</strong></div>
           </div>
         </section>

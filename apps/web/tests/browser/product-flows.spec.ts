@@ -612,6 +612,25 @@ test.describe("Forge browser product flows", () => {
       expect((await previousResponse.json() as BranchResponse).branches).toEqual(first.branches);
       expect((await page.context().request.get(`${endpoint}?limit=101`)).status()).toBe(400);
       expect((await page.context().request.get(`${endpoint}?cursor=not-base64!`)).status()).toBe(400);
+      const filteredResponse = await page.context().request.get(`${endpoint}?q=pagination-fixture-105&limit=50`);
+      expect(filteredResponse.ok()).toBe(true);
+      expect((await filteredResponse.json() as BranchResponse).branches).toEqual(["pagination-fixture-105"]);
+      expect((await page.context().request.get(`${endpoint}?q=${"x".repeat(257)}`)).status()).toBe(400);
+
+      await page.goto(`/${org}/${repo}`);
+      await page.getByRole("button", { name: /Select branch/ }).click();
+      await page.getByRole("searchbox", { name: "Search branches" }).fill("pagination-fixture-105");
+      const branchOption = page.getByRole("option", { name: "pagination-fixture-105" });
+      await expect(branchOption).toBeVisible();
+      await branchOption.click();
+      await expect(page).toHaveURL(/ref=pagination-fixture-105/);
+
+      await page.goto(`/${org}/${repo}/compare`);
+      await page.getByRole("combobox", { name: "compare branch" }).fill("pagination-fixture-105");
+      const compareBranchOption = page.getByRole("option", { name: "pagination-fixture-105" });
+      await expect(compareBranchOption).toBeVisible();
+      await compareBranchOption.click();
+      await expect(page.getByRole("combobox", { name: "compare branch" })).toHaveValue("pagination-fixture-105");
 
       await page.goto(`/${org}/${repo}/branches`);
       const rows = page.locator(".branch-list-row");
@@ -1700,8 +1719,12 @@ test.describe("Forge browser product flows", () => {
       (url) => url.pathname === `/${org}/${repo}/compare` && url.searchParams.has("_rsc"),
       async () => expect(page.getByRole("heading", { name: "Compare" })).toBeVisible(),
     );
-    await page.locator('select[name="base"]').selectOption("main");
-    await page.locator('select[name="head"]').selectOption("feature-browser");
+    const baseBranch = page.getByRole("combobox", { name: "base branch" });
+    await baseBranch.fill("main");
+    await page.getByRole("option", { name: "main", exact: true }).click();
+    const headBranch = page.getByRole("combobox", { name: "compare branch" });
+    await headBranch.fill("feature-browser");
+    await page.getByRole("option", { name: "feature-browser", exact: true }).click();
     const compareButton = page.getByRole("button", { name: "Compare", exact: true });
     await expectClientRouteTransition(
       page,
@@ -1717,8 +1740,8 @@ test.describe("Forge browser product flows", () => {
     );
     await expectClientHistoryNavigation(page, "back", async () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/compare$`));
-      await expect(page.locator('select[name="base"]')).toHaveValue("main");
-      await expect(page.locator('select[name="head"]')).toHaveValue("feature-browser");
+      await expect(baseBranch).toHaveValue("main");
+      await expect(headBranch).toHaveValue("feature-browser");
     });
     await expectClientHistoryNavigation(page, "forward", async () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/compare\\?base=main&head=feature-browser$`));

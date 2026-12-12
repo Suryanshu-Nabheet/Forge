@@ -294,6 +294,21 @@ export async function listBranchesDb(repoId: number): Promise<string[]> {
   return rows.map((r) => r.name);
 }
 
+export async function branchExistsDb(repoId: number, name: string): Promise<boolean> {
+  const rows = await db.select({ name: branches.name })
+    .from(branches)
+    .where(and(eq(branches.repoId, repoId), eq(branches.name, name)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function countBranchesDb(repoId: number): Promise<number> {
+  const rows = await db.select({ count: sql<number>`count(*)::int` })
+    .from(branches)
+    .where(eq(branches.repoId, repoId));
+  return rows[0]?.count ?? 0;
+}
+
 export async function resolveBranchSha(gitDir: string, branch: string | null, repoDefault: string): Promise<string | null> {
   const sha = await revParse(gitDir, branch ?? repoDefault);
   return sha ?? revParse(gitDir, repoDefault);

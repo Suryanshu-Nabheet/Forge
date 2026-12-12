@@ -1,5 +1,6 @@
 import { findVisibleRepo } from "@/server/authz";
-import { listBranchesDb } from "@/server/api";
+import { branchExistsDb, countBranchesDb } from "@/server/api";
+import { listBranchesPage } from "@/server/branch-pagination";
 import { repoGitDir, revParse, diffRevs, revListCommits, isAncestor, DiffTooLargeError } from "@forge/git";
 import type { DiffTooLargeReason } from "@forge/git";
 import { DiffLimitNotice } from "@/components/DiffLimitNotice";
@@ -20,9 +21,15 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
   const gitDir = repoGitDir(org, repo);
 
-  const branches = await listBranchesDb(info.repoId);
-  const base = baseParam && branches.includes(baseParam) ? baseParam : info.defaultBranch;
-  const head = headParam && branches.includes(headParam) ? headParam : branches.find((b) => b !== base) ?? base;
+  const [initialBranches, baseExists, headExists, branchCount] = await Promise.all([
+    listBranchesPage(info.repoId, undefined, 2),
+    baseParam ? branchExistsDb(info.repoId, baseParam) : Promise.resolve(false),
+    headParam ? branchExistsDb(info.repoId, headParam) : Promise.resolve(false),
+    countBranchesDb(info.repoId),
+  ]);
+  const base = baseParam && baseExists ? baseParam : info.defaultBranch;
+  const firstAlternateBranch = initialBranches.branches.find((item) => !item.isDefault)?.name;
+  const head = headParam && headExists ? headParam : firstAlternateBranch ?? base;
 
   const baseSha = await revParse(gitDir, base);
   const headSha = await revParse(gitDir, head);
@@ -53,7 +60,7 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
       <h1 className="text-lg font-semibold mb-4">Compare</h1>
 
       <div className="card p-4 mb-4 flex items-end gap-3 flex-wrap">
-        <CompareBranchSelector org={org} repo={repo} branches={branches} base={base} head={head} />
+        <CompareBranchSelector org={org} repo={repo} base={base} head={head} />
         {valid && !conflict && (
           <Link href={`/${org}/${repo}/pulls/new?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}`}
              className="btn btn-primary text-xs">Open pull request</Link>
@@ -62,7 +69,7 @@ export default async function ComparePage({ params, searchParams }: PageProps) {
 
       {!valid ? (
         <div className="card p-6 text-center text-[var(--text-dim)] text-[13px]">
-          Pick two different branches to compare. {branches.length < 2 && "Push another branch first."}
+          Pick two different branches to compare. {branchCount < 2 && "Push another branch first."}
         </div>
       ) : (
         <>

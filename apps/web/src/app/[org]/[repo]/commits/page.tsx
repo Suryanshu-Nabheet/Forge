@@ -1,5 +1,5 @@
 import { findVisibleRepo } from "@/server/authz";
-import { listBranchesDb, resolveBranchSha, repoCommits } from "@/server/api";
+import { branchExistsDb, countBranchesDb, resolveBranchSha, repoCommits } from "@/server/api";
 import { repoGitDir, listTags } from "@forge/git";
 import { BranchSwitcher } from "@/components/BranchSwitcher";
 import Link from "next/link";
@@ -25,8 +25,11 @@ export default async function CommitsPage({ params, searchParams }: PageProps) {
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
   const gitDir = repoGitDir(org, repo);
 
-  const branches = await listBranchesDb(info.repoId);
-  const branch = refParam && branches.includes(refParam) ? refParam : info.defaultBranch;
+  const [requestedBranchExists, branchCount] = await Promise.all([
+    refParam ? branchExistsDb(info.repoId, refParam) : Promise.resolve(false),
+    countBranchesDb(info.repoId),
+  ]);
+  const branch = refParam && requestedBranchExists ? refParam : info.defaultBranch;
   const sha = await resolveBranchSha(gitDir, branch, info.defaultBranch);
   const [pageCommits, tags] = await Promise.all([
     sha ? repoCommits(gitDir, sha, PAGE_SIZE + 1, skip) : [],
@@ -53,7 +56,7 @@ export default async function CommitsPage({ params, searchParams }: PageProps) {
         </div>
         <div className="history-controls">
           <Link href={`/${org}/${repo}/compare`} className="btn"><GitCompareArrows size={14} aria-hidden="true" />Compare</Link>
-          <BranchSwitcher org={org} repo={repo} branch={branch} branches={branches} path="" destination={`/${org}/${repo}/commits`} />
+          <BranchSwitcher org={org} repo={repo} branch={branch} branchCount={branchCount} path="" destination={`/${org}/${repo}/commits`} />
         </div>
       </header>
 

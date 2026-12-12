@@ -5,6 +5,9 @@ import { DiffTooLargeError } from "@forge/git";
 
 const mocks = vi.hoisted(() => ({
   findVisibleRepo: vi.fn(),
+  branchExistsDb: vi.fn(),
+  countBranchesDb: vi.fn(),
+  listBranchesPage: vi.fn(),
   listBranchesDb: vi.fn(),
   repoGitDir: vi.fn(),
   commitInfo: vi.fn(),
@@ -20,7 +23,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/server/authz", () => ({ findVisibleRepo: mocks.findVisibleRepo }));
-vi.mock("@/server/api", () => ({ listBranchesDb: mocks.listBranchesDb }));
+vi.mock("@/server/api", () => ({ branchExistsDb: mocks.branchExistsDb, countBranchesDb: mocks.countBranchesDb, listBranchesDb: mocks.listBranchesDb }));
+vi.mock("@/server/branch-pagination", () => ({ listBranchesPage: mocks.listBranchesPage }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.routerPush }) }));
 vi.mock("@forge/git", async (importOriginal) => ({
   ...await importOriginal<typeof import("@forge/git")>(),
@@ -44,7 +48,13 @@ describe("repository commit pages", () => {
     vi.resetAllMocks();
     vi.stubGlobal("React", React);
     mocks.findVisibleRepo.mockResolvedValue({ repoId: 1, defaultBranch: "main" });
+    mocks.branchExistsDb.mockResolvedValue(true);
+    mocks.countBranchesDb.mockResolvedValue(2);
     mocks.listBranchesDb.mockResolvedValue(["main", "feature"]);
+    mocks.listBranchesPage.mockResolvedValue({ branches: [
+      { name: "main", commitSha: sha, isDefault: true, updatedAt: new Date() },
+      { name: "feature", commitSha: sha, isDefault: false, updatedAt: new Date() },
+    ] });
     mocks.repoGitDir.mockReturnValue("/tmp/acme/widget.git");
     mocks.commitInfo.mockResolvedValue({
       sha,
