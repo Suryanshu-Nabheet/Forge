@@ -5,6 +5,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { mkdtemp, rm, access, copyFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -616,6 +617,108 @@ describe("webhook failure delivery", () => {
     }
     expect(row).toBeDefined();
     expect(row!.status).toBe("failed");
+  });
+});
+
+describe("bounded webhook failures", () => {
+  it("records timeout and oversized-response failures within the diagnostic limit and permits redelivery", async () => {
+    const port = await freePort();
+    const modes = new Map<string, "timeout" | "oversized" | "success">([
+      ["/timeout", "timeout"],
+      ["/oversized", "oversized"],
+    ]);
+    const timers = new Set<NodeJS.Timeout>();
+    const receiver = createServer((req, res) => {
+      req.resume();
+      req.once("end", () => {
+        const mode = modes.get(new URL(req.url ?? "/", "http://localhost").pathname);
+        if (mode === "timeout") {
+          const timer = setTimeout(() => res.end("too late"), 12_000);
+          timers.add(timer);
+          res.once("close", () => {
+            clearTimeout(timer);
+            timers.delete(timer);
+          });
+        } else if (mode === "oversized") {
+          res.writeHead(200);
+          res.end(Buffer.alloc(70 * 1024, "x"));
+        } else {
+          res.writeHead(204);
+          res.end();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => receiver.listen(port, "127.0.0.1", resolve));
+
+    try {
+      const createHook = async (path: string) => {
+        const response = await sfetch("/api/corp/widget/hooks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: `http://127.0.0.1:${port}${path}`, events: ["push"] }),
+        });
+        expect(response.ok).toBe(true);
+        return (await response.json() as { id: number }).id;
+      };
+      const timeoutHook = await createHook("/timeout");
+      const oversizedHook = await createHook("/oversized");
+
+      const pat = await sfetch("/api/pats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "bounded-webhooks", scopes: ["repo:read", "repo:write"] }),
+      });
+      const { token } = await pat.json() as { token: string };
+      const pushUrl = `http://eva:${token}@localhost:${PORT}/git/corp/widget.git`;
+      await git(["-C", work, "checkout", "--quiet", "main"]);
+      await git(["-C", work, "checkout", "--quiet", "-b", "webhook-failure-bounds"]);
+      await git(["-C", work, "commit", "--allow-empty", "--quiet", "-m", "exercise webhook bounds"]);
+      await git(["-C", work, "push", "--quiet", pushUrl, "HEAD:refs/heads/webhook-failure-bounds"]);
+
+      const waitForDelivery = async (hookId: number) => {
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+          const result = await db.query<{ id: number; status: string; error: string | null }>(
+            `SELECT id, status, error FROM webhook_deliveries WHERE webhook_id = $1 AND event = 'push' ORDER BY id DESC LIMIT 1`,
+            [hookId],
+          );
+          const row = result.rows[0];
+          if (row && row.status !== "pending") return row;
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        throw new Error(`webhook ${hookId} did not finish delivery in time`);
+      };
+
+      const timeoutDelivery = await waitForDelivery(timeoutHook);
+      const oversizedDelivery = await waitForDelivery(oversizedHook);
+      expect(timeoutDelivery.status).toBe("failed");
+      expect(timeoutDelivery.error).toContain("timed out");
+      expect(timeoutDelivery.error!.length).toBeLessThanOrEqual(512);
+      expect(oversizedDelivery.status).toBe("failed");
+      expect(oversizedDelivery.error).toContain("size limit");
+      expect(oversizedDelivery.error!.length).toBeLessThanOrEqual(512);
+
+      modes.set("/timeout", "success");
+      const redelivery = await sfetch("/api/corp/widget/hooks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "redeliver", deliveryId: timeoutDelivery.id }),
+      });
+      expect(redelivery.ok).toBe(true);
+      const { deliveryId } = await redelivery.json() as { deliveryId: number };
+      const successfulRetry = await waitForDelivery(timeoutHook);
+      expect(successfulRetry.id).toBe(deliveryId);
+      expect(successfulRetry.status).toBe("delivered");
+      const original = await db.query<{ status: string }>(
+        `SELECT status FROM webhook_deliveries WHERE id = $1`,
+        [timeoutDelivery.id],
+      );
+      expect(original.rows[0]?.status).toBe("failed");
+    } finally {
+      for (const timer of timers) clearTimeout(timer);
+      receiver.closeAllConnections();
+      await new Promise<void>((resolve) => receiver.close(() => resolve()));
+    }
   });
 });
 

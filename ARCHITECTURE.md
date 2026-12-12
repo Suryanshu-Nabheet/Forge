@@ -211,7 +211,10 @@ no redirect-following, 10s timeout, 64KB response cap, and rejection of loopback
 private, link-local, reserved, and metadata addresses. DNS results are checked and
 the chosen public address is pinned for each request to prevent rebinding. Every
 attempt is a `webhook_deliveries` row (status, responseStatus, durationMs, error). Delivery failures
-never throw into the caller — pushes and merges complete regardless.
+never throw into the caller — pushes and merges complete regardless. Receiver
+timeouts are 10 seconds, response bodies are capped at 64 KiB, and persisted
+failure diagnostics are limited to 512 characters. Failed attempts can be
+redelivered as new rows after a receiver recovers; the original remains history.
 
 ## 7. Sandboxed PR build checks (`packages/sandbox`)
 

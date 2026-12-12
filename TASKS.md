@@ -121,7 +121,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; reject non-decimal integer syntax before job claims and preserve queued work.
 - [x] Validate `FORGE_SSH_PORT` at startup as either disabled (`0`) or a valid TCP port; report invalid values before opening the listener (14 focused tests cover default, disabled, boundary ports, invalid syntax/ranges, and process startup failing before the web listener opens).
 - [x] Close the SSH listener and terminate or drain active Git-over-SSH child processes during server shutdown; verify new sessions are rejected and existing sessions exit within the shutdown deadline (live SSH fetch interrupted during SIGTERM; 305 application tests and 20 recovery tests passed, 1 skipped).
-- [ ] Exercise webhook receiver timeouts and responses over 64 KiB; persist bounded failure diagnostics and verify retry/redelivery remains available.
+- [x] Exercise webhook receiver timeouts and responses over 64 KiB; persist bounded failure diagnostics and verify retry/redelivery remains available (36 enterprise integration tests pass; timeout and 70 KiB response errors stay within 512 characters, and timeout redelivery succeeds after recovery).
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 

@@ -12,6 +12,7 @@ import type { WebhookPayload } from "@forge/shared";
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+const MAX_FAILURE_MESSAGE_CHARS = 512;
 const privateNetworks = new BlockList();
 for (const [network, prefix] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
@@ -68,6 +69,13 @@ function webhookEgressPolicy(): EgressPolicy {
   if (raw === "private-allow" || raw === "allowlist") return raw;
   if (process.env.FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS === "1") return "private-allow";
   return "public";
+}
+
+function boundedFailureMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.length <= MAX_FAILURE_MESSAGE_CHARS
+    ? message
+    : `${message.slice(0, MAX_FAILURE_MESSAGE_CHARS - 1)}…`;
 }
 
 let allowlist: BlockList | null = null;
@@ -196,7 +204,7 @@ export async function dispatchWebhookEvent(
       status = responseStatus >= 200 && responseStatus < 300 ? "delivered" : "failed";
       if (status === "failed") error = `endpoint responded ${responseStatus}`;
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = boundedFailureMessage(err);
     }
 
     await db.update(webhookDeliveries).set({
@@ -262,7 +270,7 @@ export async function redeliverWebhook(deliveryId: number): Promise<number> {
     status = responseStatus >= 200 && responseStatus < 300 ? "delivered" : "failed";
     if (status === "failed") error = `endpoint responded ${responseStatus}`;
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    error = boundedFailureMessage(err);
   }
   await db.update(webhookDeliveries).set({
     status,
