@@ -143,7 +143,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Parse persisted job queue names and payloads at the worker boundary instead of trusting database JSON casts; fail malformed jobs with observable diagnostics.
 - [x] Validate database embedding rows before mapping them to Q&A chunks; return recoverable stale-index guidance for malformed records.
 - [x] Pin sandbox build and preview containers to a verified multi-platform `node:22-alpine` digest; test the immutable image reference and document the reviewed update procedure (5 focused tests and workspace typecheck passed).
-- [ ] Pin PostgreSQL images in CI and Compose by reviewed digest and document the update procedure.
+- [x] Pin PostgreSQL images in CI, the autonomous workflow, and Compose by a Docker Hub-verified multi-platform digest; validate the manifest and Compose configuration and document the update procedure.
 - [x] Test provider failure after a committed staging batch preserves the prior public index and removes partial staged vectors.
 - [x] Reconcile job-scoped staged vectors left behind when a worker is terminated and no retry runs.
 - [x] Enforce a maximum embedding dimension and per-chunk byte limit before buffering provider vectors.
