@@ -1,0 +1,57 @@
+import { createInterface } from "node:readline";
+import Redis from "ioredis";
+import { createSseFanout } from "../../src/server/sse-fanout";
+
+const origin = Number(process.env.FORGE_SSE_TEST_ORIGIN);
+const redisUrl = process.env.FORGE_TEST_REDIS_URL;
+if (!Number.isSafeInteger(origin) || origin <= 0 || !redisUrl) {
+  throw new Error("SSE fixture requires a valid origin and FORGE_TEST_REDIS_URL");
+}
+
+const fanout = createSseFanout({
+  origin,
+  enabled: true,
+  deliverLocal: (channel, frame) => write({ type: "frame", channel, frame }),
+  initialize: async (onMessage) => {
+    const publisher = new Redis(redisUrl, {
+      maxRetriesPerRequest: 1,
+      connectTimeout: 2_000,
+      lazyConnect: true,
+    });
+    let subscriber: ReturnType<typeof publisher.duplicate> | undefined;
+    try {
+      await publisher.connect();
+      subscriber = publisher.duplicate();
+      await subscriber.connect();
+      subscriber.on("message", (_channel, message) => onMessage(message));
+      await subscriber.subscribe("forge:sse");
+      return publisher;
+    } catch (error) {
+      subscriber?.disconnect();
+      publisher.disconnect();
+      throw error;
+    }
+  },
+});
+
+function write(message: unknown): void {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+const input = createInterface({ input: process.stdin });
+input.on("line", (line) => {
+  try {
+    const command = JSON.parse(line) as { channel: string; event: string; data: unknown };
+    fanout.publish(command.channel, command.event, command.data);
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  }
+});
+
+fanout.start().then((ready) => {
+  if (!ready) throw new Error("Redis fanout did not become ready");
+  write({ type: "ready", origin });
+}).catch((error: unknown) => {
+  process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+  process.exitCode = 1;
+});

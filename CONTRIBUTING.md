@@ -19,12 +19,16 @@ the test runner output is the source of truth for the current count.
 
 Tests boot real servers and drive real `git`. They create and drop isolated
 databases named `forge_*`, so use a disposable PostgreSQL instance and an admin
-connection through `FORGE_TEST_DATABASE_URL`. The end-to-end suites also need
-free ports 3105–3109. For example:
+connection through `FORGE_TEST_DATABASE_URL`. The cross-process Redis SSE test
+also runs when `FORGE_TEST_REDIS_URL` points to a disposable Redis instance.
+The end-to-end suites need free ports 3105–3109. For example:
 
 ```bash
 FORGE_TEST_DATABASE_URL=postgresql://forge:forge@localhost:5432/postgres pnpm check
 ```
+
+Set `FORGE_TEST_REDIS_URL=redis://localhost:6379/0` to enable Redis-backed
+cross-process coverage. CI starts PostgreSQL and Redis services for the gate.
 
 The Chromium browser suite builds and starts the production app, then exercises
 the main user flows in a real browser. Install its browser once with
@@ -34,7 +38,8 @@ the main user flows in a real browser. Install its browser once with
 FORGE_TEST_DATABASE_URL=postgresql://forge:forge@localhost:5432/postgres pnpm test:browser
 ```
 
-CI runs both `pnpm check` and the browser suite against PostgreSQL 17.
+CI runs both `pnpm check` and the browser suite against PostgreSQL 17, with Redis
+enabled for multi-process SSE and shared rate-limit coverage.
 
 ## Agent pull-request automation
 

@@ -7,9 +7,8 @@ import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 import { livenessResponse, readinessResponse } from "./health";
-import { createRetryingInitializer } from "./retrying-initializer";
-import { formatSseFrame, parseSseEnvelope, serializeSseEnvelope } from "./sse-envelope";
 import { SseClientRegistry } from "./sse-clients";
+import { createSseFanout } from "./sse-fanout";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -163,6 +162,7 @@ async function main() {
   // Internal token for hooks (curl from hooks is localhost-only by default)
   server.listen(port, async () => {
     console.log(`[forge] web + git + hooks listening on http://localhost:${port}`);
+    if (process.env.REDIS_URL) void sseFanout.start();
     // SSH transport (git@ style clone/push) — optional, separate port.
     try {
       const { startSshServer } = await import("./ssh-server");
@@ -222,54 +222,42 @@ const sseClients = new SseClientRegistry();
 // logs stream no matter which replica runs the job worker. Without
 // Redis, publishing stays local (single-process topology).
 
-interface PubSubLike {
-  publish(channel: string, message: string): Promise<number>;
-  duplicate(): PubSubLike & {
-    subscribe(channel: string): Promise<unknown>;
-    on(event: string, cb: (...args: string[]) => void): unknown;
-    disconnect(): void;
-  };
-}
-
-const SSE_CHANNEL = "forge:sse";
 // Frame origin: each replica stamps its pid so its own subscriber can skip
 // frames it published (local clients were already served directly —
 // without this filter every event is delivered twice per replica).
 const SSE_ORIGIN_PID = process.pid;
 
-const getSsePublisher = createRetryingInitializer<PubSubLike>(async () => {
-  if (!process.env.REDIS_URL) throw new Error("REDIS_URL is not configured");
-  const mod = await import("ioredis");
-  let pub: InstanceType<typeof mod.default> | undefined;
-  let sub: ReturnType<InstanceType<typeof mod.default>["duplicate"]> | undefined;
-  try {
-    pub = new mod.default(process.env.REDIS_URL, {
-      maxRetriesPerRequest: 1,
-      connectTimeout: 2000,
-      lazyConnect: true,
-    });
-    pub.on("error", (err) => console.error("[sse] redis publisher error:", err.message));
-    await pub.connect();
-    // Subscriber: a dedicated connection (Redis requires one per mode).
-    sub = pub.duplicate();
-    sub.on("error", (err) => console.error("[sse] redis subscriber error:", err.message));
-    await sub.connect();
-    await sub.subscribe(SSE_CHANNEL);
-    sub.on("message", (_channel: string, message: string) => {
-      try {
-        const parsed = parseSseEnvelope(message);
-        if (!parsed || parsed.origin === SSE_ORIGIN_PID) return; // local clients already received this frame
-        const frame = formatSseFrame(parsed);
-        if (frame) deliverLocal(parsed.channel, frame);
-      } catch { /* malformed frame from a peer — ignore */ }
-    });
-    console.log("[sse] redis fanout enabled");
-    return pub as unknown as PubSubLike;
-  } catch (error) {
-    sub?.disconnect();
-    pub?.disconnect();
-    throw error;
-  }
+const sseFanout = createSseFanout({
+  origin: SSE_ORIGIN_PID,
+  enabled: Boolean(process.env.REDIS_URL),
+  deliverLocal,
+  initialize: async (onMessage) => {
+    if (!process.env.REDIS_URL) throw new Error("REDIS_URL is not configured");
+    const mod = await import("ioredis");
+    let pub: InstanceType<typeof mod.default> | undefined;
+    let sub: ReturnType<InstanceType<typeof mod.default>["duplicate"]> | undefined;
+    try {
+      pub = new mod.default(process.env.REDIS_URL, {
+        maxRetriesPerRequest: 1,
+        connectTimeout: 2000,
+        lazyConnect: true,
+      });
+      pub.on("error", (err) => console.error("[sse] redis publisher error:", err.message));
+      await pub.connect();
+      // Subscriber: a dedicated connection (Redis requires one per mode).
+      sub = pub.duplicate();
+      sub.on("error", (err) => console.error("[sse] redis subscriber error:", err.message));
+      await sub.connect();
+      sub.on("message", (_channel: string, message: string) => onMessage(message));
+      await sub.subscribe("forge:sse");
+      console.log("[sse] redis fanout enabled");
+      return pub;
+    } catch (error) {
+      sub?.disconnect();
+      pub?.disconnect();
+      throw error;
+    }
+  },
 });
 
 /** Deliver a frame to this process's local subscribers only. */
@@ -278,14 +266,7 @@ function deliverLocal(channel: string, frame: string): void {
 }
 
 export function ssePublish(channel: string, event: string, data: unknown): void {
-  const envelope = serializeSseEnvelope({ origin: SSE_ORIGIN_PID, channel, event, data });
-  if (!envelope) return;
-  deliverLocal(channel, envelope.frame);
-  // Fire-and-forget fanout; Redis-less or failed publishes are fine.
-  void getSsePublisher().then((pub) => {
-    if (!pub) return;
-    void pub.publish(SSE_CHANNEL, envelope.message).catch(() => {});
-  });
+  sseFanout.publish(channel, event, data);
 }
 
 /** SSE auth: session cookie required; channel subjects verify repo read access. */

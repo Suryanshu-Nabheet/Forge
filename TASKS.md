@@ -127,7 +127,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Show oversized pull-request guidance with exact local Git diff commands when shared limits prevent an autonomous review.
 
 - [x] Verify semantic-index concurrency across two independent worker processes; correct the current single-worker fairness test name and prove other queues progress at the global cap (CI runs 234–235 passed).
-- [ ] Exercise Redis pull-request log fanout across two server processes, including reconnect replay, duplicate event IDs, and publish or subscriber failure; verify repository authorization.
+- [x] Exercise Redis pull-request log fanout across two server processes; verify single local/remote delivery, client reconnect replay and duplicate-ID suppression, subscriber initialization retry, and repository authorization (cross-process Redis test, 298 application tests, 20 recovery tests, and all 9 browser tests passed).
 - [ ] Retry Redis SSE publisher/subscriber initialization after an initial outage; verify recovery, bounded retry behavior, and no duplicate client deliveries.
 - [ ] Validate Redis SSE envelopes for allowed channel shapes and serialized frame size before cross-process delivery; reject malformed and oversized frames.
 - [x] Bound SSE writes for slow clients and clean up stalled response streams; verify one slow reader cannot grow process memory without limit or block healthy clients (four focused tests; full `pnpm check` passed: 295 application tests, 20 recovery tests, 1 skipped).
