@@ -215,6 +215,14 @@ never throw into the caller — pushes and merges complete regardless. Receiver
 timeouts are 10 seconds, response bodies are capped at 64 KiB, and persisted
 failure diagnostics are limited to 512 characters. Failed attempts can be
 redelivered as new rows after a receiver recovers; the original remains history.
+At web and worker startup, `FORGE_WEBHOOK_EGRESS` is validated as `public` (the
+default), `private-allow`, or `allowlist`. The legacy
+`FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=1` enables `private-allow` only when the new
+setting is unset. `FORGE_WEBHOOK_PRIVATE_CIDRS` accepts up to 128 comma or
+whitespace separated IPv4/IPv6 CIDRs; each address and prefix is validated even
+when the selected policy does not use the list. `allowlist` requires at least
+one CIDR. Invalid configuration stops startup before the web listener or worker
+claims jobs.
 
 ## 7. Sandboxed PR build checks (`packages/sandbox`)
 

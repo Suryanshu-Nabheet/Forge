@@ -9,6 +9,7 @@ import { request as httpsRequest } from "node:https";
 import { eq } from "drizzle-orm";
 import { db, webhooks, webhookDeliveries } from "@forge/db";
 import type { WebhookPayload } from "@forge/shared";
+import { webhookEgressConfig } from "./webhook-config";
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -50,26 +51,17 @@ export async function resolveWebhookTarget(rawUrl: string): Promise<WebhookTarge
   //   FORGE_WEBHOOK_EGRESS=private-allow   → private ranges allowed too
   //   FORGE_WEBHOOK_EGRESS=allowlist        → only IPs inside FORGE_WEBHOOK_PRIVATE_CIDRS
   // The old FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=1 keeps working (dev escape).
-  const policy = webhookEgressPolicy();
+  const { policy, allowlist } = webhookEgressConfig();
   if (policy === "public" && addresses.some(({ address, family }) => !isPublicAddress(address, family))) {
     throw new Error("webhook destination must resolve only to public addresses");
   }
-  if (policy === "allowlist" && addresses.some(({ address, family }) => !isAllowedCidr(address, family))) {
+  if (policy === "allowlist" && addresses.some(({ address, family }) => !isAllowedCidr(address, family, allowlist!))) {
     throw new Error("webhook destination is outside the FORGE_WEBHOOK_PRIVATE_CIDRS allowlist");
   }
   const chosen = addresses[0]!;
   return { url, address: chosen.address, family: chosen.family as 4 | 6 };
 }
 
-
-type EgressPolicy = "public" | "private-allow" | "allowlist";
-
-function webhookEgressPolicy(): EgressPolicy {
-  const raw = (process.env.FORGE_WEBHOOK_EGRESS ?? "").trim().toLowerCase();
-  if (raw === "private-allow" || raw === "allowlist") return raw;
-  if (process.env.FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS === "1") return "private-allow";
-  return "public";
-}
 
 function boundedFailureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -78,21 +70,8 @@ function boundedFailureMessage(error: unknown): string {
     : `${message.slice(0, MAX_FAILURE_MESSAGE_CHARS - 1)}…`;
 }
 
-let allowlist: BlockList | null = null;
-let allowlistConfigured = false;
-
-/** Parse FORGE_WEBHOOK_PRIVATE_CIDRS ("10.0.0.0/8,192.168.1.0/24") lazily once. */
-function isAllowedCidr(address: string, family: number): boolean {
-  if (!allowlistConfigured) {
-    allowlistConfigured = true;
-    allowlist = new BlockList();
-    for (const part of (process.env.FORGE_WEBHOOK_PRIVATE_CIDRS ?? "").split(/[\s,]+/).filter(Boolean)) {
-      const [net, bits] = part.split("/");
-      if (!net || !bits || !/^\d+$/.test(bits)) continue; // skip malformed entries
-      allowlist.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
-    }
-  }
-  if (!allowlist) return false;
+/** Match an address against the validated startup allowlist. */
+function isAllowedCidr(address: string, family: number, allowlist: BlockList): boolean {
   const kind = family === 6 ? "ipv6" : "ipv4";
   return allowlist.check(address, kind);
 }

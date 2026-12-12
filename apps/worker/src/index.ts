@@ -5,6 +5,8 @@ import { startWorker, stopWorker } from "@forge/jobs";
 
 async function main() {
   console.log("[forge-worker] standalone worker starting");
+  const { configureWebhookEgress } = await import("@forge/jobs/webhook-config");
+  configureWebhookEgress(process.env);
   const { validateEnv } = await import("@forge/db");
   const problems = await validateEnv(process.env.NODE_ENV === "production");
   for (const w of problems.warnings) console.warn(`[forge-worker] env warning: ${w}`);

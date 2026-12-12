@@ -21,6 +21,16 @@ process.env.FORGE_POST_RECEIVE_URL ??= `http://127.0.0.1:${port}/internal/hooks/
 
 async function main() {
   try {
+    const { configureWebhookEgress } = await import("@forge/jobs/webhook-config");
+    configureWebhookEgress(process.env);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[forge] FATAL: ${message}`);
+    process.exit(1);
+    return;
+  }
+
+  try {
     parseSshPort(process.env.FORGE_SSH_PORT);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

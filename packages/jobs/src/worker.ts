@@ -13,6 +13,7 @@ import type { DiffFile, CodeChunk } from "@forge/shared";
 import { recoverBranchDeletion } from "./branch-deletion";
 import { InvalidQueuedJobError, jobRunType, parseQueuedJob, type QueuedJob } from "./queued-job";
 import { createPublicActivitySignal } from "./activity-event";
+import { configureWebhookEgress } from "./webhook-config";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -47,6 +48,7 @@ const inFlightJobs = new Set<Promise<void>>();
 
 export async function startWorker(publish?: SsePublishFn): Promise<void> {
   if (running) return;
+  configureWebhookEgress(process.env);
   if (publish) ssePublish = publish;
   running = true;
   console.log(`[worker:${WORKER_ID}] started`);
