@@ -8,6 +8,7 @@ import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 import { livenessResponse, readinessResponse } from "./health";
 import { createRetryingInitializer } from "./retrying-initializer";
+import { formatSseFrame, parseSseEnvelope, serializeSseEnvelope } from "./sse-envelope";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -255,10 +256,10 @@ const getSsePublisher = createRetryingInitializer<PubSubLike>(async () => {
     await sub.subscribe(SSE_CHANNEL);
     sub.on("message", (_channel: string, message: string) => {
       try {
-        const parsed = JSON.parse(message) as { origin: number; channel: string; event: string; data: unknown };
-        if (parsed.origin === SSE_ORIGIN_PID) return; // local clients already received this frame
-        if (!/^[\w.-]+$/.test(parsed.event)) return;
-        deliverLocal(parsed.channel, parsed.event, parsed.data);
+        const parsed = parseSseEnvelope(message);
+        if (!parsed || parsed.origin === SSE_ORIGIN_PID) return; // local clients already received this frame
+        const frame = formatSseFrame(parsed);
+        if (frame) deliverLocal(parsed.channel, frame);
       } catch { /* malformed frame from a peer — ignore */ }
     });
     console.log("[sse] redis fanout enabled");
@@ -271,22 +272,22 @@ const getSsePublisher = createRetryingInitializer<PubSubLike>(async () => {
 });
 
 /** Deliver a frame to this process's local subscribers only. */
-function deliverLocal(channel: string, event: string, data: unknown): void {
+function deliverLocal(channel: string, frame: string): void {
   const clients = sseClients.get(channel);
   if (!clients) return;
-  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of clients) {
     res.write(frame);
   }
 }
 
 export function ssePublish(channel: string, event: string, data: unknown): void {
-  deliverLocal(channel, event, data);
+  const envelope = serializeSseEnvelope({ origin: SSE_ORIGIN_PID, channel, event, data });
+  if (!envelope) return;
+  deliverLocal(channel, envelope.frame);
   // Fire-and-forget fanout; Redis-less or failed publishes are fine.
   void getSsePublisher().then((pub) => {
     if (!pub) return;
-    const message = JSON.stringify({ origin: SSE_ORIGIN_PID, channel, event, data });
-    void pub.publish(SSE_CHANNEL, message).catch(() => {});
+    void pub.publish(SSE_CHANNEL, envelope.message).catch(() => {});
   });
 }
 
