@@ -10,6 +10,7 @@ import { livenessResponse, readinessResponse } from "./health";
 import { closeHttpServer } from "./http-shutdown";
 import { SseClientRegistry } from "./sse-clients";
 import { createSseFanout } from "./sse-fanout";
+import { parseSshPort } from "./ssh-config";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -19,6 +20,15 @@ const HTTP_SHUTDOWN_DEADLINE_MS = 20_000;
 process.env.FORGE_POST_RECEIVE_URL ??= `http://127.0.0.1:${port}/internal/hooks/post-receive`;
 
 async function main() {
+  try {
+    parseSshPort(process.env.FORGE_SSH_PORT);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[forge] FATAL: ${message}`);
+    process.exit(1);
+    return;
+  }
+
   // Fail fast on configurations that would break silently in production.
   const { validateEnv } = await import("@forge/db");
   const problems = await validateEnv(process.env.NODE_ENV === "production");

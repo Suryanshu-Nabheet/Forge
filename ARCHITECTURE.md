@@ -91,6 +91,8 @@ client (git CLI)                     apps/web custom server
 
 ### 3.1b Git over SSH (`FORGE_SSH_PORT`, default 2222; 0 disables)
 
+`FORGE_SSH_PORT` accepts `0` to disable SSH or an integer TCP port from `1` to
+`65535`; invalid values fail startup before either listener opens.
 A second listener (`ssh-server.ts`, `ssh2` server) speaks the standard git-over-SSH
 convention: the client sends `git-upload-pack '/org/repo.git'` (or `git-receive-pack`)
 as an exec request. Auth is public-key only: the presented key blob must byte-match a

@@ -21,6 +21,7 @@ import { roleCanRead, roleCanWrite } from "./role-policy";
 import ssh2 from "ssh2";
 import type { Connection, ParsedKey, Server, ServerChannel } from "ssh2";
 import { createSshShutdown } from "./ssh-shutdown";
+import { parseSshPort } from "./ssh-config";
 
 // ssh2 is CJS: its named exports (utils, Server) live on the default interop.
 const { utils, Server: SshServer } = ssh2 as unknown as {
@@ -28,7 +29,7 @@ const { utils, Server: SshServer } = ssh2 as unknown as {
   Server: new (options: { hostKeys: Buffer[] }) => Server;
 };
 
-const SSH_PORT = Number(process.env.FORGE_SSH_PORT ?? 2222);
+const SSH_PORT = parseSshPort(process.env.FORGE_SSH_PORT);
 
 // git sends e.g.:  git-upload-pack '/org/repo.git'   (single-quoted, leading /)
 const GIT_CMD_RE = /^(git-upload-pack|git-receive-pack)\s+'?\/?([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9][a-z0-9_.-]{0,99})\.git'?$/
@@ -131,7 +132,7 @@ function ensureHostKey(): string {
 
 /** Boot the SSH transport server. No-op when FORGE_SSH_PORT=0. */
 export function startSshServer(): () => Promise<void> {
-  if (!Number.isFinite(SSH_PORT) || SSH_PORT <= 0) {
+  if (SSH_PORT === 0) {
     console.log("[ssh] transport disabled (FORGE_SSH_PORT=0)");
     return async () => {};
   }

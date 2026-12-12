@@ -119,7 +119,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
 - [x] Reject invalid worker concurrency settings before job claims; test zero, fractional, out-of-range values, setting-specific errors, and queued-work preservation (CI run 235 passed).
 - [x] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; reject non-decimal integer syntax before job claims and preserve queued work.
-- [ ] Validate `FORGE_SSH_PORT` at startup as either disabled (`0`) or a valid TCP port; report invalid values before opening the listener.
+- [x] Validate `FORGE_SSH_PORT` at startup as either disabled (`0`) or a valid TCP port; report invalid values before opening the listener (14 focused tests cover default, disabled, boundary ports, invalid syntax/ranges, and process startup failing before the web listener opens).
 - [x] Close the SSH listener and terminate or drain active Git-over-SSH child processes during server shutdown; verify new sessions are rejected and existing sessions exit within the shutdown deadline (live SSH fetch interrupted during SIGTERM; 305 application tests and 20 recovery tests passed, 1 skipped).
 - [ ] Exercise webhook receiver timeouts and responses over 64 KiB; persist bounded failure diagnostics and verify retry/redelivery remains available.
 
