@@ -2,7 +2,7 @@
 // This is the single process story: `pnpm dev` boots web + git + workers together.
 
 import { createServer, type Server } from "node:http";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
@@ -11,6 +11,7 @@ import { closeHttpServer } from "./http-shutdown";
 import { SseClientRegistry } from "./sse-clients";
 import { createSseFanout } from "./sse-fanout";
 import { createSseQuotaCommands, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
+import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
 import { parseSshPort } from "./ssh-config";
 
 const dev = process.env.NODE_ENV !== "production";
@@ -345,11 +346,10 @@ export function ssePublish(channel: string, event: string, data: unknown): void 
   sseFanout.publish(channel, event, data);
 }
 
+const sseAuthSingleFlight = createSseAuthSingleFlight<number | null>();
+
 /** SSE auth: session cookie required; channel subjects verify repo read access. */
 async function authorizeSse(req: import("node:http").IncomingMessage, pathname: string): Promise<number | null> {
-  const { userFromSessionToken, db, pullRequests, jobRuns, repositories, organizations, orgMembers } = await import("@forge/db");
-  const { and, eq } = await import("drizzle-orm");
-
   // Extract the session cookie from the raw header (no Next context here).
   const cookieHeader = String(req.headers.cookie ?? "");
   const match = /(?:^|;\s*)forge_session=([^;]+)/.exec(cookieHeader);
@@ -360,6 +360,16 @@ async function authorizeSse(req: import("node:http").IncomingMessage, pathname: 
   } catch {
     return null;
   }
+
+  // Do not retain the credential in the key. Results are never cached: only
+  // overlapping checks for the same session and channel share this promise.
+  const key = createHash("sha256").update(token).update("\0").update(pathname).digest("hex");
+  return sseAuthSingleFlight(key, () => authorizeSseToken(token, pathname));
+}
+
+async function authorizeSseToken(token: string, pathname: string): Promise<number | null> {
+  const { userFromSessionToken, db, pullRequests, jobRuns, repositories, organizations, orgMembers } = await import("@forge/db");
+  const { and, eq } = await import("drizzle-orm");
   const user = await userFromSessionToken(token);
   if (!user) return null;
 
