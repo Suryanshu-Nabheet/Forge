@@ -3,10 +3,12 @@
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useRouter, useParams, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, GitBranch, GitPullRequest, Info, RefreshCw } from "lucide-react";
+import { BranchSearchField } from "@/components/BranchSearchField";
 
 interface BranchInfo {
-  branches: string[];
   defaultBranch: string;
+  headBranch: string;
+  branchCount: number;
 }
 
 // useSearchParams() requires a Suspense boundary for prerendering (Next 15).
@@ -42,15 +44,11 @@ function NewPullForm() {
         const data = await res.json().catch(() => ({})) as BranchInfo & { error?: string };
         if (!res.ok) throw new Error(data.error ?? `Could not load branches (${res.status}).`);
         if (cancelled) return;
-        const branches = Array.isArray(data.branches) ? data.branches : [];
-        setInfo({ branches, defaultBranch: data.defaultBranch ?? branches[0] ?? "" });
-        const selectedBase = branches.includes(wantedBase) ? wantedBase : data.defaultBranch ?? branches[0] ?? "";
+        const defaultBranch = data.defaultBranch ?? "";
+        setInfo({ defaultBranch, headBranch: data.headBranch ?? "", branchCount: data.branchCount ?? 0 });
+        const selectedBase = wantedBase || defaultBranch;
         setBase(selectedBase);
-        if (wantedHead && branches.includes(wantedHead)) {
-          setHead(wantedHead);
-        } else {
-          setHead(branches.find((branch) => branch !== selectedBase) ?? "");
-        }
+        setHead(wantedHead || data.headBranch || "");
       } catch (e) {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "Could not load branches. Try again.");
       } finally {
@@ -60,7 +58,7 @@ function NewPullForm() {
     return () => { cancelled = true; };
   }, [orgSlug, repoName, wantedBase, wantedHead, retry]);
 
-  const branches = info?.branches ?? [];
+  const branchCount = info?.branchCount ?? 0;
   const sameBranch = Boolean(base && head && base === head);
   const canCompare = Boolean(base && head && !sameBranch);
 
@@ -121,7 +119,7 @@ function NewPullForm() {
 
           {loadingBranches ? (
             <div className="new-pr-branch-loading" role="status"><span className="skeleton h-3 w-36" /><span className="skeleton h-9 w-full" /></div>
-          ) : branches.length < 2 ? (
+          ) : branchCount < 2 ? (
             <div className="new-pr-branch-empty">
               <GitBranch size={17} aria-hidden="true" />
               <div><strong>Push another branch first</strong><p>A pull request compares two different branches. This repository needs at least two branches.</p><a href={`/${orgSlug}/${repoName}`}>View repository code <ArrowRight size={12} aria-hidden="true" /></a></div>
@@ -130,17 +128,13 @@ function NewPullForm() {
             <section className="new-pr-branches" aria-labelledby="new-pr-branches-heading">
               <div className="new-pr-section-heading"><div><h2 id="new-pr-branches-heading">Choose branches</h2><p>Changes from the head branch will be proposed for the base branch.</p></div>{info?.defaultBranch && <span className="new-pr-default-badge">Default: {info.defaultBranch}</span>}</div>
               <div className="new-pr-selectors">
-                <label htmlFor="new-pr-base"><span>Base <small>where changes go</small></span>
-                  <select id="new-pr-base" className="input mono" value={base} onChange={(event) => { setBase(event.target.value); setError(null); }}>
-                    {branches.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
-                  </select>
-                </label>
+                <div className="new-pr-branch-field"><span>Base <small>where changes go</small></span>
+                  <BranchSearchField org={orgSlug} repo={repoName} label="base" hideLabel value={base} onChange={(value) => { setBase(value); setError(null); }} />
+                </div>
                 <ArrowLeft className="new-pr-branch-arrow" size={17} aria-label="Head merges into base" />
-                <label htmlFor="new-pr-head"><span>Head <small>the branch to merge</small></span>
-                  <select id="new-pr-head" className="input mono" value={head} onChange={(event) => { setHead(event.target.value); setError(null); }}>
-                    {branches.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
-                  </select>
-                </label>
+                <div className="new-pr-branch-field"><span>Head <small>the branch to merge</small></span>
+                  <BranchSearchField org={orgSlug} repo={repoName} label="head" hideLabel value={head} onChange={(value) => { setHead(value); setError(null); }} />
+                </div>
               </div>
               {sameBranch && <p className="new-pr-branch-warning" role="status">Choose two different branches to open a pull request.</p>}
               {compareHref && <a className="new-pr-compare-link" href={compareHref}><GitBranch size={12} aria-hidden="true" />Review branch comparison <ArrowRight size={12} aria-hidden="true" /></a>}
@@ -162,7 +156,7 @@ function NewPullForm() {
           {error && <div className="new-pr-error" role="alert">{error}</div>}
           <div className="new-pr-submit-row">
             <span><Info size={13} aria-hidden="true" /> You can add reviewers and link an issue next.</span>
-            <button className="btn btn-primary" type="submit" disabled={busy || loadingBranches || branches.length < 2 || !title.trim() || !canCompare}>
+            <button className="btn btn-primary" type="submit" disabled={busy || loadingBranches || branchCount < 2 || !title.trim() || !canCompare}>
               {busy ? "Creating…" : "Create pull request"}
             </button>
           </div>

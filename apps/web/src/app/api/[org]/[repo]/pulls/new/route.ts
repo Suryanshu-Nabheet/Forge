@@ -4,16 +4,25 @@ import { NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pullRequests, activities, intents } from "@forge/db";
 import { requireWritableRepo, findVisibleRepo } from "@/server/authz";
-import { repoGitDir, revParse, listBranches } from "@forge/git";
+import { repoGitDir, revParse } from "@forge/git";
 import { dispatchWebhookEvent } from "@forge/jobs";
+import { countBranchesDb } from "@/server/api";
+import { listBranchesPage } from "@/server/branch-pagination";
 
 // GET: list branches for the new-PR form.
 export async function GET(_req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
   const { org, repo } = await params;
   const r = await findVisibleRepo(org, repo);
   if (!r) return NextResponse.json({ error: "repo not found" }, { status: 404 });
-  const branches = await listBranches(repoGitDir(org, repo));
-  return NextResponse.json({ branches, defaultBranch: r.defaultBranch });
+  const [branchPage, branchCount] = await Promise.all([
+    listBranchesPage(r.repoId, undefined, 2),
+    countBranchesDb(r.repoId),
+  ]);
+  return NextResponse.json({
+    defaultBranch: r.defaultBranch,
+    headBranch: branchPage.branches.find((branch) => !branch.isDefault)?.name ?? "",
+    branchCount,
+  });
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ org: string; repo: string }> }) {
@@ -40,13 +49,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   }
 
   const gitDir = repoGitDir(org, repo);
-  const branches = await listBranches(gitDir);
-  if (!branches.includes(head)) return NextResponse.json({ error: `head branch not found: ${head}` }, { status: 404 });
-  if (!branches.includes(base)) return NextResponse.json({ error: `base branch not found: ${base}` }, { status: 404 });
+  // Resolve exact branch refs instead of enumerating every Git ref. This also
+  // prevents tags or object IDs from being accepted as branch names.
+  const headSha = await revParse(gitDir, `refs/heads/${head}`);
+  if (!headSha) return NextResponse.json({ error: `head branch not found: ${head}` }, { status: 404 });
+  const baseSha = await revParse(gitDir, `refs/heads/${base}`);
+  if (!baseSha) return NextResponse.json({ error: `base branch not found: ${base}` }, { status: 404 });
 
   // No diff? Reject with a clear message.
-  const headSha = await revParse(gitDir, head);
-  const baseSha = await revParse(gitDir, base);
   if (!headSha || !baseSha) return NextResponse.json({ error: "cannot resolve branch heads" }, { status: 500 });
   if (headSha === baseSha) {
     return NextResponse.json({ error: "head is already at base — nothing to merge" }, { status: 400 });

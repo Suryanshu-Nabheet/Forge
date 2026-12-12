@@ -12,9 +12,10 @@ interface BranchSearchFieldProps {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  hideLabel?: boolean;
 }
 
-export function BranchSearchField({ org, repo, label, value, onChange }: BranchSearchFieldProps) {
+export function BranchSearchField({ org, repo, label, value, onChange, hideLabel = false }: BranchSearchFieldProps) {
   const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -50,7 +51,7 @@ export function BranchSearchField({ org, repo, label, value, onChange }: BranchS
 
   return (
     <div className="relative">
-      <label htmlFor={`compare-${label}`} className="text-[12px] text-[var(--text-dim)] block mb-1">{label}</label>
+      <label htmlFor={`compare-${label}`} className={hideLabel ? "sr-only" : "text-[12px] text-[var(--text-dim)] block mb-1"}>{label}</label>
       <input
         id={`compare-${label}`}
         className="input text-xs"

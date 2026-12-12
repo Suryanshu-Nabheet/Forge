@@ -873,6 +873,13 @@ describe("git over HTTP", () => {
     await git(["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "feat: plain branch"], { cwd: freshDir });
     await git(["push", "-q", `http://ada:${pat}@localhost:${PORT}/git/acme2/fresh.git`, "HEAD:feature-plain"], { cwd: freshDir });
 
+    const branchOptions = await sfetch(`/api/acme2/fresh/pulls/new`);
+    expect(branchOptions.ok).toBe(true);
+    const branchOptionsBody = await branchOptions.json() as { defaultBranch: string; headBranch: string; branchCount: number; branches?: string[] };
+    expect(branchOptionsBody.defaultBranch).toBe("main");
+    expect(branchOptionsBody.branchCount).toBeGreaterThan(1);
+    expect(branchOptionsBody).not.toHaveProperty("branches");
+
     // Open a manual PR via the new endpoint (session-authenticated).
     const res = await sfetch(`/api/acme2/fresh/pulls/new`, {
       method: "POST",
@@ -952,6 +959,16 @@ describe("git over HTTP", () => {
       body: JSON.stringify({ head: "main", base: "main" }),
     });
     expect(res.status).toBe(400);
+  });
+
+  it("rejects a manual PR head that is not a branch ref", async () => {
+    const res = await sfetch(`/api/acme2/fresh/pulls/new`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ head: "missing-branch", base: "main" }),
+    });
+    expect(res.status).toBe(404);
+    expect((await res.json() as { error: string }).error).toContain("head branch not found");
   });
 });
 

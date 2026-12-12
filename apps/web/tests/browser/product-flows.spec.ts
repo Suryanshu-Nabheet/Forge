@@ -1880,7 +1880,14 @@ test.describe("Forge browser product flows", () => {
     }, `/api/sse/${org}/${repo}/pr-1`);
     await page.goto(`/${org}/${repo}/pulls/new?base=main&head=feature-browser`);
     await captureResponsiveUi(page, "new-pull-request");
-    await expect(page.locator("select").nth(1)).toHaveValue("feature-browser");
+    const newPrBase = page.getByRole("combobox", { name: "base branch" });
+    await expect(newPrBase).toHaveValue("main");
+    await newPrBase.fill("main");
+    await page.getByRole("option", { name: "main", exact: true }).click();
+    const newPrHead = page.getByRole("combobox", { name: "head branch" });
+    await expect(newPrHead).toHaveValue("feature-browser");
+    await newPrHead.fill("feature-browser");
+    await page.getByRole("option", { name: "feature-browser", exact: true }).click();
     await expect(page.getByRole("link", { name: /Review branch comparison/ })).toBeVisible();
     await page.getByPlaceholder("Merge feature X into main").fill("Browser pull request");
     await page.getByLabel("Description").fill("Initial pull request context.");
