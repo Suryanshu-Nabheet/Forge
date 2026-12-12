@@ -2928,22 +2928,35 @@ test.describe("Forge browser product flows", () => {
     }, async () => await expect(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible());
 
     const profilePath = "/u/" + owner.handle;
-    await navigateWithRepositoryLock(profilePath, async () => {
-      const accountMenu = page.getByRole("button", { name: "Account menu for " + owner.name });
-      await accountMenu.focus();
-      await accountMenu.press("Enter");
-      const profileLink = page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" });
-      await profileLink.press("Enter");
-    }, async () => await expect(page.getByRole("heading", { name: owner.name })).toBeVisible());
+    const accountMenu = page.getByRole("button", { name: "Account menu for " + owner.name });
+    await accountMenu.focus();
+    await accountMenu.press("Enter");
+    const profileLink = page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" });
+    await profileLink.press("Enter");
+    await expect(page).toHaveURL(baseURL + profilePath);
+    await expect(page.getByRole("heading", { name: owner.name })).toBeVisible();
 
-    // A fresh document navigation clears the router cache before delaying the
-    // organization transition, so this checks the actual Suspense fallback.
+    // Cold document navigation verifies the profile Suspense fallback without depending on router cache state.
     await page.goto(repositoryPath);
     await expect(page.locator(".code-layout")).toBeVisible();
-    await navigateWithRepositoryLock("/" + org, async () => {
-      const organizationLink = page.getByRole("link", { name: "Open organization " + org });
-      await organizationLink.focus();
-      await organizationLink.press("Enter");
+    await navigateWithRepositoryLock(profilePath, async () => {
+      await page.goto(profilePath, { waitUntil: "commit" });
+    }, async () => await expect(page.getByRole("heading", { name: owner.name })).toBeVisible());
+
+    // Keep keyboard organization navigation separate from the cold-load assertion.
+    await page.goto(repositoryPath);
+    await expect(page.locator(".code-layout")).toBeVisible();
+    const organizationPath = "/" + org;
+    const organizationLink = page.getByRole("link", { name: "Open organization " + org });
+    await organizationLink.focus();
+    await organizationLink.press("Enter");
+    await expect(page).toHaveURL(baseURL + organizationPath);
+    await expect(page.locator(".org-page")).toBeVisible();
+
+    await page.goto(repositoryPath);
+    await expect(page.locator(".code-layout")).toBeVisible();
+    await navigateWithRepositoryLock(organizationPath, async () => {
+      await page.goto(organizationPath, { waitUntil: "commit" });
     }, async () => await expect(page.locator(".org-page")).toBeVisible());
   });
 });
