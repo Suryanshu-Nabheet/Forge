@@ -80,6 +80,18 @@ to private repositories also permits their private SSE channels;
 - All user text renders through the hand-rolled Markdown component:
   no HTML passthrough, `https?://`-only links with `rel="noopener noreferrer"`.
 
+## Sandbox image updates
+
+Sandbox build, preview runtime, and preview proxy containers use the
+multi-platform `node:22-alpine` manifest pinned by digest in
+`packages/sandbox/src/docker.ts`. To update it, check the Docker Official
+Images release notes and security advisories, resolve the intended tag's
+manifest index from Docker Hub, review the digest and platform list, then
+update `SANDBOX_NODE_IMAGE` in one focused change. Keep the readable tag beside
+the digest, run the sandbox unit and browser workflows plus `pnpm check`, and
+record the reviewed tag, digest, date, and source in the change description.
+Do not replace the digest with a tag-only reference.
+
 ## Audit log
 
 Append-only `audit_log` rows for ~20 sensitive actions (logins and

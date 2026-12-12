@@ -28,6 +28,7 @@ const PREVIEW_PORT = 3000;
 const PREVIEW_PROXY_PORT = 8080;
 const PREVIEW_TTL_MS = 60 * 60_000;
 const MAX_PREVIEW_TTL_MS = 2 * 60 * 60_000;
+export const SANDBOX_NODE_IMAGE = "node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498";
 // pnpm 9 uses the JavaScript CLI, which runs on the noexec /tmp mount used
 // by the builder. Newer pnpm releases include a native binary that cannot run
 // from that mount. Lockfile v9 is supported by this pinned compatibility CLI.
@@ -235,7 +236,7 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
         "-e", "npm_config_package_manager_strict=false",
       ] : []),
       ...proxyCertArgs,
-      "node:22-alpine",
+      SANDBOX_NODE_IMAGE,
       "sh", "-c", installScript,
     ];
     spec.onLog("[sandbox:docker] installing npm dependencies with lifecycle scripts disabled");
@@ -314,7 +315,7 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
           "--user", "1000:1000",
           "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=1m,uid=1000,gid=1000",
           "--volume", `${workspaceVolume}:/work:ro`,
-          "node:22-alpine", "sh", "-c", "while :; do sleep 60; done",
+          SANDBOX_NODE_IMAGE, "sh", "-c", "while :; do sleep 60; done",
         ], 15_000);
         containerRun.disableTimeout();
         containerRun.detach();
@@ -448,7 +449,7 @@ export async function runDockerPreview(spec: DockerPreviewSpec): Promise<DockerP
       "--env", `PORT=${PREVIEW_PORT}`,
       "--env", "HOST=0.0.0.0",
       "--env", "NEXT_TELEMETRY_DISABLED=1",
-      "node:22-alpine", "sh", "-c", "exec npm run start",
+      SANDBOX_NODE_IMAGE, "sh", "-c", "exec npm run start",
     ], 15_000);
     runtimeStarted = true;
     await waitForContainerHttp(runtimeName, PREVIEW_PORT, 60_000);
@@ -477,7 +478,7 @@ export async function runDockerPreview(spec: DockerPreviewSpec): Promise<DockerP
         "--volume", `${origin.keyPath}:/run/forge-preview/tls.key:ro`,
         "--user", "0:0",
       ] : ["--user", "1000:1000"]),
-      "node:22-alpine", "node", "-e", PREVIEW_PROXY_SCRIPT,
+      SANDBOX_NODE_IMAGE, "node", "-e", PREVIEW_PROXY_SCRIPT,
     ];
     await startPreviewProxyWithRetry(
       () => dockerControl(proxyArgs, 15_000),

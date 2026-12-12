@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { startPreviewProxyWithRetry } from "../../../packages/sandbox/src/docker";
+import { SANDBOX_NODE_IMAGE, startPreviewProxyWithRetry } from "../../../packages/sandbox/src/docker";
 
 function portCollision(): Error {
   return new Error("RootlessKit PortManager.AddPort(): listen tcp 127.0.0.1:32000: bind: address already in use");
 }
 
 describe("Docker preview proxy bind retry", () => {
+  it("pins sandbox containers to a reviewed immutable Node image digest", () => {
+    expect(SANDBOX_NODE_IMAGE).toMatch(/^node:22-alpine@sha256:[a-f0-9]{64}$/);
+    expect(SANDBOX_NODE_IMAGE).toBe("node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498");
+  });
+
   it("removes the failed proxy and retries a transient rootless port collision", async () => {
     let starts = 0;
     let removals = 0;
