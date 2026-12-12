@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db, users, prReviewRequests } from "@forge/db";
 import { findVisibleRepo } from "@/server/authz";
-import { getPr, prDiff, prComments, prPreviews, prJobEvents, listApprovals } from "@/server/api";
+import { getPr, prDiff, prComments, prPreviews, prJobEventPage, listApprovals } from "@/server/api";
 import { repoGitDir, isMergeable, DiffTooLargeError } from "@forge/git";
 import type { DiffTooLargeReason } from "@forge/git";
 import { prRiskColor, riskLabel } from "@/components/risk";
@@ -23,7 +23,7 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
   if (!pr) return <div className="text-[var(--text-dim)]">PR #{num} not found</div>;
 
   const gitDir = repoGitDir(org, repo);
-  const [diffResult, comments, previews, jobEvents, approvals, reviewers] = await Promise.all([
+  const [diffResult, comments, previews, jobEventPage, approvals, reviewers] = await Promise.all([
     prDiff(gitDir, pr.baseSha, pr.headSha)
       .then((files) => ({ files, tooLargeReason: null as DiffTooLargeReason | null }))
       .catch((error: unknown) => {
@@ -32,7 +32,7 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
       }),
     prComments(pr.id),
     prPreviews(pr.id),
-    prJobEvents(pr.id),
+    prJobEventPage(pr.id),
     listApprovals(pr.id),
     db.select({ handle: users.handle, source: prReviewRequests.source })
       .from(prReviewRequests)
@@ -154,7 +154,9 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         org={org}
         repo={repo}
         prNumber={pr.number}
-        initial={jobEvents.map((e) => ({ id: e.id, level: e.level, message: e.message }))}
+        initial={jobEventPage.events.map((e) => ({ id: e.id, level: e.level, message: e.message }))}
+        initialBefore={jobEventPage.before}
+        initialHasOlder={jobEventPage.hasMore}
         defaultOpen={latestPreview?.status === "building" || latestPreview?.status === "running" || latestPreview?.status === "failed"}
       />
 

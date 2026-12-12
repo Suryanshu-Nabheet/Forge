@@ -12,7 +12,7 @@ export interface LogEvent {
   message: string;
 }
 
-const MAX_VISIBLE_LOG_EVENTS = 200;
+const MAX_VISIBLE_LOG_EVENTS = 1_000;
 
 function isLogEvent(value: unknown): value is LogEvent {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -37,14 +37,48 @@ function mergeLogEvents(current: LogEvent[], incoming: LogEvent[]): LogEvent[] {
     .slice(-MAX_VISIBLE_LOG_EVENTS);
 }
 
-export function LiveLogs({ org, repo, prNumber, initial, defaultOpen = false }: {
-  org: string; repo: string; prNumber: number; initial: LogEvent[]; defaultOpen?: boolean;
+export function LiveLogs({ org, repo, prNumber, initial, initialBefore, initialHasOlder, defaultOpen = false }: {
+  org: string;
+  repo: string;
+  prNumber: number;
+  initial: LogEvent[];
+  initialBefore: number | null;
+  initialHasOlder: boolean;
+  defaultOpen?: boolean;
 }) {
   const [events, setEvents] = useState<LogEvent[]>(() => mergeLogEvents([], initial));
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
   const [open, setOpen] = useState(defaultOpen);
+  const [olderCursor, setOlderCursor] = useState(initialBefore);
+  const [hasOlder, setHasOlder] = useState(initialHasOlder);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState(false);
+  const hasLoadedOlderRef = useRef(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
+
+  const loadOlder = async () => {
+    if (olderCursor === null || loadingOlder || events.length >= MAX_VISIBLE_LOG_EVENTS) return;
+    setLoadingOlder(true);
+    setOlderError(false);
+    try {
+      const response = await fetch(`/api/${org}/${repo}/pulls/${prNumber}/logs?before=${olderCursor}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("older log request failed");
+      const payload: unknown = await response.json();
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("invalid older log response");
+      const page = payload as Record<string, unknown>;
+      if (!Array.isArray(page.events) || typeof page.hasOlder !== "boolean") throw new Error("invalid older log response");
+      const older = page.events.filter(isLogEvent);
+      setEvents((previous) => mergeLogEvents(previous, older));
+      setHasOlder(page.hasOlder);
+      setOlderCursor(typeof page.before === "number" && Number.isSafeInteger(page.before) && page.before > 0 ? page.before : null);
+      hasLoadedOlderRef.current = true;
+    } catch {
+      setOlderError(true);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   useEffect(() => {
     setEvents((previous) => mergeLogEvents(previous, initial));
@@ -64,6 +98,11 @@ export function LiveLogs({ org, repo, prNumber, initial, defaultOpen = false }: 
         if (!Array.isArray(rows)) return;
         const recovered = rows.filter(isLogEvent);
         setEvents((previous) => mergeLogEvents(previous, recovered));
+        const page = payload as Record<string, unknown>;
+        if (!hasLoadedOlderRef.current && typeof page.hasOlder === "boolean") {
+          setHasOlder(page.hasOlder);
+          setOlderCursor(typeof page.before === "number" && Number.isSafeInteger(page.before) && page.before > 0 ? page.before : null);
+        }
       } catch { /* the next reconnect or heartbeat will retry */ }
     };
     const refreshPage = () => {
@@ -127,6 +166,16 @@ export function LiveLogs({ org, repo, prNumber, initial, defaultOpen = false }: 
         </span>
       </summary>
       <div className="live-logs-content">
+        {hasOlder && events.length >= MAX_VISIBLE_LOG_EVENTS ? (
+          <p className="px-4 pt-3 text-xs text-[var(--text-faint)]" role="status">Showing the 1,000 event display limit. Narrow the run to view a smaller log history.</p>
+        ) : (hasOlder || olderError) && (
+          <div className="px-4 pt-3">
+            <button type="button" className="btn" onClick={() => void loadOlder()} disabled={loadingOlder}>
+              {loadingOlder ? "Loading older logs…" : olderError ? "Retry loading older logs" : "Load older logs"}
+            </button>
+            {olderError && <p className="mt-2 text-xs text-[var(--red)]" role="alert">Could not load older logs. Try again.</p>}
+          </div>
+        )}
         {events.length === 0 ? (
           <p className="live-logs-empty" role="status">No build logs yet. They will appear here when a job starts.</p>
         ) : (

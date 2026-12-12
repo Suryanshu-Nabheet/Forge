@@ -494,14 +494,28 @@ export async function prPreviews(prId: number) {
   });
 }
 
-export async function prJobEvents(prId: number) {
-  const runs = await db.select().from(jobRuns).where(eq(jobRuns.prId, prId)).orderBy(desc(jobRuns.id)).limit(10);
-  if (runs.length === 0) return [];
-  const events = await db.select().from(jobEvents)
-    .where(sql`${jobEvents.jobRunId} IN (${sql.join(runs.map((r) => sql`${r.id}`), sql`, `)})`)
+export const PR_JOB_EVENT_PAGE_SIZE = 200;
+
+export async function prJobEventPage(prId: number, before?: number) {
+  const rows = await db.select({
+    id: jobEvents.id,
+    level: jobEvents.level,
+    message: jobEvents.message,
+  })
+    .from(jobEvents)
+    .innerJoin(jobRuns, eq(jobRuns.id, jobEvents.jobRunId))
+    .where(before === undefined
+      ? eq(jobRuns.prId, prId)
+      : and(eq(jobRuns.prId, prId), lt(jobEvents.id, before)))
     .orderBy(desc(jobEvents.id))
-    .limit(200);
-  return events.reverse();
+    .limit(PR_JOB_EVENT_PAGE_SIZE + 1);
+  const hasMore = rows.length > PR_JOB_EVENT_PAGE_SIZE;
+  const events = rows.slice(0, PR_JOB_EVENT_PAGE_SIZE).reverse();
+  return {
+    events,
+    hasMore,
+    before: events[0]?.id ?? null,
+  };
 }
 
 // ---------- notifications ----------

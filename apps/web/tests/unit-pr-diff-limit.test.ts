@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => {
     prDiff: vi.fn(),
     prComments: vi.fn(),
     prPreviews: vi.fn(),
-    prJobEvents: vi.fn(),
+    prJobEventPage: vi.fn(),
     listApprovals: vi.fn(),
     repoGitDir: vi.fn(),
     isMergeable: vi.fn(),
@@ -26,7 +26,7 @@ vi.mock("@/server/api", () => ({
   prDiff: mocks.prDiff,
   prComments: mocks.prComments,
   prPreviews: mocks.prPreviews,
-  prJobEvents: mocks.prJobEvents,
+  prJobEventPage: mocks.prJobEventPage,
   listApprovals: mocks.listApprovals,
 }));
 vi.mock("@forge/db", () => ({
@@ -69,7 +69,7 @@ describe("pull request diff limits", () => {
     });
     mocks.prComments.mockResolvedValue([]);
     mocks.prPreviews.mockResolvedValue([]);
-    mocks.prJobEvents.mockResolvedValue([]);
+    mocks.prJobEventPage.mockResolvedValue({ events: [], hasMore: false, before: null });
     mocks.listApprovals.mockResolvedValue([]);
     mocks.repoGitDir.mockReturnValue("/tmp/acme/widget.git");
     mocks.reviewersQuery.from.mockReturnValue(mocks.reviewersQuery);

@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { findVisibleRepo } from "@/server/authz";
-import { getPr, prJobEvents } from "@/server/api";
+import { getPr, prJobEventPage } from "@/server/api";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ org: string; repo: string; number: string }> },
 ) {
   const { org, repo, number } = await params;
@@ -20,9 +20,15 @@ export async function GET(
   const pr = await getPr(visibleRepo.repoId, prNumber);
   if (!pr) return NextResponse.json({ error: "pull request not found" }, { status: 404 });
 
-  const events = await prJobEvents(pr.id);
+  const beforeValue = new URL(request.url).searchParams.get("before");
+  const before = beforeValue === null ? undefined : Number(beforeValue);
+  if (beforeValue !== null && (!Number.isSafeInteger(before) || (before ?? 0) < 1)) {
+    return NextResponse.json({ error: "before must be a positive event ID" }, { status: 400 });
+  }
+
+  const page = await prJobEventPage(pr.id, before);
   return NextResponse.json(
-    { events: events.map(({ id, level, message }) => ({ id, level, message })) },
+    { events: page.events, hasOlder: page.hasMore, before: page.before },
     { headers: { "Cache-Control": "private, no-store" } },
   );
 }

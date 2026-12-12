@@ -2210,6 +2210,12 @@ test.describe("Forge browser product flows", () => {
         [repositoryId, pullRequestId],
       );
       logFixtureRunId = runResult.rows[0]!.id as number;
+      await logFixtureDb.query(
+        `INSERT INTO job_events (job_run_id, level, message)
+         SELECT $1, 'info', 'Paging fixture ' || lpad(event_number::text, 3, '0')
+         FROM generate_series(1, 205) AS event_number`,
+        [logFixtureRunId],
+      );
 
       await page.waitForFunction(() => (
         (window as Window & { __forgeLogEventSources?: unknown[] }).__forgeLogEventSources?.length === 1
@@ -2258,14 +2264,38 @@ test.describe("Forge browser product flows", () => {
       expect(replayResponse.status()).toBe(200);
       const replayBody = await replayResponse.json() as {
         events: Array<{ id: number; level: string; message: string }>;
+        hasOlder: boolean;
+        before: number | null;
       };
+      expect(replayBody.events).toHaveLength(200);
+      expect(replayBody.hasOlder).toBe(true);
+      expect(replayBody.before).toBeGreaterThan(0);
+      expect(replayBody.events.some((event) => event.message === "Paging fixture 001")).toBe(false);
       expect(replayBody.events).toContainEqual({
         id: recoveredLogId,
         level: "warn",
         message: "Recovered reconnect fixture",
       });
+      const invalidCursor = await page.context().request.get(`${baseURL}${replayPath}?before=not-a-number`);
+      expect(invalidCursor.status()).toBe(400);
       await expect(buildLogs.getByText("Recovered reconnect fixture", { exact: true })).toHaveCount(1);
       await expect(logStatus).toContainText("Live");
+      const olderLogsResponsePromise = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === replayPath && url.searchParams.has("before");
+      });
+      await buildLogs.getByRole("button", { name: "Load older logs" }).click();
+      const olderLogsResponse = await olderLogsResponsePromise;
+      expect(olderLogsResponse.status()).toBe(200);
+      const olderLogs = await olderLogsResponse.json() as {
+        events: Array<{ id: number; level: string; message: string }>;
+        hasOlder: boolean;
+        before: number | null;
+      };
+      expect(olderLogs.events.some((event) => event.message === "Paging fixture 001")).toBe(true);
+      expect(olderLogs.before).toBeGreaterThan(0);
+      await expect(buildLogs.getByText("Paging fixture 001", { exact: true })).toBeVisible();
+      await expect(buildLogs.getByText("Live reconnect fixture", { exact: true })).toBeVisible();
       await page.evaluate((id) => {
         const sources = (window as Window & { __forgeLogEventSources?: Array<{
           emitLog: (data: { id: number; level: "warn"; message: string }) => void;
