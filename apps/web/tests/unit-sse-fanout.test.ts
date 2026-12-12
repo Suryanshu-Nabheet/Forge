@@ -22,6 +22,43 @@ function createBroker() {
 }
 
 describe("Redis SSE fanout", () => {
+  it("requires a Redis reservation when configured but keeps disabled deployments local", async () => {
+    const configured = createSseFanout({
+      origin: 100,
+      enabled: true,
+      initialize: async () => { throw new Error("Redis unavailable"); },
+      deliverLocal: () => {},
+      retry: { baseDelayMs: 60_000, maxDelayMs: 60_000 },
+    });
+    const localOnly = createSseFanout({
+      origin: 101,
+      enabled: false,
+      initialize: async () => { throw new Error("must not initialize"); },
+      deliverLocal: () => {},
+    });
+
+    await expect(configured.reserveUserConnection(1, "lease", 5, 60_000)).resolves.toBe("unavailable");
+    await expect(localOnly.reserveUserConnection(1, "lease", 5, 60_000)).resolves.toBeNull();
+    await configured.close();
+    await localOnly.close();
+  });
+
+  it("treats a failed lease renewal as lost so a live stream cannot outlast its reservation", async () => {
+    const fanout = createSseFanout({
+      origin: 102,
+      enabled: true,
+      initialize: async () => ({
+        publish: async () => 0,
+        renewUserConnection: async () => { throw new Error("Redis unavailable"); },
+      }),
+      deliverLocal: () => {},
+    });
+
+    expect(await fanout.start()).toBe(true);
+    await expect(fanout.renewUserConnection(1, "lease", 60_000)).resolves.toBe(false);
+    await fanout.close();
+  });
+
   it("delivers one local frame and one remote frame without echoing a replica's own publication", async () => {
     const broker = createBroker();
     const replicaAFrames: string[] = [];

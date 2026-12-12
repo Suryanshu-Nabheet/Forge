@@ -2,7 +2,7 @@
 // This is the single process story: `pnpm dev` boots web + git + workers together.
 
 import { createServer, type Server } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
@@ -10,6 +10,7 @@ import { livenessResponse, readinessResponse } from "./health";
 import { closeHttpServer } from "./http-shutdown";
 import { SseClientRegistry } from "./sse-clients";
 import { createSseFanout } from "./sse-fanout";
+import { createSseQuotaCommands, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
 import { parseSshPort } from "./ssh-config";
 
 const dev = process.env.NODE_ENV !== "production";
@@ -292,11 +293,15 @@ const sseFanout = createSseFanout({
       sub.on("message", (_channel: string, message: string) => onMessage(message));
       await sub.subscribe("forge:sse");
       if (!pub || !sub) throw new Error("Redis fanout connections were not initialized");
+      const quota = createSseQuotaCommands(pub);
       console.log("[sse] redis fanout enabled");
       const publisher = pub;
       const subscriber = sub;
       return {
         publish: (channel, message) => publisher.publish(channel, message),
+        reserveUserConnection: quota.reserve,
+        renewUserConnection: quota.renew,
+        releaseUserConnection: quota.release,
         close: async () => {
           await Promise.all([publisher, subscriber].map(async (client) => {
             if (client.status !== "ready") {
@@ -435,14 +440,47 @@ async function authorizeSseRepo(
 
 async function handleSse(res: import("node:http").ServerResponse, pathname: string, userId: number) {
   const channel = pathname.replace(/^\/api\/sse\//, "");
-  if (!sseClients.add(channel, res, userId)) {
-    res.writeHead(429, {
+  const leaseId = randomUUID();
+  const sharedQuota = await sseFanout.reserveUserConnection(
+    userId,
+    leaseId,
+    SSE_CONNECTIONS_PER_USER,
+    SSE_QUOTA_LEASE_MS,
+  );
+  if (sharedQuota === "unavailable") {
+    res.writeHead(503, {
       "Content-Type": "text/plain",
-      "Retry-After": "15",
+      "Retry-After": "5",
       "Cache-Control": "no-store",
     });
-    res.end("too many open event streams for this account; close an unused tab and retry");
+    res.end("SSE connection quota is temporarily unavailable. Retry shortly.\n");
     return;
+  }
+  if (sharedQuota === false) {
+    rejectSseQuota(res);
+    return;
+  }
+  if (!sseClients.add(channel, res, userId)) {
+    if (sharedQuota) void sseFanout.releaseUserConnection(userId, leaseId);
+    rejectSseQuota(res);
+    return;
+  }
+  let leaseRenewal: ReturnType<typeof setInterval> | null = null;
+  let leaseReleased = false;
+  const releaseLease = () => {
+    if (leaseReleased) return;
+    leaseReleased = true;
+    if (leaseRenewal) clearInterval(leaseRenewal);
+    if (sharedQuota) void sseFanout.releaseUserConnection(userId, leaseId);
+  };
+  if (sharedQuota) {
+    leaseRenewal = setInterval(() => {
+      void sseFanout.renewUserConnection(userId, leaseId, SSE_QUOTA_LEASE_MS).then((renewed) => {
+        if (renewed === false) res.destroy();
+      });
+    }, SSE_QUOTA_RENEW_MS);
+    leaseRenewal.unref?.();
+    res.on("close", releaseLease);
   }
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -459,6 +497,15 @@ async function handleSse(res: import("node:http").ServerResponse, pathname: stri
   res.on("close", () => {
     clearInterval(heartbeat);
   });
+}
+
+function rejectSseQuota(res: import("node:http").ServerResponse): void {
+  res.writeHead(429, {
+    "Content-Type": "text/plain",
+    "Retry-After": "15",
+    "Cache-Control": "no-store",
+  });
+  res.end("too many open event streams for this account; close an unused tab and retry");
 }
 
 main().catch((err) => {

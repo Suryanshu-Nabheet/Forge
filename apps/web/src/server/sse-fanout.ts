@@ -3,6 +3,9 @@ import { formatSseFrame, parseSseEnvelope, serializeSseEnvelope } from "./sse-en
 
 export interface SseFanoutPublisher {
   publish(channel: string, message: string): Promise<unknown>;
+  reserveUserConnection?(userId: number, leaseId: string, maxConnections: number, leaseMs: number): Promise<boolean>;
+  renewUserConnection?(userId: number, leaseId: string, leaseMs: number): Promise<boolean>;
+  releaseUserConnection?(userId: number, leaseId: string): Promise<void>;
   close?(): Promise<void> | void;
 }
 
@@ -82,6 +85,35 @@ export function createSseFanout({ origin, enabled, initialize, deliverLocal, ret
         if (!publisher) return;
         void publisher.publish("forge:sse", serialized.message).catch(() => {});
       });
+    },
+
+    async reserveUserConnection(userId: number, leaseId: string, maxConnections: number, leaseMs: number): Promise<boolean | null | "unavailable"> {
+      if (!enabled || closing) return null;
+      const active = connection ?? await ensurePublisher();
+      if (!active) return "unavailable";
+      if (!active.reserveUserConnection) return null;
+      try {
+        return await active.reserveUserConnection(userId, leaseId, maxConnections, leaseMs);
+      } catch {
+        return "unavailable";
+      }
+    },
+
+    async renewUserConnection(userId: number, leaseId: string, leaseMs: number): Promise<boolean | null> {
+      const active = connection;
+      if (!enabled) return null;
+      if (!active?.renewUserConnection) return false;
+      try {
+        return await active.renewUserConnection(userId, leaseId, leaseMs);
+      } catch {
+        return false;
+      }
+    },
+
+    async releaseUserConnection(userId: number, leaseId: string): Promise<void> {
+      const active = connection;
+      if (!active?.releaseUserConnection) return;
+      await active.releaseUserConnection(userId, leaseId).catch(() => {});
     },
 
     close(): Promise<void> {

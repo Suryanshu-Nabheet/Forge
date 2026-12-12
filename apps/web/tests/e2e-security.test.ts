@@ -20,6 +20,7 @@ const DATA = `${ROOT}/data-test3`;
 const NEXT_DIST = `.next-security-test-${process.pid}`;
 
 let server: ReturnType<typeof spawn> | null = null;
+let serverOutput = "";
 const db = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
 
 function jarFetch(jar: { cookie: string }) {
@@ -71,14 +72,24 @@ beforeAll(async () => {
       FORGE_PORT: String(PORT),
       FORGE_SSH_PORT: "0",
       FORGE_HOOK_TOKEN: "test-hook-token-123",
+      ...(process.env.FORGE_TEST_REDIS_URL ? { REDIS_URL: process.env.FORGE_TEST_REDIS_URL } : {}),
       ANTHROPIC_API_KEY: "",
       FORGE_EMBEDDINGS_URL: "",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  server.stdout?.on("data", () => {});
-  server.stderr?.on("data", () => {});
+  server.stdout?.on("data", (chunk: Buffer | string) => { serverOutput = `${serverOutput}${chunk}`.slice(-20_000); });
+  server.stderr?.on("data", (chunk: Buffer | string) => { serverOutput = `${serverOutput}${chunk}`.slice(-20_000); });
   await waitForServer();
+  if (process.env.FORGE_TEST_REDIS_URL) {
+    const redisDeadline = Date.now() + 10_000;
+    while (!serverOutput.includes("[sse] redis fanout enabled") && Date.now() < redisDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (!serverOutput.includes("[sse] redis fanout enabled")) {
+      throw new Error(`SSE test server did not initialize Redis fanout:\n${serverOutput}`);
+    }
+  }
 }, 240_000);
 
 afterAll(async () => {
@@ -246,6 +257,80 @@ describe("authorization perimeter", () => {
       await Promise.all([...adaStreams, ...otherUserStreams].map(async (response) => {
         await response.body?.cancel().catch(() => {});
       }));
+    }
+  });
+
+  it.skipIf(!process.env.FORGE_TEST_REDIS_URL)("enforces the SSE connection quota across server replicas", async () => {
+    const replicaPort = await freePort();
+    const replicaBase = `http://localhost:${replicaPort}`;
+    const replicaDist = `.next-security-quota-${process.pid}`;
+    let replicaOutput = "";
+    const replica = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
+      cwd: ROOT,
+      detached: true,
+      env: {
+        ...process.env,
+        DATABASE_URL: testDbDsn(TEST_DB),
+        FORGE_STORAGE_ROOT: DATA,
+        FORGE_NEXT_DIST_DIR: replicaDist,
+        FORGE_PORT: String(replicaPort),
+        FORGE_SSH_PORT: "0",
+        FORGE_HOOK_TOKEN: "test-hook-token-123",
+        REDIS_URL: process.env.FORGE_TEST_REDIS_URL,
+        ANTHROPIC_API_KEY: "",
+        FORGE_EMBEDDINGS_URL: "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    replica.stdout?.on("data", (chunk: Buffer | string) => { replicaOutput = `${replicaOutput}${chunk}`.slice(-20_000); });
+    replica.stderr?.on("data", (chunk: Buffer | string) => { replicaOutput = `${replicaOutput}${chunk}`.slice(-20_000); });
+
+    const streams: Response[] = [];
+    try {
+      const deadline = Date.now() + 90_000;
+      let ready = false;
+      while (!ready && Date.now() < deadline) {
+        try { ready = (await fetch(`${replicaBase}/login`)).ok; } catch { /* starting */ }
+        if (!ready) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      expect(ready, `replica failed to start:\n${replicaOutput}`).toBe(true);
+      const redisDeadline = Date.now() + 10_000;
+      while (!replicaOutput.includes("[sse] redis fanout enabled") && Date.now() < redisDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(replicaOutput).toContain("[sse] redis fanout enabled");
+
+      for (let index = 0; index < 5; index++) {
+        const response = await jarFetch(ada)("/api/sse/pr-activity");
+        expect(response.status).toBe(200);
+        streams.push(response);
+      }
+      const overLimit = await fetch(`${replicaBase}/api/sse/pr-activity`, {
+        headers: { cookie: ada.cookie },
+      });
+      expect(overLimit.status).toBe(429);
+      await overLimit.text();
+
+      await streams[0]!.body?.cancel();
+      let replacement: Response | undefined;
+      const releaseDeadline = Date.now() + 2_000;
+      while (!replacement && Date.now() < releaseDeadline) {
+        const candidate = await fetch(`${replicaBase}/api/sse/pr-activity`, {
+          headers: { cookie: ada.cookie },
+        });
+        if (candidate.status === 200) replacement = candidate;
+        else {
+          expect(candidate.status).toBe(429);
+          await candidate.text();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+      expect(replacement?.status).toBe(200);
+      if (replacement) streams.push(replacement);
+    } finally {
+      await Promise.all(streams.map(async (response) => response.body?.cancel().catch(() => {})));
+      await stopTestServer(replica);
+      await exec("rm", ["-rf", path.join(ROOT, replicaDist)]).catch(() => {});
     }
   });
 

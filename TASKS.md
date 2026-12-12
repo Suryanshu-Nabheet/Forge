@@ -51,6 +51,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Bound the account sign-out request so a stalled network restores the control and exposes an accessible retry.
 - [ ] Cancel the account-settings bootstrap requests when leaving the page; verify a stalled key/token request does not update stale settings state after navigation.
 - [ ] Make stale notification-badge refresh failures discoverable and retryable without replacing the last known unread count.
+- [ ] Verify live-log connection state and replay recovery with keyboard-only navigation and screen-reader announcements at narrow viewport widths.
 - [x] Reconcile repository star/watch state when client navigation reuses the repository layout; verify fork-to-upstream navigation and counts in Chromium.
 - [x] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
 - [x] Recover manual pull-request creation when a valid RSC response does not commit; emit the repository navigation intent and retain the bounded document fallback.
@@ -122,6 +123,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Validate `FORGE_SSH_PORT` at startup as either disabled (`0`) or a valid TCP port; report invalid values before opening the listener (14 focused tests cover default, disabled, boundary ports, invalid syntax/ranges, and process startup failing before the web listener opens).
 - [x] Close the SSH listener and terminate or drain active Git-over-SSH child processes during server shutdown; verify new sessions are rejected and existing sessions exit within the shutdown deadline (live SSH fetch interrupted during SIGTERM; 305 application tests and 20 recovery tests passed, 1 skipped).
 - [x] Exercise webhook receiver timeouts and responses over 64 KiB; persist bounded failure diagnostics and verify retry/redelivery remains available (36 enterprise integration tests pass; timeout and 70 KiB response errors stay within 512 characters, and timeout redelivery succeeds after recovery).
+- [ ] Revoke or downgrade private-repository SSE access for already-connected users; cover member removal and role changes while a stream is open.
+- [ ] Verify a webhook deletion racing an in-flight delivery does not schedule later retries or resurrect deleted hook state.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
@@ -140,11 +143,13 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Close Redis publisher/subscriber connections after worker drain; ensure shutdown waits for in-flight fanout initialization, is idempotent, and Redis-backed replicas exit after fanout shutdown (focused 4 tests; `pnpm check`: 299 application tests, 20 recovery tests with 1 skipped; `pnpm test`: 319 passed, 1 skipped).
 - [x] Stop accepting HTTP requests at shutdown, await in-flight work, and force-close remaining connections at the 20-second deadline; verify normal requests finish and stalled responses are closed (`pnpm check`: 301 application tests, 20 recovery tests with 1 skipped; `pnpm test`: 321 passed, 1 skipped).
 - [x] Limit authenticated SSE connections to five per user per server process, release quota on disconnect, and reject excess requests with retry guidance; verify five-tab behavior, per-user isolation, and slot reuse (full quality gate passed: 347 app tests, 20 recovery tests with 1 skipped; root tests: 367 passed, 1 skipped).
-- [ ] Share SSE connection quotas across replicas with Redis-backed leases; preserve local delivery when Redis is absent and safely recover expired reservations.
+- [x] Share the five-stream-per-user SSE quota across replicas with Redis-backed leases; reject new streams safely while configured Redis is unavailable, close live streams that lose lease renewal, keep local per-process quotas when Redis is absent, and recover expired leases using Redis server time (two-server e2e verified global denial and slot reuse; 7 focused Redis/fanout tests passed; `pnpm check`: 351 application tests and 20 recovery tests passed, 1 skipped; root `pnpm test`: 371 passed, 1 skipped; `pnpm typecheck` passed).
 - [x] Validate `FORGE_WEBHOOK_EGRESS` and `FORGE_WEBHOOK_PRIVATE_CIDRS` during web and worker startup; reject unknown policies, malformed CIDRs, out-of-range prefixes, missing allowlists, and oversized lists with actionable errors (17 focused cases; full quality gate and root tests passed).
 - [x] Test webhook DNS answers containing mixed public/private addresses and IPv4-mapped IPv6 targets; verify each answer set is rejected before delivery when any address is disallowed, including compressed, expanded, and dotted mapped IPv6 forms (8 focused cases; full quality gate and root tests passed).
 - [x] Verify webhook HTTP redirects are recorded as failed deliveries without following them to an unchecked destination (enterprise integration asserts a 302 failure and zero requests to the redirect target; 36 tests passed).
 - [x] Serialize migration adoption and execution across concurrent web and worker processes with a database advisory lock; verify two competing startup processes, failure rollback, and retry. Full `pnpm check` passed (285 application tests; 20 recovery tests, 1 skipped).
+- [ ] Propagate caller cancellation through AI review and Q&A provider requests; verify a disconnected client aborts upstream work and releases request capacity.
+- [ ] Bound and test concurrent provider calls per worker so bursts of semantic-index and review jobs cannot exhaust provider connections or memory.
 
 ## Reliability, Performance & Test Coverage
 
@@ -168,6 +173,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify a branch-tip change during staged promotion rolls back the swap and cleans only the superseded job’s staging rows.
 - [x] Cap streamed embedding provider responses before JSON parsing; cancel oversized responses and cover the streaming limit.
 - [x] Report bounded semantic-index batch progress without logging repository source text or embedding values.
+- [ ] Namespace Redis SSE, rate-limit, and lease keys by an explicit deployment identifier; verify two Forge installations can safely share one Redis service.
+- [ ] Add low-cardinality operational metrics for Redis fanout initialization, SSE quota denial, lease-renewal failure, and expired lease recovery.
+- [ ] Failure-test Redis restart and data loss while SSE streams are active; verify new admission fails closed until leases recover without exceeding the per-user cap.
 - [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 
 ## Completed foundation (historical)
