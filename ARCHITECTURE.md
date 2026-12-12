@@ -208,9 +208,11 @@ pull_request open (auto + manual), pr_merged (from the merge route), and ping (o
 creation). Delivery: POST the JSON payload with `X-Forge-Event`, `X-Forge-Delivery`, and
 `X-Forge-Signature: sha256=<HMAC-SHA256(secret, body)>` headers. Hardened: http(s) URLs,
 redirect responses are recorded as failures and never followed, 10s timeout, 64KB response cap, and rejection of loopback,
-private, link-local, reserved, and metadata addresses. DNS results are checked and
-the chosen public address is pinned for each request to prevent rebinding. Every
-attempt is a `webhook_deliveries` row (status, responseStatus, durationMs, error). Delivery failures
+private, link-local, reserved, and metadata addresses. Every resolved DNS address
+is checked before delivery; IPv4-mapped IPv6 addresses are evaluated as their
+embedded IPv4. The chosen allowed address is pinned for each request to prevent
+rebinding. Every attempt is a `webhook_deliveries` row (status, responseStatus,
+durationMs, error). Delivery failures
 never throw into the caller — pushes and merges complete regardless. Receiver
 timeouts are 10 seconds, response bodies are capped at 64 KiB, and persisted
 failure diagnostics are limited to 512 characters. Failed attempts can be

@@ -25,11 +25,15 @@ for (const [network, prefix] of [
   ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
   ["2001:db8::", 32], ["2002::", 16],
 ] as const) privateNetworks.addSubnet(network, prefix, "ipv6");
+const ipv4MappedAddresses = new BlockList();
+ipv4MappedAddresses.addSubnet("::ffff:0:0", 96, "ipv6");
 
 interface WebhookTarget { url: URL; address: string; family: 4 | 6 }
+type ResolvedAddress = { address: string; family: number };
+type HostResolver = (hostname: string) => Promise<ResolvedAddress[]>;
 
 /** Resolve and pin a webhook destination while rejecting private/reserved ranges. */
-export async function resolveWebhookTarget(rawUrl: string): Promise<WebhookTarget> {
+export async function resolveWebhookTarget(rawUrl: string, resolveHost: HostResolver = lookupWithTimeout): Promise<WebhookTarget> {
   const url = new URL(rawUrl);
   if (!new Set(["http:", "https:"]).has(url.protocol) || url.username || url.password || url.hash) {
     throw new Error("webhook URL must be http(s), without credentials or fragments");
@@ -42,7 +46,7 @@ export async function resolveWebhookTarget(rawUrl: string): Promise<WebhookTarge
   const literalFamily = isIP(hostname);
   const addresses = literalFamily
     ? [{ address: hostname, family: literalFamily }]
-    : await lookupWithTimeout(hostname);
+    : await resolveHost(hostname);
   if (addresses.length === 0) throw new Error("webhook hostname did not resolve");
 
   // Egress policy (replaces the old NODE_ENV-gated escape hatch, which was
@@ -72,8 +76,10 @@ function boundedFailureMessage(error: unknown): string {
 
 /** Match an address against the validated startup allowlist. */
 function isAllowedCidr(address: string, family: number, allowlist: BlockList): boolean {
-  const kind = family === 6 ? "ipv6" : "ipv4";
-  return allowlist.check(address, kind);
+  const mappedIpv4 = family === 6 ? ipv4MappedIpv4(address) : null;
+  return mappedIpv4
+    ? allowlist.check(mappedIpv4, "ipv4")
+    : allowlist.check(address, family === 6 ? "ipv6" : "ipv4");
 }
 
 async function lookupWithTimeout(hostname: string): Promise<Array<{ address: string; family: number }>> {
@@ -92,12 +98,30 @@ async function lookupWithTimeout(hostname: string): Promise<Array<{ address: str
 
 function isPublicAddress(address: string, family: number): boolean {
   if (family === 4) return !privateNetworks.check(address, "ipv4");
-  if (family !== 6 || !/^[23]/.test(address.toLowerCase())) return false;
+  if (family !== 6) return false;
+  const mappedIpv4 = ipv4MappedIpv4(address);
+  if (mappedIpv4) return isPublicAddress(mappedIpv4, 4);
+  if (!/^[23]/.test(address.toLowerCase())) return false;
   if (privateNetworks.check(address, "ipv6")) return false;
-  // IPv4-mapped IPv6 can otherwise tunnel to a blocked IPv4 destination.
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped) return isPublicAddress(mapped[1]!, 4);
   return true;
+}
+
+/** Return the embedded IPv4 for any valid IPv4-mapped IPv6 spelling. */
+function ipv4MappedIpv4(address: string): string | null {
+  if (!ipv4MappedAddresses.check(address, "ipv6")) return null;
+  const halves = address.toLowerCase().split("::");
+  const parseSide = (side: string): number[] => side ? side.split(":").flatMap((part) => {
+    if (!part.includes(".")) return [Number.parseInt(part, 16)];
+    const octets = part.split(".").map(Number);
+    return [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
+  }) : [];
+  const left = parseSide(halves[0] ?? "");
+  const right = parseSide(halves[1] ?? "");
+  const groups = [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right];
+  if (groups.length !== 8 || groups.slice(0, 5).some((group) => group !== 0) || groups[5] !== 0xffff) return null;
+  const high = groups[6]!;
+  const low = groups[7]!;
+  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
 }
 
 /** POST to a resolved IP so DNS rebinding cannot change the destination. */
