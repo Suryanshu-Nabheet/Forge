@@ -4,6 +4,7 @@ import { createSseFanout } from "../../src/server/sse-fanout";
 
 const origin = Number(process.env.FORGE_SSE_TEST_ORIGIN);
 const redisUrl = process.env.FORGE_TEST_REDIS_URL;
+let rawPublisher: Redis | null = null;
 if (!Number.isSafeInteger(origin) || origin <= 0 || !redisUrl) {
   throw new Error("SSE fixture requires a valid origin and FORGE_TEST_REDIS_URL");
 }
@@ -21,6 +22,7 @@ const fanout = createSseFanout({
     let subscriber: ReturnType<typeof publisher.duplicate> | undefined;
     try {
       await publisher.connect();
+      rawPublisher = publisher;
       subscriber = publisher.duplicate();
       await subscriber.connect();
       subscriber.on("message", (_channel, message) => onMessage(message));
@@ -31,9 +33,11 @@ const fanout = createSseFanout({
         publish: (channel, message) => publisher.publish(channel, message),
         close: async () => {
           await Promise.all([activeSubscriber.quit(), publisher.quit()]);
+          rawPublisher = null;
         },
       };
     } catch (error) {
+      rawPublisher = null;
       subscriber?.disconnect();
       publisher.disconnect();
       throw error;
@@ -48,7 +52,25 @@ function write(message: unknown): void {
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => {
   try {
-    const command = JSON.parse(line) as { type?: string; channel?: string; event?: string; data?: unknown };
+    const command = JSON.parse(line) as {
+      type?: string;
+      id?: number;
+      message?: string;
+      channel?: string;
+      event?: string;
+      data?: unknown;
+    };
+    if (command.type === "raw") {
+      if (!rawPublisher || typeof command.message !== "string" || !Number.isSafeInteger(command.id)) {
+        throw new Error("SSE fixture raw-publish command is incomplete");
+      }
+      void rawPublisher.publish("forge:sse", command.message).then(() => {
+        write({ type: "raw-published", id: command.id });
+      }).catch((error: unknown) => {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      });
+      return;
+    }
     if (command.type === "close") {
       void fanout.close().then(() => {
         input.close();

@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_SSE_ENVELOPE_BYTES } from "../src/server/sse-envelope";
 
 interface ChildMessage {
-  type: "ready" | "frame";
+  type: "ready" | "frame" | "raw-published";
+  id?: number;
   origin?: number;
   channel?: string;
   frame?: string;
@@ -48,6 +50,9 @@ function startReplica(origin: number) {
     send(command: { channel: string; event: string; data: unknown }) {
       child.stdin!.write(`${JSON.stringify(command)}\n`);
     },
+    sendRaw(id: number, message: string) {
+      child.stdin!.write(`${JSON.stringify({ type: "raw", id, message })}\n`);
+    },
     async shutdown() {
       child.stdin!.write('{"type":"close"}\n');
       await vi.waitFor(() => expect(child.exitCode ?? child.signalCode).not.toBeNull(), { timeout: 5_000 });
@@ -70,7 +75,7 @@ afterEach(() => {
 });
 
 describe.skipIf(!baseRedisUrl)("cross-process Redis SSE fanout", () => {
-  it("relays one authorized-channel event between server processes without echoing it to the publisher", async () => {
+  it("relays valid events once and rejects malformed or oversized envelopes across processes", async () => {
     const replicaA = startReplica(101);
     const replicaB = startReplica(202);
     await Promise.all([
@@ -94,6 +99,18 @@ describe.skipIf(!baseRedisUrl)("cross-process Redis SSE fanout", () => {
       channel: "acme/widget/pr-7",
       frame: 'event: log\ndata: {"id":4001,"level":"info","message":"build finished"}\n\n',
     });
+
+    const malformedMessages = [
+      "{",
+      JSON.stringify({ origin: 101, channel: "untrusted/channel", event: "log", data: { id: 4_002 } }),
+      " ".repeat(MAX_SSE_ENVELOPE_BYTES + 1),
+    ];
+    malformedMessages.forEach((message, index) => replicaA.sendRaw(index + 1, message));
+    await Promise.all(malformedMessages.map((_message, index) =>
+      replicaA.waitFor((message) => message.type === "raw-published" && message.id === index + 1)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(replicaA.messages.filter(isFrame)).toHaveLength(1);
+    expect(replicaB.messages.filter(isFrame)).toHaveLength(1);
 
     await Promise.all([replicaA.shutdown(), replicaB.shutdown()]);
   });
