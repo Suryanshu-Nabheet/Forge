@@ -110,7 +110,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Paginate repository branch listings in the server page and branch-list API so large repositories do not render or serialize every ref; test continuation and default-branch behavior (CI run 232 passed).
 - [x] Replace unbounded branch arrays passed to repository code and compare pages with bounded searchable selectors; verify branches outside the initial page remain selectable without serializing every ref in server props. Full `pnpm check` and all 8 browser flows passed.
 - [x] Replace the new pull request form's unbounded branch response with bounded, searchable base and head selectors; validate selected refs server-side. Full `pnpm check` and all 8 browser flows passed.
-- [ ] Replace the blame page's unbounded branch lookup with an exact branch existence query and add branch URL coverage.
+- [x] Replace the blame page's unbounded branch lookup with an exact branch existence query; verify an explicit branch URL falls back safely without loading the full branch list (14 focused tests and workspace typecheck passed).
 - [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
 - [x] Reject invalid worker concurrency settings before job claims; test zero, fractional, out-of-range values, setting-specific errors, and queued-work preservation (CI run 235 passed).
 - [x] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; reject non-decimal integer syntax before job claims and preserve queued work.

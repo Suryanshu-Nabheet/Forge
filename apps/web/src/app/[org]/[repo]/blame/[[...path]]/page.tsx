@@ -1,7 +1,7 @@
 // /[org]/[repo]/blame/[[...path]] — per-line file authorship (git blame).
 
 import { findVisibleRepo } from "@/server/authz";
-import { listBranchesDb } from "@/server/api";
+import { branchExistsDb } from "@/server/api";
 import { repoGitDir, blameFile, revParse, isBinary, type BlameLine } from "@forge/git";
 import Link from "next/link";
 
@@ -20,8 +20,7 @@ export default async function BlamePage({ params, searchParams }: PageProps) {
   const info = await findVisibleRepo(org, repo);
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
 
-  const branches = await listBranchesDb(info.repoId);
-  const branch = branchParam && branches.includes(branchParam) ? branchParam : info.defaultBranch;
+  const branch = branchParam && await branchExistsDb(info.repoId, branchParam) ? branchParam : info.defaultBranch;
   const gitDir = repoGitDir(org, repo);
   const sha = await revParse(gitDir, branch);
   if (!sha || !filePath) {

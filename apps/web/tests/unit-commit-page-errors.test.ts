@@ -153,6 +153,20 @@ describe("repository commit pages", () => {
     expect(mocks.blameFile).not.toHaveBeenCalled();
   });
 
+  it("checks an explicit blame branch without loading the repository branch list", async () => {
+    mocks.branchExistsDb.mockResolvedValue(false);
+    mocks.isBinary.mockResolvedValue(true);
+    const BlamePage = (await import("../src/app/[org]/[repo]/blame/[[...path]]/page")).default;
+
+    const html = renderToStaticMarkup(await BlamePage({
+      params: Promise.resolve({ ...await params, path: ["asset.bin"] }),
+      searchParams: Promise.resolve({ ref: "deleted-branch" }),
+    }));
+    expect(html).toContain("Binary files cannot be blamed.");
+    expect(mocks.branchExistsDb).toHaveBeenCalledWith(1, "deleted-branch");
+    expect(mocks.listBranchesDb).not.toHaveBeenCalled();
+  });
+
   it("shows the display limit when blame output is too large", async () => {
     mocks.blameFile.mockResolvedValue(null);
     const BlamePage = (await import("../src/app/[org]/[repo]/blame/[[...path]]/page")).default;
