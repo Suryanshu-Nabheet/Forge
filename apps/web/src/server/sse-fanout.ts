@@ -3,6 +3,7 @@ import { formatSseFrame, parseSseEnvelope, serializeSseEnvelope } from "./sse-en
 
 export interface SseFanoutPublisher {
   publish(channel: string, message: string): Promise<unknown>;
+  close?(): Promise<void> | void;
 }
 
 export interface SseFanoutOptions {
@@ -15,6 +16,11 @@ export interface SseFanoutOptions {
 
 /** Local SSE delivery plus validated, optional Redis fanout across replicas. */
 export function createSseFanout({ origin, enabled, initialize, deliverLocal, retry }: SseFanoutOptions) {
+  let connection: SseFanoutPublisher | null = null;
+  let initialization: Promise<SseFanoutPublisher | null> | null = null;
+  let closing = false;
+  let closeAttempt: Promise<void> | null = null;
+
   const getPublisher = createRetryingInitializer<SseFanoutPublisher>(async () => initialize((message) => {
     const envelope = parseSseEnvelope(message);
     if (!envelope || envelope.origin === origin) return;
@@ -22,10 +28,22 @@ export function createSseFanout({ origin, enabled, initialize, deliverLocal, ret
     if (frame) deliverLocal(envelope.channel, frame);
   }), retry);
 
+  function getActivePublisher(): Promise<SseFanoutPublisher | null> {
+    if (closing || !enabled) return Promise.resolve(null);
+    if (!initialization) {
+      initialization = getPublisher().then((publisher) => {
+        if (publisher) connection = publisher;
+        return publisher;
+      }).finally(() => {
+        initialization = null;
+      });
+    }
+    return initialization;
+  }
+
   return {
     async start(): Promise<boolean> {
-      if (!enabled) return false;
-      return (await getPublisher()) !== null;
+      return (await getActivePublisher()) !== null;
     },
 
     publish(channel: string, event: string, data: unknown): void {
@@ -33,10 +51,22 @@ export function createSseFanout({ origin, enabled, initialize, deliverLocal, ret
       if (!serialized) return;
       deliverLocal(channel, serialized.frame);
       if (!enabled) return;
-      void getPublisher().then((publisher) => {
+      void getActivePublisher().then((publisher) => {
         if (!publisher) return;
         void publisher.publish("forge:sse", serialized.message).catch(() => {});
       });
+    },
+
+    close(): Promise<void> {
+      closing = true;
+      if (closeAttempt) return closeAttempt;
+      closeAttempt = (async () => {
+        if (initialization) await initialization.catch(() => null);
+        const active = connection;
+        connection = null;
+        await active?.close?.();
+      })();
+      return closeAttempt;
     },
   };
 }

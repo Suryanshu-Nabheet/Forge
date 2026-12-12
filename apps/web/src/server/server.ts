@@ -186,6 +186,11 @@ async function main() {
       const { stopWorker } = await import("@forge/jobs");
       await stopWorker(20_000);
     } catch { /* worker not started */ }
+    try {
+      await sseFanout.close();
+    } catch (err) {
+      console.error("[sse] failed to close Redis fanout cleanly:", err);
+    }
     process.exit(0);
   };
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
@@ -250,8 +255,38 @@ const sseFanout = createSseFanout({
       await sub.connect();
       sub.on("message", (_channel: string, message: string) => onMessage(message));
       await sub.subscribe("forge:sse");
+      if (!pub || !sub) throw new Error("Redis fanout connections were not initialized");
       console.log("[sse] redis fanout enabled");
-      return pub;
+      const publisher = pub;
+      const subscriber = sub;
+      return {
+        publish: (channel, message) => publisher.publish(channel, message),
+        close: async () => {
+          await Promise.all([publisher, subscriber].map(async (client) => {
+            if (client.status !== "ready") {
+              client.disconnect();
+              return;
+            }
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              await Promise.race([
+                client.quit(),
+                new Promise<void>((resolve) => {
+                  timer = setTimeout(() => {
+                    client.disconnect();
+                    resolve();
+                  }, 1_000);
+                  timer.unref?.();
+                }),
+              ]);
+            } catch {
+              client.disconnect();
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          }));
+        },
+      };
     } catch (error) {
       sub?.disconnect();
       pub?.disconnect();

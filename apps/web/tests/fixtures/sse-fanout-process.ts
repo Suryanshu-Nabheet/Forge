@@ -25,7 +25,14 @@ const fanout = createSseFanout({
       await subscriber.connect();
       subscriber.on("message", (_channel, message) => onMessage(message));
       await subscriber.subscribe("forge:sse");
-      return publisher;
+      const activeSubscriber = subscriber;
+      if (!activeSubscriber) throw new Error("Redis SSE fixture subscriber was not initialized");
+      return {
+        publish: (channel, message) => publisher.publish(channel, message),
+        close: async () => {
+          await Promise.all([activeSubscriber.quit(), publisher.quit()]);
+        },
+      };
     } catch (error) {
       subscriber?.disconnect();
       publisher.disconnect();
@@ -41,7 +48,20 @@ function write(message: unknown): void {
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => {
   try {
-    const command = JSON.parse(line) as { channel: string; event: string; data: unknown };
+    const command = JSON.parse(line) as { type?: string; channel?: string; event?: string; data?: unknown };
+    if (command.type === "close") {
+      void fanout.close().then(() => {
+        input.close();
+        process.stdin.pause();
+      }).catch((error: unknown) => {
+        process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+        process.exitCode = 1;
+        input.close();
+        process.stdin.pause();
+      });
+      return;
+    }
+    if (!command.channel || !command.event) throw new Error("SSE fixture publish command is incomplete");
     fanout.publish(command.channel, command.event, command.data);
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

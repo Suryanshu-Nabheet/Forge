@@ -48,6 +48,12 @@ function startReplica(origin: number) {
     send(command: { channel: string; event: string; data: unknown }) {
       child.stdin!.write(`${JSON.stringify(command)}\n`);
     },
+    async shutdown() {
+      child.stdin!.write('{"type":"close"}\n');
+      await vi.waitFor(() => expect(child.exitCode ?? child.signalCode).not.toBeNull(), { timeout: 5_000 });
+      expect(child.exitCode).toBe(0);
+      expect(child.signalCode).toBeNull();
+    },
     async waitFor(predicate: (message: ChildMessage) => boolean) {
       await vi.waitFor(() => {
         if (child.exitCode !== null) throw new Error(`SSE test replica exited: ${stderr}`);
@@ -88,5 +94,7 @@ describe.skipIf(!baseRedisUrl)("cross-process Redis SSE fanout", () => {
       channel: "acme/widget/pr-7",
       frame: 'event: log\ndata: {"id":4001,"level":"info","message":"build finished"}\n\n',
     });
+
+    await Promise.all([replicaA.shutdown(), replicaB.shutdown()]);
   });
 });

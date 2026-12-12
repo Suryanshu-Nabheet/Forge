@@ -48,6 +48,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Add previous/next issue navigation and reset unsaved client state on same-segment issue transitions; verify both directions in Chromium.
 - [ ] Split browser product flows into independently provisioned scenarios so focused reruns do not depend on hidden test order.
 - [ ] Verify command-palette and file-finder keyboard navigation at 320px and 200% zoom; prevent clipped focus indicators and provide browser coverage for recovery and selection.
+- [ ] Bound the account sign-out request so a stalled network restores the control and exposes an accessible retry.
+- [ ] Cancel the account-settings bootstrap requests when leaving the page; verify a stalled key/token request does not update stale settings state after navigation.
+- [ ] Make stale notification-badge refresh failures discoverable and retryable without replacing the last known unread count.
 - [x] Reconcile repository star/watch state when client navigation reuses the repository layout; verify fork-to-upstream navigation and counts in Chromium.
 - [x] Add cursor pagination to the inbox so users can reach activity older than the latest 50 notifications.
 - [x] Recover manual pull-request creation when a valid RSC response does not commit; emit the repository navigation intent and retain the bounded document fallback.
@@ -116,6 +119,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
 - [x] Reject invalid worker concurrency settings before job claims; test zero, fractional, out-of-range values, setting-specific errors, and queued-work preservation (CI run 235 passed).
 - [x] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; reject non-decimal integer syntax before job claims and preserve queued work.
+- [ ] Validate `FORGE_SSH_PORT` at startup as either disabled (`0`) or a valid TCP port; report invalid values before opening the listener.
+- [ ] Close the SSH listener and terminate or drain active Git-over-SSH child processes during server shutdown; verify new sessions are rejected and existing sessions exit within the shutdown deadline.
+- [ ] Exercise webhook receiver timeouts and responses over 64 KiB; persist bounded failure diagnostics and verify retry/redelivery remains available.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
@@ -131,9 +137,12 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Retry Redis SSE publisher/subscriber initialization after an initial outage; verify recovery, bounded retry behavior, and no duplicate client deliveries.
 - [ ] Validate Redis SSE envelopes for allowed channel shapes and serialized frame size before cross-process delivery; reject malformed and oversized frames.
 - [x] Bound SSE writes for slow clients and clean up stalled response streams; verify one slow reader cannot grow process memory without limit or block healthy clients (four focused tests; full `pnpm check` passed: 295 application tests, 20 recovery tests, 1 skipped).
-- [ ] Close Redis publisher/subscriber connections during graceful shutdown; verify both web replicas exit after active work drains or the shutdown deadline expires.
+- [x] Close Redis publisher/subscriber connections after worker drain; ensure shutdown waits for in-flight fanout initialization, is idempotent, and Redis-backed replicas exit after fanout shutdown (focused 4 tests; `pnpm check`: 299 application tests, 20 recovery tests with 1 skipped; `pnpm test`: 319 passed, 1 skipped).
 - [ ] Await HTTP server close and drain active requests before process exit; verify in-flight Git/API requests complete within the configured deadline.
 - [ ] Limit authenticated SSE connections per user and release quota on disconnect; verify normal multi-tab use and reject excessive connections without affecting other users.
+- [ ] Validate `FORGE_WEBHOOK_EGRESS` and `FORGE_WEBHOOK_PRIVATE_CIDRS` during startup; reject malformed CIDRs and out-of-range prefixes with an actionable configuration error.
+- [ ] Test webhook DNS answers containing mixed public/private addresses and IPv4-mapped IPv6 targets; confirm every resolved address is checked before delivery.
+- [ ] Verify webhook HTTP redirects are recorded as failed deliveries without following them to an unchecked destination.
 - [x] Serialize migration adoption and execution across concurrent web and worker processes with a database advisory lock; verify two competing startup processes, failure rollback, and retry. Full `pnpm check` passed (285 application tests; 20 recovery tests, 1 skipped).
 
 ## Reliability, Performance & Test Coverage
