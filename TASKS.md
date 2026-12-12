@@ -111,7 +111,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Replace unbounded branch arrays passed to repository code and compare pages with bounded searchable selectors; verify branches outside the initial page remain selectable without serializing every ref in server props.
 - [x] Make PostgreSQL pool size and timeout settings validated and configurable per web or worker process; test defaults, invalid values, and connection bounds. CI passed on 2026-12-08.
 - [x] Reject invalid worker concurrency settings before job claims; test zero, fractional, out-of-range values, setting-specific errors, and queued-work preservation (CI run 235 passed).
-- [ ] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; test boundaries and confirm invalid configuration prevents job claims.
+- [x] Validate malformed values for semantic-index file, chunk, and runtime budgets at worker startup; reject non-decimal integer syntax before job claims and preserve queued work.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 

@@ -200,6 +200,9 @@ interface ClaimedJob {
 function positiveIntegerSetting(name: string, fallback: number, maximum = Number.MAX_SAFE_INTEGER): number {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${name} must be a positive integer no greater than ${maximum}`);
+  }
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0 || value > maximum) {
     throw new Error(`${name} must be a positive integer no greater than ${maximum}`);

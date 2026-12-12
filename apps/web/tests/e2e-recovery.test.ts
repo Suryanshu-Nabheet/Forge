@@ -701,6 +701,9 @@ describe("production recovery paths", () => {
     ["FORGE_JOB_CONCURRENCY", "1.5"],
     ["FORGE_SEMANTIC_INDEX_CONCURRENCY", "0"],
     ["FORGE_SEMANTIC_INDEX_CONCURRENCY", "101"],
+    ["FORGE_SEMANTIC_INDEX_MAX_FILES", "1e3"],
+    ["FORGE_SEMANTIC_INDEX_MAX_CHUNKS", "1e3"],
+    ["FORGE_SEMANTIC_INDEX_MAX_RUNTIME_MS", "1e3"],
   ] as const)("rejects %s=%s before claiming queued work", async (setting, value) => {
     const queued = await workerDb.query<{ id: number }>(`
       INSERT INTO job_queue (queue, payload, max_attempts)
@@ -708,9 +711,10 @@ describe("production recovery paths", () => {
     `, [{ repoId: 999999, branch: "main", question: "startup validation probe", askerId: null }]);
     const jobId = queued.rows[0]!.id;
     const worker = startWorker(3_000, { [setting]: value });
+    const maximum = setting.endsWith("CONCURRENCY") ? 100 : Number.MAX_SAFE_INTEGER;
 
     try {
-      await waitForOutput(worker, `${setting} must be a positive integer no greater than 100`);
+      await waitForOutput(worker, `${setting} must be a positive integer no greater than ${maximum}`);
       const processExit = await worker.exit;
       expect(processExit.code).not.toBe(0);
       expect(worker.output.join("")).not.toContain("[worker:");
