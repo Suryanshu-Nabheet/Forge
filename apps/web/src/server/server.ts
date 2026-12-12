@@ -7,11 +7,13 @@ import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 import { livenessResponse, readinessResponse } from "./health";
+import { closeHttpServer } from "./http-shutdown";
 import { SseClientRegistry } from "./sse-clients";
 import { createSseFanout } from "./sse-fanout";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
+const HTTP_SHUTDOWN_DEADLINE_MS = 20_000;
 
 // post-receive hooks must call back to THIS server (tests run on other ports).
 process.env.FORGE_POST_RECEIVE_URL ??= `http://127.0.0.1:${port}/internal/hooks/post-receive`;
@@ -179,7 +181,7 @@ async function main() {
     shuttingDown = true;
     draining = true;
     console.log(`[forge] ${signal} received — draining…`);
-    server.close();
+    const httpDrain = closeHttpServer(server, HTTP_SHUTDOWN_DEADLINE_MS);
     // Stop accepting new connections, then let in-flight jobs finish
     // (bounded); anything still running is requeued by the reaper later.
     try {
@@ -190,6 +192,11 @@ async function main() {
       await sseFanout.close();
     } catch (err) {
       console.error("[sse] failed to close Redis fanout cleanly:", err);
+    }
+    try {
+      await httpDrain;
+    } catch (err) {
+      console.error("[server] failed to drain HTTP connections cleanly:", err);
     }
     process.exit(0);
   };
