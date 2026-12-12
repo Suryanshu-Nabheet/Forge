@@ -7,6 +7,7 @@ import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 import { livenessResponse, readinessResponse } from "./health";
+import { createRetryingInitializer } from "./retrying-initializer";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -221,11 +222,12 @@ const sseClients = new Map<string, Set<import("node:http").ServerResponse>>();
 
 interface PubSubLike {
   publish(channel: string, message: string): Promise<number>;
-  duplicate(): PubSubLike & { subscribe(channel: string): Promise<unknown>; on(event: string, cb: (msg: unknown) => void): unknown };
+  duplicate(): PubSubLike & {
+    subscribe(channel: string): Promise<unknown>;
+    on(event: string, cb: (...args: string[]) => void): unknown;
+    disconnect(): void;
+  };
 }
-
-let pubPublisher: PubSubLike | null = null;
-let pubInit: Promise<PubSubLike | null> | null = null;
 
 const SSE_CHANNEL = "forge:sse";
 // Frame origin: each replica stamps its pid so its own subscriber can skip
@@ -233,45 +235,40 @@ const SSE_CHANNEL = "forge:sse";
 // without this filter every event is delivered twice per replica).
 const SSE_ORIGIN_PID = process.pid;
 
-async function getSsePublisher(): Promise<PubSubLike | null> {
-  if (pubPublisher) return pubPublisher;
-  if (!pubInit) {
-    pubInit = (async () => {
-      if (!process.env.REDIS_URL) return null;
+const getSsePublisher = createRetryingInitializer<PubSubLike>(async () => {
+  if (!process.env.REDIS_URL) throw new Error("REDIS_URL is not configured");
+  const mod = await import("ioredis");
+  let pub: InstanceType<typeof mod.default> | undefined;
+  let sub: ReturnType<InstanceType<typeof mod.default>["duplicate"]> | undefined;
+  try {
+    pub = new mod.default(process.env.REDIS_URL, {
+      maxRetriesPerRequest: 1,
+      connectTimeout: 2000,
+      lazyConnect: true,
+    });
+    pub.on("error", (err) => console.error("[sse] redis publisher error:", err.message));
+    await pub.connect();
+    // Subscriber: a dedicated connection (Redis requires one per mode).
+    sub = pub.duplicate();
+    sub.on("error", (err) => console.error("[sse] redis subscriber error:", err.message));
+    await sub.connect();
+    await sub.subscribe(SSE_CHANNEL);
+    sub.on("message", (_channel: string, message: string) => {
       try {
-        const mod = await import("ioredis");
-        const pub = new mod.default(process.env.REDIS_URL, {
-          maxRetriesPerRequest: 1,
-          connectTimeout: 2000,
-          lazyConnect: false,
-        });
-        pub.on("error", (err) => console.error("[sse] redis publisher error:", err.message));
-        await pub.connect().catch(() => null);
-        // Subscriber: a dedicated connection (Redis requires one per mode).
-        const sub = pub.duplicate();
-        sub.on("error", (err) => console.error("[sse] redis subscriber error:", err.message));
-        await sub.connect().catch(() => null);
-        await sub.subscribe(SSE_CHANNEL).catch(() => null);
-        sub.on("message", (_channel: string, message: string) => {
-          try {
-            const parsed = JSON.parse(message) as { origin: number; channel: string; event: string; data: unknown };
-            if (parsed.origin === SSE_ORIGIN_PID) return; // our own publish — already delivered locally
-            // SSE event names are validated: peers (or anyone with Redis
-            // write access) must not inject \n into the frame.
-            if (!/^[\w.-]+$/.test(parsed.event)) return;
-            deliverLocal(parsed.channel, parsed.event, parsed.data);
-          } catch { /* malformed frame from a peer — ignore */ }
-        });
-        console.log("[sse] redis fanout enabled");
-        return pub as unknown as PubSubLike;
-      } catch {
-        return null;
-      }
-    })();
+        const parsed = JSON.parse(message) as { origin: number; channel: string; event: string; data: unknown };
+        if (parsed.origin === SSE_ORIGIN_PID) return; // local clients already received this frame
+        if (!/^[\w.-]+$/.test(parsed.event)) return;
+        deliverLocal(parsed.channel, parsed.event, parsed.data);
+      } catch { /* malformed frame from a peer — ignore */ }
+    });
+    console.log("[sse] redis fanout enabled");
+    return pub as unknown as PubSubLike;
+  } catch (error) {
+    sub?.disconnect();
+    pub?.disconnect();
+    throw error;
   }
-  pubPublisher = await pubInit;
-  return pubPublisher;
-}
+});
 
 /** Deliver a frame to this process's local subscribers only. */
 function deliverLocal(channel: string, event: string, data: unknown): void {
