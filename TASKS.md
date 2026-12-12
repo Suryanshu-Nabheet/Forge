@@ -123,7 +123,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Validate `FORGE_SSH_PORT` at startup as either disabled (`0`) or a valid TCP port; report invalid values before opening the listener (14 focused tests cover default, disabled, boundary ports, invalid syntax/ranges, and process startup failing before the web listener opens).
 - [x] Close the SSH listener and terminate or drain active Git-over-SSH child processes during server shutdown; verify new sessions are rejected and existing sessions exit within the shutdown deadline (live SSH fetch interrupted during SIGTERM; 305 application tests and 20 recovery tests passed, 1 skipped).
 - [x] Exercise webhook receiver timeouts and responses over 64 KiB; persist bounded failure diagnostics and verify retry/redelivery remains available (36 enterprise integration tests pass; timeout and 70 KiB response errors stay within 512 characters, and timeout redelivery succeeds after recovery).
-- [ ] Revoke or downgrade private-repository SSE access for already-connected users; cover member removal and role changes while a stream is open.
+- [x] Recheck session and private-repository read access on active SSE streams; close connections when membership or session access is revoked, with coverage for an open stream during member removal (rechecked each 15-second heartbeat; security e2e: 28 passed; `pnpm check`: 351 app tests and 20 recovery tests passed, 1 skipped; root `pnpm test`: 371 passed, 1 skipped).
+- [ ] Replace per-stream heartbeat authorization queries with a shared invalidation signal and bounded fallback checks; verify prompt cross-replica revocation without unbounded database load.
 - [ ] Verify a webhook deletion racing an in-flight delivery does not schedule later retries or resurrect deleted hook state.
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)

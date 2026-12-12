@@ -734,12 +734,45 @@ describe("org member management", () => {
     expect(changeOwner.status).toBe(400);
 
     const eve2 = (await db.query(`SELECT id FROM users WHERE handle='eve2'`)).rows[0] as { id: number };
+    const privateRun = (await db.query(
+      `SELECT jr.id FROM job_runs jr
+       JOIN repositories r ON r.id = jr.repo_id
+       JOIN organizations o ON o.id = r.org_id
+       WHERE o.slug = 'secorg' AND r.name = 'secret'
+       ORDER BY jr.id DESC LIMIT 1`,
+    )).rows[0] as { id: number };
+    const activeStream = await jarFetch(eve)(`/api/sse/job-${privateRun.id}`);
+    expect(activeStream.status).toBe(200);
+    const reader = activeStream.body!.getReader();
+    await reader.read(); // consume the initial connected frame before removal
+
     const del = await jarFetch(ada)("/api/orgs/secorg/members", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId: eve2.id }),
     });
     expect(del.ok).toBe(true);
+
+    const streamClosed = (async () => {
+      try {
+        while (true) {
+          if ((await reader.read()).done) return true;
+        }
+      } catch {
+        return true;
+      }
+    })();
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const closedBeforeDeadline = await Promise.race([
+        streamClosed,
+        new Promise<boolean>((resolve) => { closeTimer = setTimeout(() => resolve(false), 20_000); }),
+      ]);
+      expect(closedBeforeDeadline).toBe(true);
+    } finally {
+      if (closeTimer) clearTimeout(closeTimer);
+      await reader.cancel().catch(() => {});
+    }
 
     const page = await jarFetch(eve)("/secorg/secret");
     const text = await page.text();

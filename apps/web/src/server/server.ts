@@ -166,7 +166,7 @@ async function main() {
           res.end("authentication required");
           return;
         }
-        await handleSse(res, pathname, userId);
+        await handleSse(req, res, pathname, userId);
         return;
       }
 
@@ -438,7 +438,12 @@ async function authorizeSseRepo(
   return member.length > 0 && roleCanRead(member[0]!.role);
 }
 
-async function handleSse(res: import("node:http").ServerResponse, pathname: string, userId: number) {
+async function handleSse(
+  req: import("node:http").IncomingMessage,
+  res: import("node:http").ServerResponse,
+  pathname: string,
+  userId: number,
+) {
   const channel = pathname.replace(/^\/api\/sse\//, "");
   const leaseId = randomUUID();
   const sharedQuota = await sseFanout.reserveUserConnection(
@@ -491,8 +496,25 @@ async function handleSse(res: import("node:http").ServerResponse, pathname: stri
   sseClients.send(res, ": connected\n\n");
   // Heartbeat keeps proxies with idle read timeouts (nginx default 60s)
   // from closing the stream during quiet builds.
+  let authorizationRefreshInFlight = false;
   const heartbeat = setInterval(() => {
-    sseClients.send(res, ": ping\n\n");
+    if (authorizationRefreshInFlight) return;
+    authorizationRefreshInFlight = true;
+    void authorizeSse(req, pathname)
+      .then((authorizedUserId) => {
+        if (authorizedUserId !== userId) {
+          res.destroy();
+          return;
+        }
+        sseClients.send(res, ": ping\n\n");
+      })
+      .catch(() => {
+        // A failed authorization refresh must not leave a private stream open.
+        res.destroy();
+      })
+      .finally(() => {
+        authorizationRefreshInFlight = false;
+      });
   }, 15_000);
   res.on("close", () => {
     clearInterval(heartbeat);
