@@ -11,6 +11,7 @@
 // over HTTP, so branch protection and DB sync work identically.
 
 import { spawn, execFileSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
@@ -18,7 +19,8 @@ import { db, sshKeys, organizations, repositories, orgMembers, users, sshFingerp
 import { repoGitDir } from "@forge/git";
 import { roleCanRead, roleCanWrite } from "./role-policy";
 import ssh2 from "ssh2";
-import type { ParsedKey, Server, ServerChannel } from "ssh2";
+import type { Connection, ParsedKey, Server, ServerChannel } from "ssh2";
+import { createSshShutdown } from "./ssh-shutdown";
 
 // ssh2 is CJS: its named exports (utils, Server) live on the default interop.
 const { utils, Server: SshServer } = ssh2 as unknown as {
@@ -128,20 +130,44 @@ function ensureHostKey(): string {
 }
 
 /** Boot the SSH transport server. No-op when FORGE_SSH_PORT=0. */
-export function startSshServer(): void {
+export function startSshServer(): () => Promise<void> {
   if (!Number.isFinite(SSH_PORT) || SSH_PORT <= 0) {
     console.log("[ssh] transport disabled (FORGE_SSH_PORT=0)");
-    return;
+    return async () => {};
   }
   let server: Server;
   try {
     server = new SshServer({ hostKeys: [readFileSync(ensureHostKey())] });
   } catch (err) {
     console.error("[ssh] failed to start:", err instanceof Error ? err.stack ?? err.message : String(err));
-    return;
+    return async () => {};
   }
+  let stopping = false;
+  const connections = new Set<Connection>();
+  const children = new Set<ChildProcess>();
+  const closeSshServer = createSshShutdown({
+    closeListener: () => new Promise<void>((resolve) => {
+      try {
+        server.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    }),
+    children: () => children,
+    connections: () => connections,
+  });
+  const stop = () => {
+    stopping = true;
+    return closeSshServer();
+  };
 
   server.on("connection", (conn) => {
+    if (stopping) {
+      conn.end();
+      return;
+    }
+    connections.add(conn);
+    conn.once("close", () => connections.delete(conn));
     let user: SshUser | null = null;
 
     conn.on("authentication", (ctx) => {
@@ -196,7 +222,7 @@ export function startSshServer(): void {
         if (acceptEnv) acceptEnv();
       });
       session.on("exec", (accept, reject, info) => {
-        if (!user) {
+        if (!user || stopping) {
           reject();
           return;
         }
@@ -212,7 +238,10 @@ export function startSshServer(): void {
         const gitCmd = m[1] as "git-upload-pack" | "git-receive-pack";
         const orgSlug = m[2]!;
         const repoName = m[3]!;
-        void handleGitOverSsh(accept, user, gitCmd, orgSlug, repoName, gitProtocol);
+        void handleGitOverSsh(accept, user, gitCmd, orgSlug, repoName, gitProtocol, {
+          isStopping: () => stopping,
+          children,
+        });
       });
     });
   });
@@ -223,6 +252,12 @@ export function startSshServer(): void {
   server.on("error", (err: Error) => {
     console.error("[ssh] server error:", err.message);
   });
+  return stop;
+}
+
+interface SshRuntimeState {
+  isStopping(): boolean;
+  children: Set<ChildProcess>;
 }
 
 async function handleGitOverSsh(
@@ -232,8 +267,10 @@ async function handleGitOverSsh(
   orgSlug: string,
   repoName: string,
   gitProtocol?: string,
+  runtime?: SshRuntimeState,
 ): Promise<void> {
   const auth = await authorizeRepo(user.userId, gitCmd, orgSlug, repoName);
+  if (runtime?.isStopping()) return;
   if (!auth.ok) {
     const chan = accept();
     chan.write(`forge: ${auth.reason}\n`);
@@ -260,6 +297,8 @@ async function handleGitOverSsh(
       FORGE_ALLOW_PROTECTED_BRANCH_PUSH: "",
     },
   });
+  runtime?.children.add(child);
+  child.once("exit", () => runtime?.children.delete(child));
 
   if (process.env.FORGE_SSH_DEBUG) {
     console.log(`[ssh] ${gitCmd} ${orgSlug}/${repoName} pid=${child.pid} gitProtocol=${gitProtocol ?? "v0"}`);

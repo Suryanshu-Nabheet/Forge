@@ -101,6 +101,10 @@ same `pre-receive`/`post-receive` hook chain fires (branch protection, DB sync, 
 webhooks). Git protocol v2 is negotiated via the `SendEnv=GIT_PROTOCOL` session env.
 The SSH host key (ed25519) is generated with `ssh-keygen` on first boot into
 `$FORGE_STORAGE_ROOT/ssh_host_ed25519_key` (override with `FORGE_SSH_HOST_KEY`).
+On `SIGTERM` or `SIGINT`, Forge stops accepting SSH connections, sends `SIGTERM`
+to active Git transport processes, escalates survivors to `SIGKILL` after four
+seconds, and closes their sessions. SSH teardown is bounded to five seconds so
+it cannot keep application shutdown open indefinitely.
 
 ### 3.2 Node CGI bridging notes
 

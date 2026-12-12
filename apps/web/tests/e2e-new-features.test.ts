@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer, type Server } from "node:http";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,6 +27,8 @@ const DATA = `${ROOT}/data-test4`;
 const NEXT_DIST = `.next-features-test-${process.pid}`;
 
 let server: ReturnType<typeof spawn> | null = null;
+let serverOutput = "";
+let adaSshPrivateKey = "";
 let hookServer: Server | null = null;
 const db = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
 
@@ -71,6 +73,27 @@ async function waitForServer(timeoutMs = 90_000): Promise<void> {
   throw new Error("server did not start in time");
 }
 
+async function waitUntil(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  if (!predicate()) throw new Error("condition was not reached before the deadline");
+}
+
+function waitForExit(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve();
+    const timer = setTimeout(() => reject(new Error("child process did not exit before the deadline")), timeoutMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
 beforeAll(async () => {
   const admin = new pg.Client({ connectionString: adminDsn() });
   await admin.connect();
@@ -100,7 +123,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((resolve) => hookServer!.listen(HOOK_PORT, resolve));
 
-  server = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
+  server = spawn(process.execPath, ["--import", "tsx", "src/server/server.ts"], {
     cwd: ROOT,
     detached: true,
     env: {
@@ -110,6 +133,7 @@ beforeAll(async () => {
       FORGE_NEXT_DIST_DIR: NEXT_DIST,
       FORGE_PORT: String(PORT),
       FORGE_SSH_PORT: String(SSH_PORT),
+      FORGE_SSH_DEBUG: "1",
       FORGE_HOOK_TOKEN: "test-hook-token-123",
       FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS: "1",
       // tests must not pick up a real key even if the machine has one
@@ -117,8 +141,11 @@ beforeAll(async () => {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  server.stdout?.on("data", () => {});
-  server.stderr?.on("data", () => {});
+  const captureServerOutput = (chunk: Buffer | string) => {
+    serverOutput = `${serverOutput}${chunk.toString()}`.slice(-100_000);
+  };
+  server.stdout?.on("data", captureServerOutput);
+  server.stderr?.on("data", captureServerOutput);
   await waitForServer();
 }, 300_000);
 
@@ -329,6 +356,7 @@ describe("SSH transport", () => {
     await login(ada, "ada@soc.dev");
     keyDir = await mkdtemp(path.join(tmpdir(), "sshkey-"));
     await exec("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", path.join(keyDir, "id_ed25519"), "-q"]);
+    adaSshPrivateKey = path.join(keyDir, "id_ed25519");
     const pub = await exec("cat", [path.join(keyDir, "id_ed25519.pub")]);
     const af = jarFetch(ada);
     const add = await af("/api/keys", {
@@ -536,5 +564,55 @@ describe("webhooks", () => {
 
     await new Promise((r) => setTimeout(r, 1500));
     expect(deliveries.filter((d) => d.event === "push")).toHaveLength(0);
+  });
+});
+
+describe("graceful SSH shutdown", () => {
+  it("stops new SSH sessions and exits an active Git transfer within the deadline", async () => {
+    const work = await mkdtemp(path.join(tmpdir(), "ssh-shutdown-seed-"));
+    const clone = path.join(work, "active-clone");
+    const branch = "shutdown-fetch";
+    const ada = { cookie: "" };
+    await login(ada, "ada@soc.dev");
+    const tokenResponse = await jarFetch(ada)("/api/pats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "shutdown-fixture", scopes: ["repo:read", "repo:write"] }),
+    });
+    expect(tokenResponse.ok).toBe(true);
+    const { token } = await tokenResponse.json() as { token: string };
+    const uploadPackCount = (serverOutput.match(/\[ssh\] git-upload-pack socorg\/widget pid=/g) ?? []).length;
+    let transfer: ReturnType<typeof spawn> | undefined;
+    try {
+      await exec("git", ["clone", `${BASE}/git/socorg/widget.git`, work]);
+      await exec("git", ["-C", work, "checkout", "-b", branch]);
+      await writeFile(path.join(work, "shutdown-payload.bin"), randomBytes(32 * 1024 * 1024));
+      await exec("git", ["-C", work, "add", "shutdown-payload.bin"]);
+      await exec("git", ["-C", work, "-c", "user.name=T", "-c", "user.email=t@t.dev", "commit", "-m", "large shutdown fixture"]);
+      const pushUrl = BASE.replace("http://", `http://ada:${token}@`) + "/git/socorg/widget.git";
+      await exec("git", ["-C", work, "push", pushUrl, `HEAD:refs/heads/${branch}`]);
+
+      const ssh = `ssh -F /dev/null -i ${adaSshPrivateKey} -p ${SSH_PORT} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`;
+      transfer = spawn("git", ["clone", "--quiet", "--single-branch", "--branch", branch,
+        `ssh://git@localhost:${SSH_PORT}/socorg/widget.git`, clone], {
+        env: { ...process.env, GIT_SSH_COMMAND: ssh },
+        stdio: "ignore",
+      });
+      await waitUntil(() => (serverOutput.match(/\[ssh\] git-upload-pack socorg\/widget pid=/g) ?? []).length > uploadPackCount);
+      expect(transfer.exitCode).toBeNull();
+
+      process.kill(server!.pid!, "SIGTERM");
+      await waitUntil(() => serverOutput.includes("SIGTERM received — draining"));
+      await Promise.all([waitForExit(transfer, 10_000), waitForExit(server!, 15_000)]);
+      await expect(exec("git", ["ls-remote", `ssh://git@localhost:${SSH_PORT}/socorg/widget.git`], {
+        env: { ...process.env, GIT_SSH_COMMAND: ssh },
+        timeout: 5_000,
+      })).rejects.toThrow();
+      expect(transfer.exitCode).not.toBe(0);
+      expect(transfer.exitCode ?? transfer.signalCode).not.toBeNull();
+    } finally {
+      if (transfer && transfer.exitCode === null && transfer.signalCode === null) transfer.kill("SIGKILL");
+      await rm(work, { recursive: true, force: true });
+    }
   });
 });

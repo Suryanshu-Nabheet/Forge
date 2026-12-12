@@ -81,6 +81,9 @@ async function main() {
   })();
 
   let draining = false;
+  let shuttingDown = false;
+  let stopSshServer: () => Promise<void> = async () => {};
+  let sshStartup: Promise<void> = Promise.resolve();
 
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -162,26 +165,31 @@ async function main() {
   });
 
   // Internal token for hooks (curl from hooks is localhost-only by default)
-  server.listen(port, async () => {
+  server.listen(port, () => {
+    if (shuttingDown) return;
     console.log(`[forge] web + git + hooks listening on http://localhost:${port}`);
     if (process.env.REDIS_URL) void sseFanout.start();
     // SSH transport (git@ style clone/push) — optional, separate port.
-    try {
-      const { startSshServer } = await import("./ssh-server");
-      startSshServer();
-    } catch (err) {
-      console.error("[forge] ssh transport failed to start:", err);
-    }
-    await startWorker(ssePublish);
+    sshStartup = (async () => {
+      try {
+        const { startSshServer } = await import("./ssh-server");
+        stopSshServer = startSshServer();
+      } catch (err) {
+        console.error("[forge] ssh transport failed to start:", err);
+      }
+      await startWorker(ssePublish);
+    })();
   });
 
-  let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     draining = true;
     console.log(`[forge] ${signal} received — draining…`);
     const httpDrain = closeHttpServer(server, HTTP_SHUTDOWN_DEADLINE_MS);
+    const sshDrain = sshStartup.catch(() => {}).then(() => stopSshServer()).catch((err) => {
+      console.error("[ssh] failed to shut down cleanly:", err);
+    });
     // Stop accepting new connections, then let in-flight jobs finish
     // (bounded); anything still running is requeued by the reaper later.
     try {
@@ -193,6 +201,7 @@ async function main() {
     } catch (err) {
       console.error("[sse] failed to close Redis fanout cleanly:", err);
     }
+    await sshDrain;
     try {
       await httpDrain;
     } catch (err) {
