@@ -177,6 +177,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Namespace Redis SSE, rate-limit, and lease keys by an explicit deployment identifier; verify two Forge installations can safely share one Redis service.
 - [ ] Add low-cardinality operational metrics for Redis fanout initialization, SSE quota denial, lease-renewal failure, and expired lease recovery.
 - [ ] Failure-test Redis restart and data loss while SSE streams are active; verify new admission fails closed until leases recover without exceeding the per-user cap.
+- [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; diagnose early response EOF and verify repeated full root runs.
 - [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 
 ## Completed foundation (historical)
