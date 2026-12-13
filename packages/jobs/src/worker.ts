@@ -14,6 +14,7 @@ import { recoverBranchDeletion } from "./branch-deletion";
 import { InvalidQueuedJobError, jobRunType, parseQueuedJob, type QueuedJob } from "./queued-job";
 import { createPublicActivitySignal } from "./activity-event";
 import { configureWebhookEgress } from "./webhook-config";
+import { createConcurrencyGate } from "./provider-gate";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -32,6 +33,8 @@ const INDEX_PROGRESS_CHUNK_INTERVAL = 1024;
 // Cap in-flight jobs so a burst of pushes cannot fork-bomb the process.
 const MAX_CONCURRENT_JOBS = positiveIntegerSetting("FORGE_JOB_CONCURRENCY", 8, 100);
 const MAX_CONCURRENT_SEMANTIC_INDEX_JOBS = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_CONCURRENCY", 2, 100);
+const MAX_CONCURRENT_AI_PROVIDER_CALLS = positiveIntegerSetting("FORGE_AI_PROVIDER_CONCURRENCY", 4, 100);
+const withAiProviderSlot = createConcurrencyGate(MAX_CONCURRENT_AI_PROVIDER_CALLS);
 const MAX_SEMANTIC_INDEX_FILES = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_MAX_FILES", 25_000);
 const MAX_SEMANTIC_INDEX_CHUNKS = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_MAX_CHUNKS", 50_000);
 const MAX_SEMANTIC_INDEX_RUNTIME_MS = positiveIntegerSetting("FORGE_SEMANTIC_INDEX_MAX_RUNTIME_MS", 15 * 60_000);
@@ -516,7 +519,7 @@ async function runPrReviewInner(payload: { repoId: number; prId: number }, runId
     ? await diffCommits(gitDir, baseSha, headSha)
     : await (await import("@forge/git")).diffFromEmpty(gitDir, headSha);
 
-  const analysis = await analyzeDiffForReview(diff);
+  const analysis = await withAiProviderSlot(() => analyzeDiffForReview(diff));
   await logEvent(runId, "info", `Analysis complete: ${analysis.findings.length} findings, risk ${analysis.riskScore}/100 (${analysis.mode} mode)`, { id: pr.id, number: pr.number, org: repo.slug, repo: repo.name });
 
   // Remove previous AI review comments, post fresh ones (inside the per-PR lock).
@@ -692,7 +695,7 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
         assertRuntimeBudget();
         const batch = chunks.slice(offset, offset + EMBEDDING_CHUNK_BATCH_SIZE);
         assertChunkBudget(batch.length);
-        const embedded = await embedChunks(batch);
+        const embedded = await withAiProviderSlot(() => embedChunks(batch));
         assertRuntimeBudget();
         assertChunkBudget(embedded.length);
         for (const chunk of embedded) {
@@ -902,11 +905,11 @@ function chunkMarkdown(path: string, lines: string[]): CodeChunk[] {
 
 async function runQaAnswer(payload: { repoId: number; branch: string; question: string; askerId: number | null }, runId: number): Promise<JobResult> {
   const { profile, chunks } = await loadReadyEmbeddings(payload.repoId, payload.branch);
-  const queryVector = chunks.length > 0 ? await embedQuery(payload.question) : undefined;
+  const queryVector = chunks.length > 0 ? await withAiProviderSlot(() => embedQuery(payload.question)) : undefined;
   if (queryVector && queryVector.length !== profile.dimension) {
     throw new Error("semantic index dimension does not match the active query provider; rebuild the index");
   }
-  const answer = await answerQuestion(payload.question, chunks, queryVector);
+  const answer = await withAiProviderSlot(() => answerQuestion(payload.question, chunks, queryVector));
   return { answer: answer.answer, citations: answer.citations.length, mode: answer.mode };
 }
 
@@ -921,11 +924,11 @@ async function runIntentPlan(payload: { repoId: number; intentId: number }, runI
     const { profile, chunks: allChunks } = await loadReadyEmbeddings(payload.repoId, planBranch);
     const chunks = allChunks.slice(0, 60);
     const query = `${intent.title}\n${intent.description ?? ""}`;
-    const queryVector = chunks.length > 0 ? await embedQuery(query) : undefined;
+    const queryVector = chunks.length > 0 ? await withAiProviderSlot(() => embedQuery(query)) : undefined;
     if (queryVector && queryVector.length !== profile.dimension) {
       throw new Error("semantic index dimension does not match the active query provider; rebuild the index");
     }
-    const plan = await generatePlan({ title: intent.title, description: intent.description ?? "" }, chunks, queryVector);
+    const plan = await withAiProviderSlot(() => generatePlan({ title: intent.title, description: intent.description ?? "" }, chunks, queryVector));
     await db.update(intents).set({ plan, planState: "ready", planError: null }).where(eq(intents.id, payload.intentId));
     return { steps: plan.steps.length };
   } catch (error) {

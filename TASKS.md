@@ -152,7 +152,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify webhook HTTP redirects are recorded as failed deliveries without following them to an unchecked destination (enterprise integration asserts a 302 failure and zero requests to the redirect target; 36 tests passed).
 - [x] Serialize migration adoption and execution across concurrent web and worker processes with a database advisory lock; verify two competing startup processes, failure rollback, and retry. Full `pnpm check` passed (285 application tests; 20 recovery tests, 1 skipped).
 - [x] Propagate optional cancellation signals through AI review, Q&A, and configured embedding requests; forward the Ask API request signal, abort upstream work on disconnect, and prevent cancellation from starting heuristic fallback. Targeted cancellation tests: 3 passed; `pnpm check`: 356 app tests passed, 3 skipped, and 20 recovery tests passed, 1 skipped; root `pnpm test`: 376 passed, 4 skipped.
-- [ ] Bound and test concurrent provider calls per worker so bursts of semantic-index and review jobs cannot exhaust provider connections or memory.
+- [x] Bound provider-bound indexing, review, Q&A, and plan calls with a FIFO per-worker gate (`FORGE_AI_PROVIDER_CONCURRENCY`, default 4, range 1–100); test concurrency, FIFO admission, failure release, and invalid startup settings. `pnpm check`: 359 app tests passed, 3 skipped, and 24 recovery tests passed; root `pnpm typecheck` passed; root `pnpm test`: 383 passed, 3 skipped.
 
 ## Reliability, Performance & Test Coverage
 
