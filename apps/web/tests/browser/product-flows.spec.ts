@@ -2951,6 +2951,42 @@ test.describe("Forge browser product flows", () => {
     releaseResponse();
   });
 
+  test("aborts account-settings bootstrap requests when leaving the page", async ({ page }) => {
+    await register(page, owner);
+    await page.goto("/settings");
+
+    let releaseResponses!: () => void;
+    const responseGate = new Promise<void>((resolve) => { releaseResponses = resolve; });
+    const started = new Set<string>();
+    const failed = new Set<string>();
+    const endpoints = ["keys", "pats", "2fa"];
+    let resolveAllRequestsStarted!: () => void;
+    const allRequestsStarted = new Promise<void>((resolve) => { resolveAllRequestsStarted = resolve; });
+    page.on("requestfailed", (request) => {
+      const endpoint = endpoints.find((kind) => new URL(request.url()).pathname === `/api/${kind}`);
+      if (endpoint) failed.add(endpoint);
+    });
+    for (const endpoint of endpoints) {
+      await page.route(`**/api/${endpoint}`, async (route) => {
+        started.add(endpoint);
+        if (started.size === endpoints.length) resolveAllRequestsStarted();
+        await responseGate;
+        try {
+          await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+        } catch { /* The browser should have canceled this intercepted request. */ }
+      });
+    }
+    await page.goto("/settings");
+    await allRequestsStarted;
+    expect(started.size).toBe(3);
+
+    await page.getByRole("button", { name: `Account menu for ${owner.name}` }).click();
+    await page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" }).click();
+    await expect(page).toHaveURL(new RegExp(`/u/${owner.handle}$`));
+    await expect.poll(() => failed.size).toBe(3);
+    releaseResponses();
+  });
+
   test("announces delayed workspace and search loading during keyboard navigation", async ({ page }) => {
     const expectLoading = async () => {
       const status = page.getByRole("status", { name: "Loading page" });

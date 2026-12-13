@@ -36,10 +36,16 @@ export default function AccountSettingsPanel() {
   const [authRequired, setAuthRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function refresh() {
+  async function refresh(signal?: AbortSignal) {
     setError(null);
     try {
-      const responses = await Promise.all([fetch("/api/keys"), fetch("/api/pats"), fetch("/api/2fa")]);
+      const requestOptions = signal ? { signal } : undefined;
+      const responses = await Promise.all([
+        fetch("/api/keys", requestOptions),
+        fetch("/api/pats", requestOptions),
+        fetch("/api/2fa", requestOptions),
+      ]);
+      if (signal?.aborted) return;
       if (responses.some((res) => res.status === 401)) {
         setAuthRequired(true);
         return;
@@ -51,18 +57,23 @@ export default function AccountSettingsPanel() {
         { pats?: PersonalAccessToken[] },
         { enabled?: boolean },
       ];
+      if (signal?.aborted) return;
       setKeys(k.keys ?? []);
       setPats(p.pats ?? []);
       setTwoFa(Boolean(t.enabled));
       setAuthRequired(false);
       setLoaded(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!signal?.aborted) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }
-  useEffect(() => { void refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function addKey() {
     if (!keyBody.trim()) return;
