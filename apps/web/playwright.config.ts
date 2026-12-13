@@ -43,7 +43,7 @@ export default defineConfig({
     command: "pnpm exec tsx tests/browser/prepare-database.ts && pnpm exec next build && pnpm exec tsx src/server/server.ts",
     url: `${baseURL}/login`,
     cwd: process.cwd(),
-    timeout: 120_000,
+    timeout: 240_000,
     reuseExistingServer: false,
     env: {
       ...process.env,

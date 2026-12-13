@@ -259,7 +259,7 @@ Every PR push queues an isolated build check. It does not launch a live app prev
 
 Dark-mode-first, Linear-inspired, keyboard-first (⌘K command palette, `c`/`i` shortcuts, vim-style list navigation).
 
-The command palette and repository file finder are viewport-bounded dialogs. Their result lists expose listbox/option semantics with keyboard-managed active descendants, and the file finder truncates long paths without widening the dialog.
+The command palette and repository file finder are viewport-bounded dialogs. Their result lists expose listbox/option semantics with keyboard-managed active descendants, and the file finder truncates long paths without widening the dialog. Compare-page branch selectors keep focus in the combobox input, expose the active option through `aria-activedescendant`, and support ArrowUp/ArrowDown, Home/End, Enter, and Escape.
 
 Routes:
 - `/` — dashboard (repos, activity, open PRs)

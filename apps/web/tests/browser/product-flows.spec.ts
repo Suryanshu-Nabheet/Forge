@@ -2627,6 +2627,48 @@ test.describe("Forge browser product flows", () => {
     await expect(ownerRow).toContainText("admin · owner");
   });
 
+  test("supports keyboard navigation and selection in compare branch comboboxes", async ({ page }) => {
+    await signIn(page, owner);
+    await page.route(`**/api/${org}/${repo}/branches*`, async (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ branches: ["alpha", "main", "zeta"] }),
+    }));
+    await page.goto(`/${org}/${repo}/compare`);
+
+    const base = page.getByRole("combobox", { name: "base branch" });
+    const listbox = page.getByRole("listbox", { name: "base branches" });
+    const options = listbox.getByRole("option");
+    await base.focus();
+    await expect(options).toHaveCount(3);
+    await base.press("ArrowDown");
+    await expect(base).toHaveAttribute("aria-activedescendant", "compare-base-options-option-0");
+    await base.press("ArrowDown");
+    await expect(base).toHaveAttribute("aria-activedescendant", "compare-base-options-option-1");
+    await base.press("ArrowUp");
+    await expect(base).toHaveAttribute("aria-activedescendant", "compare-base-options-option-0");
+    await base.press("End");
+    await expect(base).toHaveAttribute("aria-activedescendant", "compare-base-options-option-2");
+    await base.press("Enter");
+    await expect(base).toHaveValue("zeta");
+    await expect(listbox).toHaveCount(0);
+
+    await base.fill("");
+    await base.press("ArrowDown");
+    await expect(options).toHaveCount(3);
+    await base.press("End");
+    await base.press("Escape");
+    await expect(base).toHaveAttribute("aria-expanded", "false");
+    await expect(base).toHaveValue("");
+
+    await base.press("ArrowDown");
+    await expect(options).toHaveCount(3);
+    await base.press("Home");
+    await expect(base).toHaveAttribute("aria-activedescendant", "compare-base-options-option-0");
+    await base.press("Enter");
+    await expect(base).toHaveValue("alpha");
+  });
+
   test("uses the command palette by keyboard and stays within a narrow viewport", async ({ page }) => {
     await signIn(page, owner);
     await page.goto("/");
