@@ -194,7 +194,39 @@ test.describe("Forge browser product flows", () => {
     await page.locator(".code-menu > summary").click();
     await expect(page.getByLabel("HTTPS clone URL")).toHaveValue(new RegExp(`/git/${org}/${repo}\\.git$`));
     await page.locator(".code-menu > summary").click();
+    // A 640 CSS-pixel viewport matches the content width of a 1280px display at 200% zoom.
+    await page.setViewportSize({ width: 640, height: 900 });
+    const zoomedPaletteTrigger = page.getByRole("button", { name: "Open command palette" });
+    await zoomedPaletteTrigger.focus();
+    await page.keyboard.press("Control+k");
+    const zoomedPalette = page.getByRole("dialog", { name: "Command palette" });
+    await expect(zoomedPalette).toBeVisible();
+    const zoomedPaletteBounds = await zoomedPalette.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth };
+    });
+    expect(zoomedPaletteBounds.left).toBeGreaterThanOrEqual(0);
+    expect(zoomedPaletteBounds.right).toBeLessThanOrEqual(640);
+    expect(zoomedPaletteBounds.scrollWidth).toBeLessThanOrEqual(zoomedPaletteBounds.clientWidth + 1);
+    const zoomedPaletteInput = page.getByPlaceholder(/Jump to/);
+    await expect(zoomedPaletteInput).toBeFocused();
+    await zoomedPaletteInput.fill(repo);
+    await expect(page.getByRole("option", { name: new RegExp(`^${org}/${repo}`) })).toBeVisible();
+    await zoomedPaletteInput.press("ArrowDown");
+    await expect(zoomedPaletteInput).toHaveAttribute("aria-activedescendant");
+    await zoomedPaletteInput.press("Escape");
+    await expect(zoomedPaletteTrigger).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 812 });
     await page.getByRole("button", { name: "Find file" }).click();
+    const fileFinderDialog = page.getByRole("dialog", { name: "Find a file" });
+    const mobileFileFinderBounds = await fileFinderDialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, width: rect.width, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth };
+    });
+    expect(mobileFileFinderBounds.left).toBeGreaterThanOrEqual(0);
+    expect(mobileFileFinderBounds.right).toBeLessThanOrEqual(320);
+    expect(mobileFileFinderBounds.scrollWidth).toBeLessThanOrEqual(mobileFileFinderBounds.clientWidth + 1);
     const fileSearch = page.getByRole("combobox", { name: "Search repository files" });
     await fileSearch.fill("src");
     const folderResult = page.getByRole("option", { name: "Folder src" });
@@ -236,7 +268,6 @@ test.describe("Forge browser product flows", () => {
       },
       async () => { await fileSearch.press("Enter"); },
     );
-    const fileFinderDialog = page.getByRole("dialog", { name: "Find a file" });
     await expect(fileFinderDialog).toHaveCount(0);
     const fileFinderTrigger = page.getByRole("button", { name: "Find file" });
     await expect(fileFinderTrigger).toBeFocused();
@@ -260,6 +291,27 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("dialog", { name: "Find a file" })).toHaveCount(0);
     await expect(fileFinderTrigger).toBeFocused();
     await page.unroute("**/*", failFileSearch);
+
+    // A 640 CSS-pixel viewport matches the content width of a 1280px display at 200% zoom.
+    await page.setViewportSize({ width: 640, height: 900 });
+    await fileFinderTrigger.click();
+    const zoomedFileFinderBounds = await fileFinderDialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth };
+    });
+    expect(zoomedFileFinderBounds.left).toBeGreaterThanOrEqual(0);
+    expect(zoomedFileFinderBounds.right).toBeLessThanOrEqual(640);
+    expect(zoomedFileFinderBounds.scrollWidth).toBeLessThanOrEqual(zoomedFileFinderBounds.clientWidth + 1);
+    const zoomedFileSearch = page.getByRole("combobox", { name: "Search repository files" });
+    await expect(zoomedFileSearch).toBeFocused();
+    await zoomedFileSearch.fill("search-target");
+    await expect(page.getByRole("option", { name: "File search-target.txt" })).toBeVisible();
+    await zoomedFileSearch.press("ArrowDown");
+    await expect(page.getByRole("option", { selected: true })).toBeVisible();
+    await zoomedFileSearch.press("Escape");
+    await expect(fileFinderDialog).toHaveCount(0);
+    await expect(fileFinderTrigger).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 900 });
 
     await expectClientHistoryNavigation(page, "back", async () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}$`));
