@@ -7,6 +7,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, LogOut, Settings, UserRound } from "lucide-react";
 
+const SIGN_OUT_TIMEOUT_MS = 10_000;
+
 export function SignOutButton({ name, handle }: { name: string; handle: string }) {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -38,7 +40,10 @@ export function SignOutButton({ name, handle }: { name: string; handle: string }
     setError("");
     setBusy(true);
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST" });
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS),
+      });
       if (!response.ok) throw new Error("Sign out request failed");
       router.replace("/login");
       router.refresh();

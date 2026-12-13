@@ -2928,6 +2928,29 @@ test.describe("Forge browser product flows", () => {
     }
   });
 
+  test("restores sign-out controls and offers an accessible retry after a stalled request", async ({ page }) => {
+    await register(page, owner);
+    await page.goto("/");
+    const accountMenu = page.getByRole("button", { name: `Account menu for ${owner.name}` });
+    await accountMenu.click();
+
+    let releaseResponse!: () => void;
+    const responseGate = new Promise<void>((resolve) => { releaseResponse = resolve; });
+    const logoutEndpoint = "**/api/auth/logout";
+    await page.route(logoutEndpoint, async (route) => {
+      await responseGate;
+      await route.fulfill({ status: 503, body: "" }).catch(() => {});
+    });
+
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page.locator(".account-menu-error")).toHaveText("Could not sign out. Check your connection and try again.", { timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeEnabled();
+    await expect(accountMenu).toHaveAttribute("aria-expanded", "true");
+
+    await page.unroute(logoutEndpoint);
+    releaseResponse();
+  });
+
   test("announces delayed workspace and search loading during keyboard navigation", async ({ page }) => {
     const expectLoading = async () => {
       const status = page.getByRole("status", { name: "Loading page" });

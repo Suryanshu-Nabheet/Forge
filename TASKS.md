@@ -48,7 +48,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Add previous/next issue navigation and reset unsaved client state on same-segment issue transitions; verify both directions in Chromium.
 - [ ] Split browser product flows into independently provisioned scenarios so focused reruns do not depend on hidden test order.
 - [ ] Verify command-palette and file-finder keyboard navigation at 320px and 200% zoom; prevent clipped focus indicators and provide browser coverage for recovery and selection.
-- [ ] Bound the account sign-out request so a stalled network restores the control and exposes an accessible retry.
+- [x] Bound account sign-out to 10 seconds; verify a stalled logout restores the enabled control and announces an accessible retry in Chromium (focused browser case passed; `pnpm check`: 359 app tests passed, 3 skipped, 24 recovery tests passed; root typecheck passed; root tests: 383 passed, 3 skipped).
 - [ ] Cancel the account-settings bootstrap requests when leaving the page; verify a stalled key/token request does not update stale settings state after navigation.
 - [ ] Make stale notification-badge refresh failures discoverable and retryable without replacing the last known unread count.
 - [ ] Verify live-log connection state and replay recovery with keyboard-only navigation and screen-reader announcements at narrow viewport widths.
