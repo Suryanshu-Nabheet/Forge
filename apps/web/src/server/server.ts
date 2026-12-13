@@ -11,7 +11,7 @@ import { closeHttpServer } from "./http-shutdown";
 import { SseClientRegistry } from "./sse-clients";
 import { createSseFanout, getSseRedisChannels } from "./sse-fanout";
 import { registerSseAuthorizationInvalidation } from "./sse-auth-invalidation";
-import { createSseQuotaCommands, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
+import { createSseQuotaCommands, initializeSseQuotaEpoch, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
 import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
 import { parseSshPort } from "./ssh-config";
 import { createSseMetrics, isMetricsAuthorized } from "./sse-metrics";
@@ -327,7 +327,8 @@ const sseFanout = createSseFanout({
       });
       await sub.subscribe(SSE_REDIS_CHANNELS.events, SSE_REDIS_CHANNELS.authorizationInvalidation);
       if (!pub || !sub) throw new Error("Redis fanout connections were not initialized");
-      const quota = createSseQuotaCommands(pub, process.env.FORGE_DEPLOYMENT_ID, (count) => sseMetrics.expiredLeasesRecovered(count));
+      const quotaEpoch = await initializeSseQuotaEpoch(pub, process.env.FORGE_DEPLOYMENT_ID, SSE_QUOTA_LEASE_MS);
+      const quota = createSseQuotaCommands(pub, process.env.FORGE_DEPLOYMENT_ID, quotaEpoch, (count) => sseMetrics.expiredLeasesRecovered(count));
       console.log("[sse] redis fanout enabled");
       const publisher = pub;
       const subscriber = sub;

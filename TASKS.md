@@ -23,6 +23,12 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Test repository progress behavior for browser back/forward and interrupted navigation; fall back to one bounded document load when a repository link does not commit.
 - [x] Keep repository navigation recovery armed until the browser URL commits; reproduce valid RSC responses with a blocked history update and verify one bounded document fallback.
 - [ ] Track privacy-safe counts for repository client-navigation fallbacks so repeated RSC commit failures are observable.
+- [ ] Add ArrowUp/ArrowDown, Home/End, Enter, and Escape support to the compare branch combobox, with keyboard and screen-reader browser coverage.
+- [ ] Abort repository-settings reads when navigating between repositories and prove a late response cannot replace the current repository's settings.
+- [ ] Synchronize star/watch/fork counts when `RepoSocialButtons` receives new repository props after client navigation; cover switching between two repositories.
+- [ ] Clear the new-repository fallback navigation timer on unmount and verify stalled navigation still recovers once without redirecting after leaving the form.
+- [ ] Validate branch-search response JSON before rendering it and keep malformed responses in a recoverable error state.
+- [ ] Validate each webhook and delivery record before casting the response into UI state; cover malformed records and preserve the retry action.
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [x] Reconcile optimistic issue and pull-request status after refresh errors or external updates.
@@ -178,9 +184,18 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Report bounded semantic-index batch progress without logging repository source text or embedding values.
 - [x] Namespace Redis SSE, rate-limit, and lease keys by `FORGE_DEPLOYMENT_ID`; Redis-backed process tests confirm separate installations isolate signup limits, SSE channels, and leases (focused Redis suite: 14 passed).
 - [x] Add low-cardinality Prometheus counters for Redis fanout initialization, SSE quota denial, lease-renewal failure, and expired lease recovery; expose `/metrics` to loopback or authenticated remote scrapers (focused Redis/metrics suite: 16 passed; workspace lint and typecheck passed).
-- [ ] Failure-test Redis restart and data loss while SSE streams are active; verify new admission fails closed until leases recover without exceeding the per-user cap.
-- [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; it passed twice in focused runs and once in the full suite, but prior runs reported early response EOF and repeated full-root verification remains outstanding.
+- [x] Failure-test Redis lease data loss while SSE streams are active and at replica startup; persist deployment lease epochs in Postgres, block replacement admissions for one lease lifetime, and close streams that cannot renew (Redis quota suite: 4 passed, including live-loss and startup-recovery integration tests).
+- [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; the Git-flow file passed all 19 tests in a fresh run and the root suite passed the clone, but `pnpm check` reproduced an early EOF with 12,576 pack bytes missing.
 - [ ] Reproduce and eliminate auth integration 500s observed only after the full test suite; the auth file passed all 15 cases when run alone.
+- [x] Isolate Redis-backed SSE integration runs with a unique deployment ID shared across replicas so durable epochs from prior test databases cannot quarantine a fresh test run (focused SSE quota e2e: 1 passed).
+- [ ] Reproduce and fix the Next development-server vendor-chunk and manifest disappearance seen during the full root suite; preserve route responses while test/dev compilers are active (root `pnpm test`: 12 failed, 383 passed, 1 skipped; logs show ENOENT under the isolated enterprise dist directory).
+- [ ] Exercise SSE recovery when Redis is temporarily unreachable during an active recovery guard; verify the guard TTL and server retry path cannot admit early.
+- [ ] Validate deployment epoch initialization when two replicas start concurrently against a fresh database and Redis; assert one durable epoch and no unnecessary recovery quarantine.
+- [ ] Add Redis Cluster compatibility coverage or explicitly reject/document clustered Redis URLs for the multi-key SSE lease scripts.
+- [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.
+- [ ] Add operational guidance for clearing an SSE recovery guard after verifying all old streams have drained, including the effect of manual Redis key edits.
+- [ ] Runtime-validate claimed database job rows before the `ClaimedJob` cast so malformed columns cannot crash lease handling or strand an active job.
+- [ ] Add a worker fault test for a claim row with invalid identifiers/attempt counts and verify it is diagnosed and safely returned to a terminal or retryable state.
 - [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 - [x] Keep semantic-index recovery fixtures valid with seven-digit runner PIDs, align repository paths with generated slugs, and let intentionally blocked provider requests outlive their test orchestration window (`pnpm test:recovery`: 20 passed, 1 skipped; full quality gates passed).
 

@@ -1,7 +1,8 @@
 import { randomInt } from "node:crypto";
 import Redis from "ioredis";
 import { describe, expect, it, vi } from "vitest";
-import { createSseQuotaCommands } from "../src/server/sse-quota";
+import { createSseQuotaCommands, initializeSseQuotaEpoch, sseQuotaDeploymentKeys } from "../src/server/sse-quota";
+import { testDbDsn } from "./helpers/db";
 
 const configuredRedisUrl = process.env.FORGE_TEST_REDIS_URL;
 
@@ -9,8 +10,8 @@ describe("SSE Redis deployment isolation", () => {
   it("uses independent lease keys for separate deployments sharing one Redis client", async () => {
     const evalMock = vi.fn(async () => 1);
     const redis = { eval: evalMock };
-    const first = createSseQuotaCommands(redis, "forge-east");
-    const second = createSseQuotaCommands(redis, "forge-west");
+    const first = createSseQuotaCommands(redis, "forge-east", "east-epoch");
+    const second = createSseQuotaCommands(redis, "forge-west", "west-epoch");
 
     await first.reserve(42, "lease-a", 1, 60_000);
     await second.reserve(42, "lease-b", 1, 60_000);
@@ -26,19 +27,21 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
     redisUrl.pathname = "/14";
     const firstClient = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
     const secondClient = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
-    const firstQuota = createSseQuotaCommands(firstClient, "quota-test-a");
-    const secondQuota = createSseQuotaCommands(secondClient, "quota-test-a");
+    const firstQuota = createSseQuotaCommands(firstClient, "quota-test-a", "quota-a-epoch");
+    const secondQuota = createSseQuotaCommands(secondClient, "quota-test-a", "quota-a-epoch");
     const firstUserId = Date.now() + randomInt(1_000_000);
     const expiryUserId = firstUserId + 1;
 
     try {
       await Promise.all([firstClient.connect(), secondClient.connect()]);
+      await firstClient.set(sseQuotaDeploymentKeys("quota-test-a").epoch, "quota-a-epoch");
+      await firstClient.set(sseQuotaDeploymentKeys("quota-test-b").epoch, "quota-b-epoch");
       expect(await firstQuota.reserve(firstUserId, "replica-a-one", 2, 10_000)).toBe(true);
       expect(await secondQuota.reserve(firstUserId, "replica-b-two", 2, 10_000)).toBe(true);
       expect(await firstQuota.reserve(firstUserId, "replica-a-three", 2, 10_000)).toBe(false);
       expect(await secondQuota.renew(firstUserId, "replica-b-two", 10_000)).toBe(true);
 
-      const isolatedQuota = createSseQuotaCommands(secondClient, "quota-test-b");
+      const isolatedQuota = createSseQuotaCommands(secondClient, "quota-test-b", "quota-b-epoch");
       expect(await isolatedQuota.reserve(firstUserId, "other-deployment", 1, 10_000)).toBe(true);
       await isolatedQuota.release(firstUserId, "other-deployment");
 
@@ -46,8 +49,8 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       expect(await secondQuota.reserve(firstUserId, "replica-a-three", 2, 10_000)).toBe(true);
 
       const expiredCounts: number[] = [];
-      const expiringQuota = createSseQuotaCommands(firstClient, "quota-test-a", (count) => expiredCounts.push(count));
-      const checkingQuota = createSseQuotaCommands(secondClient, "quota-test-a", (count) => expiredCounts.push(count));
+      const expiringQuota = createSseQuotaCommands(firstClient, "quota-test-a", "quota-a-epoch", (count) => expiredCounts.push(count));
+      const checkingQuota = createSseQuotaCommands(secondClient, "quota-test-a", "quota-a-epoch", (count) => expiredCounts.push(count));
       expect(await expiringQuota.reserve(expiryUserId, "expired-lease", 1, 50)).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(await checkingQuota.reserve(expiryUserId, "replacement-lease", 1, 50)).toBe(true);
@@ -65,4 +68,67 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       secondClient.disconnect();
     }
   });
+
+  it("fails admission closed after Redis loses active SSE leases until the recovery grace expires", async () => {
+    const redisUrl = new URL(configuredRedisUrl!);
+    redisUrl.pathname = "/12";
+    const client = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const deploymentId = `quota-recovery-${randomInt(1_000_000_000)}`;
+    const epoch = `epoch-${randomInt(1_000_000_000)}`;
+    const recoveryGraceMs = 200;
+    const quota = createSseQuotaCommands(client, deploymentId, epoch, () => {}, recoveryGraceMs);
+    const recoveryKeys = sseQuotaDeploymentKeys(deploymentId);
+
+    try {
+      await client.connect();
+      await client.set(recoveryKeys.epoch, epoch);
+      expect(await quota.reserve(73, "active-stream", 1, 5_000)).toBe(true);
+
+      await client.flushdb();
+
+      await expect(quota.reserve(73, "replacement-stream", 1, 5_000))
+        .rejects.toThrow("SSE quota is recovering after Redis lease state loss");
+      expect(await quota.renew(73, "active-stream", 5_000)).toBe(false);
+      await expect(quota.reserve(73, "replacement-stream", 1, 5_000))
+        .rejects.toThrow("SSE quota is recovering after Redis lease state loss");
+
+      await new Promise((resolve) => setTimeout(resolve, recoveryGraceMs + 50));
+      expect(await quota.reserve(73, "replacement-stream", 1, 5_000)).toBe(true);
+      await quota.release(73, "replacement-stream");
+    } finally {
+      await client.flushdb().catch(() => {});
+      client.disconnect();
+    }
+  }, 10_000);
+
+  it("reinstates the recovery guard when a server starts after Redis lost its lease epoch", async () => {
+    const redisUrl = new URL(configuredRedisUrl!);
+    redisUrl.pathname = "/11";
+    const client = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const deploymentId = `quota-startup-recovery-${randomInt(1_000_000_000)}`;
+    const recoveryGraceMs = 200;
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+
+    try {
+      process.env.DATABASE_URL = testDbDsn(process.env.FORGE_TEST_DB ?? "forge_test");
+      await client.connect();
+      const epoch = await initializeSseQuotaEpoch(client, deploymentId, recoveryGraceMs);
+      const quota = createSseQuotaCommands(client, deploymentId, epoch, () => {}, recoveryGraceMs);
+      expect(await quota.reserve(74, "before-restart", 1, 5_000)).toBe(true);
+
+      await client.flushdb();
+      expect(await initializeSseQuotaEpoch(client, deploymentId, recoveryGraceMs)).toBe(epoch);
+      await expect(quota.reserve(74, "after-restart", 1, 5_000))
+        .rejects.toThrow("SSE quota is recovering after Redis lease state loss");
+
+      await new Promise((resolve) => setTimeout(resolve, recoveryGraceMs + 50));
+      expect(await quota.reserve(74, "after-restart", 1, 5_000)).toBe(true);
+      await quota.release(74, "after-restart");
+    } finally {
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+      await client.flushdb().catch(() => {});
+      client.disconnect();
+    }
+  }, 15_000);
 });

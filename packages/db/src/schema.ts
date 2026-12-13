@@ -6,3 +6,4 @@ export * from "./schema/collab";
 export * from "./schema/ai";
 export * from "./schema/webhooks";
 export * from "./schema/audit";
+export * from "./schema/sse-redis";

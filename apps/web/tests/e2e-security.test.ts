@@ -3,6 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import path from "node:path";
 import pg from "pg";
@@ -15,6 +16,7 @@ const exec = promisify(execFile);
 const PORT = await freePort();
 const BASE = `http://localhost:${PORT}`;
 const TEST_DB = process.env.FORGE_TEST_DB3 ?? "forge_test3";
+const SSE_TEST_DEPLOYMENT_ID = `security-test-${process.pid}-${randomUUID()}`;
 const ROOT = process.cwd();
 const DATA = `${ROOT}/data-test3`;
 const NEXT_DIST = `.next-security-test-${process.pid}`;
@@ -71,6 +73,7 @@ beforeAll(async () => {
       FORGE_NEXT_DIST_DIR: NEXT_DIST,
       FORGE_PORT: String(PORT),
       FORGE_SSH_PORT: "0",
+      FORGE_DEPLOYMENT_ID: SSE_TEST_DEPLOYMENT_ID,
       FORGE_HOOK_TOKEN: "test-hook-token-123",
       ...(process.env.FORGE_TEST_REDIS_URL ? { REDIS_URL: process.env.FORGE_TEST_REDIS_URL } : {}),
       ANTHROPIC_API_KEY: "",
@@ -275,6 +278,7 @@ describe("authorization perimeter", () => {
         FORGE_NEXT_DIST_DIR: replicaDist,
         FORGE_PORT: String(replicaPort),
         FORGE_SSH_PORT: "0",
+        FORGE_DEPLOYMENT_ID: SSE_TEST_DEPLOYMENT_ID,
         FORGE_HOOK_TOKEN: "test-hook-token-123",
         REDIS_URL: process.env.FORGE_TEST_REDIS_URL,
         ANTHROPIC_API_KEY: "",
