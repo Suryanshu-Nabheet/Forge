@@ -217,6 +217,11 @@ never throw into the caller — pushes and merges complete regardless. Receiver
 timeouts are 10 seconds, response bodies are capped at 64 KiB, and persisted
 failure diagnostics are limited to 512 characters. Failed attempts can be
 redelivered as new rows after a receiver recovers; the original remains history.
+Deleting a hook cascades its delivery rows. A request already accepted by a
+receiver may finish after deletion, but its final status update only targets the
+deleted row and cannot recreate hook or delivery state; the redelivery API can
+no longer find that delivery. Deletion does not cancel a network request that
+has already started.
 At web and worker startup, `FORGE_WEBHOOK_EGRESS` is validated as `public` (the
 default), `private-allow`, or `allowlist`. The legacy
 `FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=1` enables `private-allow` only when the new
@@ -314,7 +319,7 @@ all fixed and pinned by regression tests:
   - **e2e-git-flow**: register→PAT, repo create, empty-repo clone → first push, intent API, `i1-*` branch push → auto-PR, manual PR open + duplicate 409 + no-diff 400, AI review comments, preview build, anonymous push rejected (no keychain replay), squash merge, semantic index + Q&A citations
   - **e2e-auth-issues**: anonymous 401s, register/login/logout, weak-password rejection, session-scoped keys/PATs, UI page rendering (dashboard/org/repo/file view), PR close/reopen → intent status sync, human comments, merge → intent done
   - **e2e-security**: private-repo page gating (anon + non-member), search leakage, org takeover 403, forged hook-token 403, webhook private-target rejection, SSE session required, PAT create→use→revoke→rejected, SSH key delete, read/write/admin role enforcement across private reads, repo creation, Git HTTP push, member management, and branch protection, login brute-force lockout (429 + Retry-After)
-  - **e2e-new-features**: star/watch toggles + counts + 401s, fork mirrors git data with lineage + collision suffixing, commits list/detail/compare pages, SSH transport (clone, push→DB sync, unknown-key rejection, private-repo ACL), webhooks (ping/push HMAC signatures, delivery log, non-http rejection, delete stops delivery)
+  - **e2e-new-features**: star/watch toggles + counts + 401s, fork mirrors git data with lineage + collision suffixing, commits list/detail/compare pages, SSH transport (clone, push→DB sync, unknown-key rejection, private-repo ACL), webhooks (ping/push HMAC signatures, delivery log, non-http rejection, in-flight deletion cleanup and retry denial, delete stops later delivery)
   - **e2e-enterprise**: rebase merge through the protected-branch approval gate, intent plan/scaffold pipeline incl. idempotency and branch DB sync, webhook failure delivery recording, queue-reaper recovery of stale-active jobs, repo deletion removing the on-disk bare repo, audit-log coverage and scoping, and the full TOTP 2FA cycle (enroll, challenged login, wrong-code rejection, recovery-code single use, disable)
 - `pnpm check` — lint, typecheck, workspace build, production dependency audit, and the full Vitest suite.
 - `pnpm test:browser` — production-built Chromium flows; install the browser with `pnpm test:browser:install` when needed.

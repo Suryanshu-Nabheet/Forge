@@ -35,9 +35,11 @@ const db = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
 interface Delivery {
   event: string | undefined;
   signature: string | undefined;
+  id: string | undefined;
   body: string;
 }
 const deliveries: Delivery[] = [];
+let pausedDelivery: { arrived: () => void; response: Promise<void>; status: number } | null = null;
 
 function jarFetch(jar: { cookie: string }) {
   return async (p: string, init?: RequestInit) => {
@@ -111,13 +113,19 @@ beforeAll(async () => {
   hookServer = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
-    req.on("end", () => {
+    req.on("end", async () => {
       deliveries.push({
         event: req.headers["x-forge-event"] as string | undefined,
         signature: req.headers["x-forge-signature"] as string | undefined,
+        id: req.headers["x-forge-delivery"] as string | undefined,
         body,
       });
-      res.writeHead(200);
+      const pause = pausedDelivery;
+      if (pause) {
+        pause.arrived();
+        await pause.response;
+      }
+      res.writeHead(pause?.status ?? 200);
       res.end("ok");
     });
   });
@@ -533,6 +541,73 @@ describe("webhooks", () => {
       body: JSON.stringify({ url: "file:///etc/passwd", events: ["push"] }),
     });
     expect(res.status).toBe(400);
+  });
+
+  it("deleting a hook during a failed in-flight delivery removes its retry state", async () => {
+    const af = jarFetch(ada);
+    const hookList = await (await af("/api/socorg/widget/hooks")).json() as { webhooks: Array<{ id: number }> };
+    const hookId = hookList.webhooks[0]!.id;
+    deliveries.length = 0;
+
+    let markArrived!: () => void;
+    let releaseResponse!: () => void;
+    const arrived = new Promise<void>((resolve) => { markArrived = resolve; });
+    const response = new Promise<void>((resolve) => { releaseResponse = resolve; });
+    pausedDelivery = { arrived: markArrived, response, status: 500 };
+
+    const work = await mkdtemp(path.join(tmpdir(), "wh-race-"));
+    try {
+      await exec("git", ["clone", `${BASE}/git/socorg/widget.git`, work]);
+      await writeFile(path.join(work, "delete-race.txt"), "in flight\n");
+      await exec("git", ["-C", work, "checkout", "-b", "delete-race-branch"]);
+      await exec("git", ["-C", work, "add", "."]);
+      await exec("git", ["-C", work, "-c", "user.name=T", "-c", "user.email=t@t.dev", "commit", "-m", "delete race"]);
+      const patRes = await (await af("/api/pats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "wh-race", scopes: ["repo:read", "repo:write"] }),
+      })).json() as { token: string };
+      await exec("git", ["-C", work, "push", `${BASE.replace("http://", `http://ada:${patRes.token}@`)}/git/socorg/widget.git`, "HEAD:refs/heads/delete-race-branch"]);
+
+      await waitUntil(() => deliveries.some((delivery) => delivery.event === "push"));
+      await arrived;
+      const deliveryId = Number(deliveries.find((delivery) => delivery.event === "push")!.id);
+      expect(Number.isInteger(deliveryId)).toBe(true);
+
+      const deleted = await af("/api/socorg/widget/hooks", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: hookId }),
+      });
+      expect(deleted.ok).toBe(true);
+      expect((await db.query("SELECT id FROM webhooks WHERE id = $1", [hookId])).rowCount).toBe(0);
+      expect((await db.query("SELECT id FROM webhook_deliveries WHERE id = $1", [deliveryId])).rowCount).toBe(0);
+
+      releaseResponse();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(deliveries.filter((delivery) => delivery.event === "push")).toHaveLength(1);
+      expect((await db.query("SELECT id FROM webhook_deliveries WHERE id = $1", [deliveryId])).rowCount).toBe(0);
+
+      const retry = await af("/api/socorg/widget/hooks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "redeliver", deliveryId }),
+      });
+      expect(retry.status).toBe(404);
+      expect(deliveries.filter((delivery) => delivery.event === "push")).toHaveLength(1);
+    } finally {
+      pausedDelivery = null;
+      releaseResponse();
+      await rm(work, { recursive: true, force: true });
+    }
+
+    // Leave a hook for the following test, which verifies deletion stops future pushes.
+    const recreated = await af("/api/socorg/widget/hooks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: `http://localhost:${HOOK_PORT}/hooks`, events: ["push", "pull_request", "pr_merged", "ping"] }),
+    });
+    expect(recreated.ok).toBe(true);
   });
 
   it("deleting a hook stops deliveries", async () => {
