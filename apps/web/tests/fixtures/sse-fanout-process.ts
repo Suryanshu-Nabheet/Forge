@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import Redis from "ioredis";
-import { createSseFanout } from "../../src/server/sse-fanout";
+import { createSseFanout, SSE_AUTHORIZATION_INVALIDATION_CHANNEL } from "../../src/server/sse-fanout";
 
 const origin = Number(process.env.FORGE_SSE_TEST_ORIGIN);
 const redisUrl = process.env.FORGE_TEST_REDIS_URL;
@@ -13,7 +13,7 @@ const fanout = createSseFanout({
   origin,
   enabled: true,
   deliverLocal: (channel, frame) => write({ type: "frame", channel, frame }),
-  initialize: async (onMessage) => {
+  initialize: async ({ onMessage, onAuthorizationInvalidation }) => {
     const publisher = new Redis(redisUrl, {
       maxRetriesPerRequest: 1,
       connectTimeout: 2_000,
@@ -25,12 +25,21 @@ const fanout = createSseFanout({
       rawPublisher = publisher;
       subscriber = publisher.duplicate();
       await subscriber.connect();
-      subscriber.on("message", (_channel, message) => onMessage(message));
-      await subscriber.subscribe("forge:sse");
+      subscriber.on("message", (channel, message) => {
+        if (channel === "forge:sse") onMessage(message);
+        else if (channel === SSE_AUTHORIZATION_INVALIDATION_CHANNEL && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+          const [sourceValue, userValue] = message.split(":");
+          const source = Number(sourceValue);
+          const userId = Number(userValue);
+          if (Number.isSafeInteger(source) && Number.isSafeInteger(userId)) onAuthorizationInvalidation(userId, source);
+        }
+      });
+      await subscriber.subscribe("forge:sse", SSE_AUTHORIZATION_INVALIDATION_CHANNEL);
       const activeSubscriber = subscriber;
       if (!activeSubscriber) throw new Error("Redis SSE fixture subscriber was not initialized");
       return {
         publish: (channel, message) => publisher.publish(channel, message),
+        invalidateUserAuthorization: (userId) => publisher.publish(SSE_AUTHORIZATION_INVALIDATION_CHANNEL, `${origin}:${userId}`),
         close: async () => {
           await Promise.all([activeSubscriber.quit(), publisher.quit()]);
           rawPublisher = null;

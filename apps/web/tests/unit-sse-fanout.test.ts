@@ -1,21 +1,39 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSseFanout, type SseFanoutPublisher } from "../src/server/sse-fanout";
 
-type Subscriber = (message: string) => void;
+type Subscriber = {
+  origin: number;
+  onMessage: (message: string) => void;
+  onAuthorizationInvalidation: (userId: number, source: number) => void;
+};
 
 function createBroker() {
   const subscribers = new Set<Subscriber>();
-  const publish = async (message: string): Promise<number> => {
-    for (const subscriber of subscribers) subscriber(message);
+  const relay = (channel: string, message: string): number => {
+    for (const subscriber of subscribers) {
+      if (channel === "forge:sse") subscriber.onMessage(message);
+      else if (channel === "forge:sse:authz" && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+        const [sourceValue, userValue] = message.split(":");
+        const source = Number(sourceValue);
+        const userId = Number(userValue);
+        if (source !== subscriber.origin && Number.isSafeInteger(source) && Number.isSafeInteger(userId)) {
+          subscriber.onAuthorizationInvalidation(userId, source);
+        }
+      }
+    }
     return subscribers.size;
   };
-  const createReplica = (origin: number, frames: string[]) => createSseFanout({
+  const createReplica = (origin: number, frames: string[], invalidatedUsers: number[] = []) => createSseFanout({
     origin,
     enabled: true,
     deliverLocal: (_channel, frame) => frames.push(frame),
-    initialize: async (onMessage): Promise<SseFanoutPublisher> => {
-      subscribers.add(onMessage);
-      return { publish: (_channel, message) => publish(message) };
+    invalidateLocalAuthorization: (userId) => invalidatedUsers.push(userId),
+    initialize: async (handlers): Promise<SseFanoutPublisher> => {
+      subscribers.add({ origin, ...handlers });
+      return {
+        publish: async (channel, message) => relay(channel, message),
+        invalidateUserAuthorization: async (userId) => relay("forge:sse:authz", `${origin}:${userId}`),
+      };
     },
   });
   return { createReplica };
@@ -75,6 +93,24 @@ describe("Redis SSE fanout", () => {
     expect(replicaBFrames).toEqual(replicaAFrames);
   });
 
+  it("invalidates the user's local and cross-replica streams", async () => {
+    const broker = createBroker();
+    const replicaAInvalidations: number[] = [];
+    const replicaBInvalidations: number[] = [];
+    const replicaA = broker.createReplica(111, [], replicaAInvalidations);
+    const replicaB = broker.createReplica(222, [], replicaBInvalidations);
+    await Promise.all([replicaA.start(), replicaB.start()]);
+
+    await replicaA.invalidateUserAuthorization(73);
+    expect(replicaAInvalidations).toEqual([73]);
+    expect(replicaBInvalidations).toEqual([73]);
+
+    await replicaA.invalidateUserAuthorization(0);
+    expect(replicaAInvalidations).toEqual([73]);
+    expect(replicaBInvalidations).toEqual([73]);
+    await Promise.all([replicaA.close(), replicaB.close()]);
+  });
+
   it("does not forward malformed envelopes or invalid channels", async () => {
     const broker = createBroker();
     const replicaAFrames: string[] = [];
@@ -120,18 +156,30 @@ describe("Redis SSE fanout", () => {
     vi.useFakeTimers();
     try {
       const subscribers = new Set<Subscriber>();
+      const relay = async (channel: string, message: string) => {
+        for (const subscriber of subscribers) {
+          if (channel === "forge:sse") subscriber.onMessage(message);
+          else if (channel === "forge:sse:authz" && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+            const [sourceValue, userValue] = message.split(":");
+            const source = Number(sourceValue);
+            const userId = Number(userValue);
+            if (source !== subscriber.origin && Number.isSafeInteger(source) && Number.isSafeInteger(userId)) {
+              subscriber.onAuthorizationInvalidation(userId, source);
+            }
+          }
+        }
+        return subscribers.size;
+      };
       const localFrames: string[] = [];
       const remoteFrames: string[] = [];
       let attempts = 0;
-      const initialize = vi.fn(async (onMessage: Subscriber): Promise<SseFanoutPublisher> => {
+      const initialize = vi.fn(async (handlers: Subscriber): Promise<SseFanoutPublisher> => {
         attempts += 1;
         if (attempts < 4) throw new Error("Redis unavailable");
-        subscribers.add(onMessage);
+        subscribers.add({ origin: 303, ...handlers });
         return {
-          publish: async (_channel, message) => {
-            for (const subscriber of subscribers) subscriber(message);
-            return subscribers.size;
-          },
+          publish: (channel, message) => relay(channel, message),
+          invalidateUserAuthorization: (userId) => relay("forge:sse:authz", `303:${userId}`),
         };
       });
       const publisherReplica = createSseFanout({
@@ -144,12 +192,12 @@ describe("Redis SSE fanout", () => {
       const receiverReplica = createSseFanout({
         origin: 404,
         enabled: true,
-        initialize: async (onMessage) => {
-          subscribers.add(onMessage);
-          return { publish: async (_channel, message) => {
-            for (const subscriber of subscribers) subscriber(message);
-            return subscribers.size;
-          } };
+        initialize: async (handlers) => {
+          subscribers.add({ origin: 404, ...handlers });
+          return {
+            publish: (channel, message) => relay(channel, message),
+            invalidateUserAuthorization: (userId) => relay("forge:sse:authz", `404:${userId}`),
+          };
         },
         deliverLocal: (_channel, frame) => remoteFrames.push(frame),
       });

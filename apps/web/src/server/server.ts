@@ -2,14 +2,15 @@
 // This is the single process story: `pnpm dev` boots web + git + workers together.
 
 import { createServer, type Server } from "node:http";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import nextFactory from "next";
 import { roleCanRead } from "./role-policy";
 import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 import { livenessResponse, readinessResponse } from "./health";
 import { closeHttpServer } from "./http-shutdown";
 import { SseClientRegistry } from "./sse-clients";
-import { createSseFanout } from "./sse-fanout";
+import { createSseFanout, SSE_AUTHORIZATION_INVALIDATION_CHANNEL } from "./sse-fanout";
+import { registerSseAuthorizationInvalidation } from "./sse-auth-invalidation";
 import { createSseQuotaCommands, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
 import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
 import { parseSshPort } from "./ssh-config";
@@ -265,16 +266,17 @@ const sseClients = new SseClientRegistry();
 // logs stream no matter which replica runs the job worker. Without
 // Redis, publishing stays local (single-process topology).
 
-// Frame origin: each replica stamps its pid so its own subscriber can skip
+// Frame origin: each process gets a random id so its own subscriber can skip
 // frames it published (local clients were already served directly —
 // without this filter every event is delivered twice per replica).
-const SSE_ORIGIN_PID = process.pid;
+const SSE_ORIGIN_ID = randomInt(1, 2 ** 48);
 
 const sseFanout = createSseFanout({
-  origin: SSE_ORIGIN_PID,
+  origin: SSE_ORIGIN_ID,
   enabled: Boolean(process.env.REDIS_URL),
   deliverLocal,
-  initialize: async (onMessage) => {
+  invalidateLocalAuthorization: (userId) => sseClients.closeUser(userId),
+  initialize: async ({ onMessage, onAuthorizationInvalidation }) => {
     if (!process.env.REDIS_URL) throw new Error("REDIS_URL is not configured");
     const mod = await import("ioredis");
     let pub: InstanceType<typeof mod.default> | undefined;
@@ -291,8 +293,16 @@ const sseFanout = createSseFanout({
       sub = pub.duplicate();
       sub.on("error", (err) => console.error("[sse] redis subscriber error:", err.message));
       await sub.connect();
-      sub.on("message", (_channel: string, message: string) => onMessage(message));
-      await sub.subscribe("forge:sse");
+      sub.on("message", (channel: string, message: string) => {
+        if (channel === "forge:sse") onMessage(message);
+        else if (channel === SSE_AUTHORIZATION_INVALIDATION_CHANNEL && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+          const [sourceValue, userValue] = message.split(":");
+          const source = Number(sourceValue);
+          const userId = Number(userValue);
+          if (Number.isSafeInteger(source) && Number.isSafeInteger(userId)) onAuthorizationInvalidation(userId, source);
+        }
+      });
+      await sub.subscribe("forge:sse", SSE_AUTHORIZATION_INVALIDATION_CHANNEL);
       if (!pub || !sub) throw new Error("Redis fanout connections were not initialized");
       const quota = createSseQuotaCommands(pub);
       console.log("[sse] redis fanout enabled");
@@ -300,6 +310,7 @@ const sseFanout = createSseFanout({
       const subscriber = sub;
       return {
         publish: (channel, message) => publisher.publish(channel, message),
+        invalidateUserAuthorization: (userId) => publisher.publish(SSE_AUTHORIZATION_INVALIDATION_CHANNEL, `${SSE_ORIGIN_ID}:${userId}`),
         reserveUserConnection: quota.reserve,
         renewUserConnection: quota.renew,
         releaseUserConnection: quota.release,
@@ -336,6 +347,7 @@ const sseFanout = createSseFanout({
     }
   },
 });
+registerSseAuthorizationInvalidation((userId) => sseFanout.invalidateUserAuthorization(userId));
 
 /** Deliver a frame to this process's local subscribers only. */
 function deliverLocal(channel: string, frame: string): void {

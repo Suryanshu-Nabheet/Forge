@@ -99,4 +99,20 @@ describe("SSE client backpressure", () => {
     const afterClose = new FakeSseResponse();
     expect(registry.add("pr-activity", afterClose, 7)).toBeTypeOf("function");
   });
+
+  it("closes every active stream for one user and leaves other users connected", () => {
+    const registry = new SseClientRegistry();
+    const revokedOne = new FakeSseResponse();
+    const revokedTwo = new FakeSseResponse();
+    const unaffected = new FakeSseResponse();
+    registry.add("job-1", revokedOne, 17);
+    registry.add("pr-activity", revokedTwo, 17);
+    registry.add("pr-activity", unaffected, 18);
+
+    registry.closeUser(17);
+    expect(revokedOne.destroyed).toBe(true);
+    expect(revokedTwo.destroyed).toBe(true);
+    expect(unaffected.destroyed).toBe(false);
+    expect(registry.add("job-2", new FakeSseResponse(), 17)).toBeTypeOf("function");
+  });
 });

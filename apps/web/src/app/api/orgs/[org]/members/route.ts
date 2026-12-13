@@ -6,6 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { db, organizations, users, orgMembers, recordAudit } from "@forge/db";
 import { requireUser, unauthorized } from "@/server/session";
 import { roleCanAdmin, roleInOrg } from "@/server/authz";
+import { invalidateSseAuthorization } from "@/server/sse-auth-invalidation";
 import type { OrgMemberRole } from "@forge/db";
 
 const MEMBER_ROLES = new Set<OrgMemberRole>(["read", "write", "admin"]);
@@ -70,6 +71,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   await db.insert(orgMembers)
     .values({ orgId: o.id, userId: target.id, role })
     .onConflictDoNothing();
+  invalidateSseAuthorization(target.id);
   await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "org.member_add", targetType: "org", targetId: o.slug, data: { handle } });
   return NextResponse.json({ ok: true });
 }
@@ -100,6 +102,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ org: s
     .where(and(eq(orgMembers.orgId, o.id), eq(orgMembers.userId, body.userId)))
     .returning({ userId: orgMembers.userId });
   if (updated.length === 0) return NextResponse.json({ error: "org member not found" }, { status: 404 });
+  invalidateSseAuthorization(body.userId);
   await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "org.member_role_change", targetType: "org", targetId: o.slug, data: { userId: body.userId, role: body.role } });
   return NextResponse.json({ ok: true });
 }
@@ -121,7 +124,10 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ org: 
   if (body.userId === o.ownerId) {
     return NextResponse.json({ error: "cannot remove the org owner" }, { status: 400 });
   }
-  await db.delete(orgMembers).where(and(eq(orgMembers.orgId, o.id), eq(orgMembers.userId, body.userId)));
+  const removed = await db.delete(orgMembers)
+    .where(and(eq(orgMembers.orgId, o.id), eq(orgMembers.userId, body.userId)))
+    .returning({ userId: orgMembers.userId });
+  if (removed.length > 0) invalidateSseAuthorization(body.userId);
   await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "org.member_remove", targetType: "org", targetId: o.slug, data: { userId: body.userId } });
   return NextResponse.json({ ok: true });
 }

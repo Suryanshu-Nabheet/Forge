@@ -74,6 +74,14 @@ export class SseClientRegistry {
     for (const client of clients) this.writeClient(client, frame);
   }
 
+  closeUser(userId: number): void {
+    const clients = [...(this.byUser.get(userId) ?? [])];
+    for (const client of clients) {
+      client.remove();
+      client.response.destroy();
+    }
+  }
+
   send(response: SseWritable, frame: string): void {
     const client = this.byResponse.get(response);
     if (client) this.writeClient(client, frame);

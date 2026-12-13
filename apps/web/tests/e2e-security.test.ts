@@ -741,42 +741,93 @@ describe("org member management", () => {
        WHERE o.slug = 'secorg' AND r.name = 'secret'
        ORDER BY jr.id DESC LIMIT 1`,
     )).rows[0] as { id: number };
-    const activeStream = await jarFetch(eve)(`/api/sse/job-${privateRun.id}`);
-    expect(activeStream.status).toBe(200);
-    const reader = activeStream.body!.getReader();
-    await reader.read(); // consume the initial connected frame before removal
-
-    const del = await jarFetch(ada)("/api/orgs/secorg/members", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: eve2.id }),
-    });
-    expect(del.ok).toBe(true);
-
-    const streamClosed = (async () => {
-      try {
-        while (true) {
-          if ((await reader.read()).done) return true;
-        }
-      } catch {
-        return true;
-      }
-    })();
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const closedBeforeDeadline = await Promise.race([
-        streamClosed,
-        new Promise<boolean>((resolve) => { closeTimer = setTimeout(() => resolve(false), 20_000); }),
-      ]);
-      expect(closedBeforeDeadline).toBe(true);
-    } finally {
-      if (closeTimer) clearTimeout(closeTimer);
-      await reader.cancel().catch(() => {});
+    const replicaPort = process.env.FORGE_TEST_REDIS_URL ? await freePort() : null;
+    const replicaBase = replicaPort ? `http://localhost:${replicaPort}` : BASE;
+    const replicaDist = `.next-sse-revoke-${process.pid}`;
+    let replica: ReturnType<typeof spawn> | null = null;
+    let replicaOutput = "";
+    if (replicaPort) {
+      replica = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
+        cwd: ROOT,
+        detached: true,
+        env: {
+          ...process.env,
+          DATABASE_URL: testDbDsn(TEST_DB),
+          FORGE_STORAGE_ROOT: DATA,
+          FORGE_NEXT_DIST_DIR: replicaDist,
+          FORGE_PORT: String(replicaPort),
+          FORGE_SSH_PORT: "0",
+          FORGE_HOOK_TOKEN: "test-hook-token-123",
+          REDIS_URL: process.env.FORGE_TEST_REDIS_URL!,
+          ANTHROPIC_API_KEY: "",
+          FORGE_EMBEDDINGS_URL: "",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      replica.stdout?.on("data", (chunk: Buffer | string) => { replicaOutput = `${replicaOutput}${chunk}`.slice(-20_000); });
+      replica.stderr?.on("data", (chunk: Buffer | string) => { replicaOutput = `${replicaOutput}${chunk}`.slice(-20_000); });
     }
 
-    const page = await jarFetch(eve)("/secorg/secret");
-    const text = await page.text();
-    expect(text).toContain('name="next-error" content="not-found"'); // access revoked
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      if (replicaPort) {
+        const startupDeadline = Date.now() + 90_000;
+        let ready = false;
+        while (!ready && Date.now() < startupDeadline) {
+          try { ready = (await fetch(`${replicaBase}/login`)).ok; } catch { /* starting */ }
+          if (!ready) await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        expect(ready, `replica failed to start:\n${replicaOutput}`).toBe(true);
+        const redisDeadline = Date.now() + 10_000;
+        while (!replicaOutput.includes("[sse] redis fanout enabled") && Date.now() < redisDeadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(replicaOutput).toContain("[sse] redis fanout enabled");
+      }
+
+      const activeStream = await fetch(`${replicaBase}/api/sse/job-${privateRun.id}`, {
+        headers: { cookie: eve.cookie },
+      });
+      expect(activeStream.status).toBe(200);
+      reader = activeStream.body!.getReader();
+      await reader.read(); // consume the initial connected frame before removal
+
+      const del = await jarFetch(ada)("/api/orgs/secorg/members", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: eve2.id }),
+      });
+      expect(del.ok).toBe(true);
+
+      const streamClosed = (async () => {
+        try {
+          while (true) {
+            if ((await reader!.read()).done) return true;
+          }
+        } catch {
+          return true;
+        }
+      })();
+      let closeTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const closeDeadlineMs = replicaPort ? 5_000 : 20_000;
+        const closedBeforeDeadline = await Promise.race([
+          streamClosed,
+          new Promise<boolean>((resolve) => { closeTimer = setTimeout(() => resolve(false), closeDeadlineMs); }),
+        ]);
+        expect(closedBeforeDeadline).toBe(true);
+      } finally {
+        if (closeTimer) clearTimeout(closeTimer);
+      }
+
+      const page = await jarFetch(eve)("/secorg/secret");
+      const text = await page.text();
+      expect(text).toContain('name="next-error" content="not-found"'); // access revoked
+    } finally {
+      await reader?.cancel().catch(() => {});
+      await stopTestServer(replica);
+      await exec("rm", ["-rf", path.join(ROOT, replicaDist)]).catch(() => {});
+    }
   });
 });
 describe("repo deletion", () => {
