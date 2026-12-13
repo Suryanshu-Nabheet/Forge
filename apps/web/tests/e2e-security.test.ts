@@ -823,6 +823,85 @@ describe("org member management", () => {
       const page = await jarFetch(eve)("/secorg/secret");
       const text = await page.text();
       expect(text).toContain('name="next-error" content="not-found"'); // access revoked
+
+      if (replicaPort) {
+        const restore = await jarFetch(ada)("/api/orgs/secorg/members", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handle: "eve2", role: "write" }),
+        });
+        expect(restore.ok).toBe(true);
+
+        const fallbackPort = await freePort();
+        const fallbackBase = `http://localhost:${fallbackPort}`;
+        const fallbackDist = `.next-sse-revoke-fallback-${process.pid}`;
+        const fallbackEnvironment: NodeJS.ProcessEnv = {
+          ...process.env,
+          DATABASE_URL: testDbDsn(TEST_DB),
+          FORGE_STORAGE_ROOT: DATA,
+          FORGE_NEXT_DIST_DIR: fallbackDist,
+          FORGE_PORT: String(fallbackPort),
+          FORGE_SSH_PORT: "0",
+          FORGE_HOOK_TOKEN: "test-hook-token-123",
+          ANTHROPIC_API_KEY: "",
+          FORGE_EMBEDDINGS_URL: "",
+        };
+        // This replica deliberately does not subscribe to Redis. It must rely
+        // on the per-stream database authorization heartbeat after revocation.
+        delete fallbackEnvironment.REDIS_URL;
+        const fallbackReplica = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
+          cwd: ROOT,
+          detached: true,
+          env: fallbackEnvironment,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let fallbackOutput = "";
+        fallbackReplica.stdout?.on("data", (chunk: Buffer | string) => { fallbackOutput = `${fallbackOutput}${chunk}`.slice(-20_000); });
+        fallbackReplica.stderr?.on("data", (chunk: Buffer | string) => { fallbackOutput = `${fallbackOutput}${chunk}`.slice(-20_000); });
+        let fallbackReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        try {
+          const fallbackStartupDeadline = Date.now() + 90_000;
+          let fallbackReady = false;
+          while (!fallbackReady && Date.now() < fallbackStartupDeadline) {
+            try { fallbackReady = (await fetch(`${fallbackBase}/login`)).ok; } catch { /* starting */ }
+            if (!fallbackReady) await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          expect(fallbackReady, `fallback replica failed to start:\n${fallbackOutput}`).toBe(true);
+
+          const fallbackStream = await fetch(`${fallbackBase}/api/sse/job-${privateRun.id}`, {
+            headers: { cookie: eve.cookie },
+          });
+          expect(fallbackStream.status).toBe(200);
+          fallbackReader = fallbackStream.body!.getReader();
+          await fallbackReader.read();
+
+          const revoke = await jarFetch(ada)("/api/orgs/secorg/members", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: eve2.id }),
+          });
+          expect(revoke.ok).toBe(true);
+
+          const fallbackClosed = (async () => {
+            try {
+              while (true) {
+                if ((await fallbackReader!.read()).done) return true;
+              }
+            } catch {
+              return true;
+            }
+          })();
+          const closedByAuthorizationHeartbeat = await Promise.race([
+            fallbackClosed,
+            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 18_000)),
+          ]);
+          expect(closedByAuthorizationHeartbeat).toBe(true);
+        } finally {
+          await fallbackReader?.cancel().catch(() => {});
+          await stopTestServer(fallbackReplica);
+          await exec("rm", ["-rf", path.join(ROOT, fallbackDist)]).catch(() => {});
+        }
+      }
     } finally {
       await reader?.cancel().catch(() => {});
       await stopTestServer(replica);
