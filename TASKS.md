@@ -179,7 +179,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Namespace Redis SSE, rate-limit, and lease keys by `FORGE_DEPLOYMENT_ID`; Redis-backed process tests confirm separate installations isolate signup limits, SSE channels, and leases (focused Redis suite: 14 passed).
 - [x] Add low-cardinality Prometheus counters for Redis fanout initialization, SSE quota denial, lease-renewal failure, and expired lease recovery; expose `/metrics` to loopback or authenticated remote scrapers (focused Redis/metrics suite: 16 passed; workspace lint and typecheck passed).
 - [ ] Failure-test Redis restart and data loss while SSE streams are active; verify new admission fails closed until leases recover without exceeding the per-user cap.
-- [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; diagnose early response EOF and verify repeated full root runs.
+- [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; it passed twice in focused runs and once in the full suite, but prior runs reported early response EOF and repeated full-root verification remains outstanding.
 - [ ] Reproduce and eliminate auth integration 500s observed only after the full test suite; the auth file passed all 15 cases when run alone.
 - [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 - [x] Keep semantic-index recovery fixtures valid with seven-digit runner PIDs, align repository paths with generated slugs, and let intentionally blocked provider requests outlive their test orchestration window (`pnpm test:recovery`: 20 passed, 1 skipped; full quality gates passed).
