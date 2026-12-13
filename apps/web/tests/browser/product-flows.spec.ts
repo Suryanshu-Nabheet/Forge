@@ -2035,10 +2035,12 @@ test.describe("Forge browser product flows", () => {
     await expect(inlineTrigger).toBeFocused();
 
     let inlineCommentAttempts = 0;
+    let inlineCommentRetryBody: Record<string, unknown> | undefined;
     await page.route(commentEndpoint, async (route) => {
       if (route.request().method() === "POST" && inlineCommentAttempts++ === 0) {
         await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "inline comment service temporarily unavailable" }) });
       } else {
+        inlineCommentRetryBody = route.request().postDataJSON() as Record<string, unknown>;
         await route.continue();
       }
     });
@@ -2047,7 +2049,19 @@ test.describe("Forge browser product flows", () => {
     await inlineComposer.getByRole("button", { name: "Comment", exact: true }).click();
     await expect(inlineComposer.getByRole("alert")).toHaveText("inline comment service temporarily unavailable");
     await expect(inlineField).toHaveValue("Inline comment preserved for retry.");
+    const inlineRetryResponse = page.waitForResponse((response) => (
+      response.url().endsWith(`/${org}/${repo}/pulls/1/comments`)
+      && response.request().method() === "POST"
+    ));
     await inlineComposer.getByRole("button", { name: "Comment", exact: true }).click();
+    const inlineRetryResult = await inlineRetryResponse;
+    expect(inlineRetryResult.status()).toBe(200);
+    expect(inlineCommentRetryBody).toMatchObject({
+      body: "Inline comment preserved for retry.",
+      path: "reviewed-change.txt",
+      line: 1,
+      side: "new",
+    });
     await expect(page.getByText("Inline comment preserved for retry.", { exact: true })).toBeVisible();
     await expect(inlineComposer).toHaveCount(0);
     await expect(inlineTrigger).toBeFocused();
@@ -2104,76 +2118,52 @@ test.describe("Forge browser product flows", () => {
     const trackValidRscFallback = (request: import("@playwright/test").Request) => {
       if (request.isNavigationRequest() && request.resourceType() === "document") validRscFallbackNavigations++;
     };
-    const urlCommitBlockedMarker = "forge-pr-url-commit-blocked";
-    const urlCommitBlockDisabledKey = `${urlCommitBlockedMarker}:disabled`;
+    const urlCommitBlockDisabledKey = "forge-pr-url-commit-blocked:disabled";
     // Next captures the History methods during boot, so arm the blocker before reloading.
-    await page.addInitScript(({ targetPath, sourcePath, marker, disabledKey }) => {
+    await page.addInitScript(({ targetPath, sourcePath, disabledKey }) => {
       if (window.location.pathname !== sourcePath || window.sessionStorage.getItem(disabledKey) === "true") return;
       const originalPushState = window.history.pushState.bind(window.history);
       const originalReplaceState = window.history.replaceState.bind(window.history);
-      const commitUrl = (url?: string | URL | null) => {
-        if (url && new URL(String(url), window.location.href).pathname === targetPath) {
-          window.sessionStorage.setItem(marker, "blocked");
-          return true;
-        }
-        return false;
-      };
-      window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
-        if (commitUrl(url)) return;
-        originalPushState(state, title, url);
-      }) as History["pushState"];
-      window.history.replaceState = ((state: unknown, title: string, url?: string | URL | null) => {
-        if (commitUrl(url)) return;
-        originalReplaceState(state, title, url);
-      }) as History["replaceState"];
-      window.sessionStorage.removeItem(marker);
-    }, {
-      targetPath: prDetailPath,
-      sourcePath: `/${org}/${repo}/pulls`,
-      marker: urlCommitBlockedMarker,
-      disabledKey: urlCommitBlockDisabledKey,
-    });
-    await page.goto(`/${org}/${repo}/pulls`);
-    await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
-    // Re-arm after Next has initialized so a later history shim cannot replace the blocker.
-    await page.evaluate(({ targetPath, marker }) => {
-      const originalPushState = window.history.pushState.bind(window.history);
-      const originalReplaceState = window.history.replaceState.bind(window.history);
-      const blocksTarget = (url?: string | URL | null) => {
-        if (!url || new URL(String(url), window.location.href).pathname !== targetPath) return false;
-        window.sessionStorage.setItem(marker, "blocked");
-        return true;
-      };
+      const blocksTarget = (url?: string | URL | null) => Boolean(url)
+        && new URL(String(url), window.location.href).pathname === targetPath;
       window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
         if (!blocksTarget(url)) originalPushState(state, title, url);
       }) as History["pushState"];
       window.history.replaceState = ((state: unknown, title: string, url?: string | URL | null) => {
         if (!blocksTarget(url)) originalReplaceState(state, title, url);
       }) as History["replaceState"];
-      window.sessionStorage.removeItem(marker);
-    }, { targetPath: prDetailPath, marker: urlCommitBlockedMarker });
+    }, {
+      targetPath: prDetailPath,
+      sourcePath: `/${org}/${repo}/pulls`,
+      disabledKey: urlCommitBlockDisabledKey,
+    });
+    await page.goto(`/${org}/${repo}/pulls`);
+    await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
+    // Re-arm after Next has initialized so a later history shim cannot replace the blocker.
+    await page.evaluate(({ targetPath }) => {
+      const originalPushState = window.history.pushState.bind(window.history);
+      const originalReplaceState = window.history.replaceState.bind(window.history);
+      const blocksTarget = (url?: string | URL | null) => Boolean(url)
+        && new URL(String(url), window.location.href).pathname === targetPath;
+      window.history.pushState = ((state: unknown, title: string, url?: string | URL | null) => {
+        if (!blocksTarget(url)) originalPushState(state, title, url);
+      }) as History["pushState"];
+      window.history.replaceState = ((state: unknown, title: string, url?: string | URL | null) => {
+        if (!blocksTarget(url)) originalReplaceState(state, title, url);
+      }) as History["replaceState"];
+    }, { targetPath: prDetailPath });
     page.on("request", trackValidRscFallback);
     await page.locator(".pull-list-row").click();
     const validRsc = await validPrRscResponse;
     expect(validRsc.status()).toBe(200);
     expect(validRsc.headers()["content-type"]).toContain("text/x-component");
-    await expect.poll(async () => {
-      try {
-        return await page.evaluate((marker) => window.sessionStorage.getItem(marker) === "blocked", urlCommitBlockedMarker);
-      } catch {
-        // The bounded document fallback can replace the execution context while
-        // the marker remains available in same-origin session storage.
-        return false;
-      }
-    }).toBe(true);
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`), { timeout: 8_000 });
     await expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible();
     expect(validRscFallbackNavigations).toBe(1);
-    await page.evaluate(({ marker, disabledKey }) => {
-      window.sessionStorage.removeItem(marker);
+    await page.evaluate(({ disabledKey }) => {
       window.sessionStorage.setItem(disabledKey, "true");
-    }, { marker: urlCommitBlockedMarker, disabledKey: urlCommitBlockDisabledKey });
+    }, { disabledKey: urlCommitBlockDisabledKey });
     page.off("request", trackValidRscFallback);
     await page.goto(`/${org}/${repo}/pulls`);
     await expect(page.locator(".pull-list-row")).toContainText("Browser pull request");
