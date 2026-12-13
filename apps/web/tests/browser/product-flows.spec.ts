@@ -1921,15 +1921,40 @@ test.describe("Forge browser product flows", () => {
     await page.goto(`/${org}/${repo}?ref=main&path=src`);
     await page.getByRole("button", { name: "Select branch, current main" }).click();
     await page.getByRole("searchbox", { name: "Search branches" }).fill("feature-browser");
-    await expectClientRouteTransition(
-      page,
-      page.getByRole("option", { name: "feature-browser" }),
-      (url) => url.pathname === `/${org}/${repo}` && url.searchParams.get("ref") === "feature-browser" && url.searchParams.has("_rsc"),
-      async () => {
-        await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
-        await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
-      },
-    );
+    await page.evaluate(() => {
+      const dispatchEvent = window.dispatchEvent.bind(window);
+      let suppressNextRepositoryRender = true;
+      window.dispatchEvent = (event: Event) => {
+        if (suppressNextRepositoryRender && event.type === "forge:repo-route-rendered") {
+          suppressNextRepositoryRender = false;
+          return true;
+        }
+        return dispatchEvent(event);
+      };
+    });
+    let branchFallbackDocuments = 0;
+    const countBranchFallbackDocuments = (request: import("@playwright/test").Request) => {
+      const requestUrl = new URL(request.url());
+      if (request.isNavigationRequest() && request.resourceType() === "document"
+        && requestUrl.pathname === `/${org}/${repo}` && requestUrl.searchParams.get("ref") === "feature-browser") {
+        branchFallbackDocuments++;
+      }
+    };
+    page.on("request", countBranchFallbackDocuments);
+    try {
+      await expectClientRouteTransition(
+        page,
+        page.getByRole("option", { name: "feature-browser" }),
+        (url) => url.pathname === `/${org}/${repo}` && url.searchParams.get("ref") === "feature-browser" && url.searchParams.has("_rsc"),
+        async () => {
+          await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=feature-browser&path=src$`));
+          await expect(page.locator(".file-tree-row").filter({ hasText: "engine.ts" })).toBeVisible();
+        },
+      );
+    } finally {
+      page.off("request", countBranchFallbackDocuments);
+    }
+    expect(branchFallbackDocuments).toBe(1);
     await expectClientHistoryNavigation(page, "back", async () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=src$`));
       await expect(page.getByRole("button", { name: "Select branch, current main" })).toBeVisible();

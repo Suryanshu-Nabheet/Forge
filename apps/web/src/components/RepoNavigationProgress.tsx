@@ -78,7 +78,12 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
         routeRecoveryRef.current = null;
         routeRecoveryTargetRef.current = null;
         if (shouldFallbackToDocument) {
-          window.location.assign(destination.toString());
+          // The address bar may already have committed this App Router entry
+          // while the matching tree did not render. Replace that stale entry
+          // when reloading it; assigning the same URL would add a duplicate
+          // history item and make the next Back action appear to do nothing.
+          if (currentRoute === destinationRoute) window.location.replace(destination.toString());
+          else window.location.assign(destination.toString());
         } else {
           hide();
         }
