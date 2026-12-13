@@ -401,6 +401,49 @@ describe("production recovery paths", () => {
     }
   }, 45_000);
 
+  it("terminalizes queued rows with invalid attempt counters before claiming", async () => {
+    const malformed = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, attempts, max_attempts)
+      VALUES ('intent_plan', $1, -1, 0) RETURNING id
+    `, [{ repoId: 1, intentId: 1 }]);
+    const overflow = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, attempts, max_attempts)
+      VALUES ('intent_plan', $1, 2147483647, 2147483647) RETURNING id
+    `, [{ repoId: 1, intentId: 1 }]);
+    const ids = [malformed.rows[0]!.id, overflow.rows[0]!.id];
+    const worker = startWorker(3_000);
+
+    try {
+      await waitFor(async () => {
+        const rows = await workerDb.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM job_queue WHERE id = ANY($1::int[]) AND status = 'failed'",
+          [ids],
+        );
+        return rows.rows[0]?.count;
+      }, (count) => count === 2, "malformed counter rows to reach a terminal state", 30_000);
+
+      const jobs = await workerDb.query<{ status: string; attempts: number; max_attempts: number; locked_by: string | null; error: string | null }>(
+        "SELECT status, attempts, max_attempts, locked_by, error FROM job_queue WHERE id = ANY($1::int[]) ORDER BY id",
+        [ids],
+      );
+      expect(jobs.rows).toMatchObject([
+        { status: "failed", attempts: -1, max_attempts: 0, locked_by: null, error: "invalid queued job row: attempts, maxAttempts" },
+        { status: "failed", attempts: 2_147_483_647, max_attempts: 2_147_483_647, locked_by: null, error: "invalid queued job row: attempts" },
+      ]);
+      const runs = await workerDb.query<{ job_queue_id: number; status: string; type: string; payload: { invalidClaimFields?: string[] } }>(
+        "SELECT job_queue_id, status, type, payload FROM job_runs WHERE job_queue_id = ANY($1::int[]) ORDER BY job_queue_id",
+        [ids],
+      );
+      expect(runs.rows).toEqual([
+        { job_queue_id: ids[0], status: "failed", type: "intent_plan", payload: { invalidClaimFields: ["attempts", "maxAttempts"] } },
+        { job_queue_id: ids[1], status: "failed", type: "intent_plan", payload: { invalidClaimFields: ["attempts"] } },
+      ]);
+    } finally {
+      await stopWorker(worker);
+      await workerDb.query("DELETE FROM job_queue WHERE id = ANY($1::int[])", [ids]);
+    }
+  }, 45_000);
+
   it("cleans staged vectors for terminal jobs while preserving live and queued work", async () => {
     const repo = await createIndexRaceRepository(path.join(tempRoot, "worker-storage"), "staging-janitor");
     const payload = { repoId: repo.id, branch: "main", commitSha: repo.commitSha };

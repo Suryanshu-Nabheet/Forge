@@ -194,8 +194,14 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Add Redis Cluster compatibility coverage or explicitly reject/document clustered Redis URLs for the multi-key SSE lease scripts.
 - [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.
 - [ ] Add operational guidance for clearing an SSE recovery guard after verifying all old streams have drained, including the effect of manual Redis key edits.
-- [ ] Runtime-validate claimed database job rows before the `ClaimedJob` cast so malformed columns cannot crash lease handling or strand an active job.
-- [ ] Add a worker fault test for a claim row with invalid identifiers/attempt counts and verify it is diagnosed and safely returned to a terminal or retryable state.
+- [ ] Stress bounded cleanup with more malformed job rows than one claim batch while healthy work is queued; verify malformed cleanup makes progress without starving valid jobs.
+- [ ] Validate every job payload at enqueue time as well as claim time, and cover all queue producers with contract tests.
+- [ ] Add low-cardinality worker metrics for malformed persisted jobs and lease expirations without exposing queue payloads or identifiers.
+- [ ] Race two worker processes against malformed claim rows and assert one terminal diagnostic run per row.
+- [ ] Verify migrations and worker behavior when persisted queue counters approach the PostgreSQL int32 boundary during upgrade and recovery.
+
+- [x] Runtime-validate claimed job rows and terminalize malformed attempt counters in bounded batches before claim increments; preserve the queue row and write a diagnostic job run (fault integration test covers negative/zero counters and int32 overflow).
+- [x] Add a worker fault test for invalid persisted attempt counters and verify malformed rows are diagnosed and safely returned to a terminal state (focused recovery test: 1 passed).
 - [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 - [x] Keep semantic-index recovery fixtures valid with seven-digit runner PIDs, align repository paths with generated slugs, and let intentionally blocked provider requests outlive their test orchestration window (`pnpm test:recovery`: 20 passed, 1 skipped; full quality gates passed).
 

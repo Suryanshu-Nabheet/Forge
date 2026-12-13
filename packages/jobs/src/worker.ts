@@ -202,6 +202,36 @@ interface ClaimedJob {
   maxAttempts: number;
 }
 
+function parseClaimedJob(value: unknown): { job: ClaimedJob; invalidFields: [] } | { job: null; invalidFields: string[] } {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { job: null, invalidFields: ["row"] };
+  }
+  const row = value as Record<string, unknown>;
+  const invalidFields: string[] = [];
+  if (typeof row.id !== "number" || !Number.isSafeInteger(row.id) || row.id < 1) invalidFields.push("id");
+  if (typeof row.queue !== "string" || row.queue.trim().length === 0 || row.queue.length > 100) invalidFields.push("queue");
+  if (typeof row.attempts !== "number" || !Number.isSafeInteger(row.attempts) || row.attempts < 1) invalidFields.push("attempts");
+  if (typeof row.maxAttempts !== "number" || !Number.isSafeInteger(row.maxAttempts) || row.maxAttempts < 1) invalidFields.push("maxAttempts");
+  if (
+    typeof row.attempts === "number"
+    && typeof row.maxAttempts === "number"
+    && Number.isSafeInteger(row.attempts)
+    && Number.isSafeInteger(row.maxAttempts)
+    && row.attempts > row.maxAttempts
+  ) invalidFields.push("attempts");
+  if (invalidFields.length > 0) return { job: null, invalidFields: [...new Set(invalidFields)] };
+  return {
+    job: {
+      id: row.id as number,
+      queue: row.queue as string,
+      payload: row.payload,
+      attempts: row.attempts as number,
+      maxAttempts: row.maxAttempts as number,
+    },
+    invalidFields: [],
+  };
+}
+
 function positiveIntegerSetting(name: string, fallback: number, maximum = Number.MAX_SAFE_INTEGER): number {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
@@ -232,6 +262,46 @@ async function claimJobs(): Promise<ClaimedJob[]> {
   if (budget === 0) return [];
   const rows = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('forge:job-claim')::bigint)`);
+    const malformedCounters = await tx.execute(sql`
+      WITH malformed AS (
+        SELECT id FROM job_queue
+        WHERE status = 'queued' AND (attempts < 0 OR max_attempts < 1 OR attempts >= max_attempts)
+        ORDER BY id
+        FOR UPDATE SKIP LOCKED
+        LIMIT ${budget}
+      )
+      UPDATE job_queue
+      SET status = 'failed', error = 'invalid queued job row: attempt counters', locked_at = NULL, locked_by = NULL, updated_at = now()
+      WHERE id IN (SELECT id FROM malformed)
+      RETURNING id, queue, attempts, max_attempts AS "maxAttempts"
+    `);
+    for (const value of malformedCounters.rows ?? []) {
+      const row = asPayloadRecord(value);
+      if (
+        !row
+        || typeof row.id !== "number"
+        || !Number.isSafeInteger(row.id)
+        || typeof row.queue !== "string"
+        || typeof row.attempts !== "number"
+        || typeof row.maxAttempts !== "number"
+      ) throw new Error("invalid queued job counter row did not include diagnostic fields; claim transaction rolled back");
+      const invalidFields: string[] = [];
+      if (row.attempts < 0 || row.attempts >= row.maxAttempts) invalidFields.push("attempts");
+      if (row.maxAttempts < 1) invalidFields.push("maxAttempts");
+      const message = `invalid queued job row: ${invalidFields.join(", ")}`;
+      await tx.update(jobQueue).set({ error: message }).where(eq(jobQueue.id, row.id));
+      await tx.insert(jobRuns).values({
+        jobQueueId: row.id,
+        type: jobRunType(row.queue),
+        repoId: null,
+        prId: null,
+        status: "failed",
+        payload: { invalidClaimFields: invalidFields },
+        error: message,
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      });
+    }
     const claimed: ClaimedJob[] = [];
     for (let slot = 0; slot < budget; slot++) {
       const result = await tx.execute(sql`
@@ -239,6 +309,8 @@ async function claimJobs(): Promise<ClaimedJob[]> {
         WHERE id = (
           SELECT candidate.id FROM job_queue AS candidate
           WHERE candidate.status = 'queued' AND candidate.run_at <= now()
+            AND candidate.attempts >= 0 AND candidate.attempts < candidate.max_attempts
+            AND candidate.max_attempts > 0
             AND (
               candidate.queue <> 'semantic_index'
               OR (
@@ -252,10 +324,46 @@ async function claimJobs(): Promise<ClaimedJob[]> {
         )
         RETURNING id, queue, payload, attempts, max_attempts AS "maxAttempts"
       `);
-      const next = (result.rows ?? []) as unknown as ClaimedJob[];
-      const job = next[0];
-      if (!job) break;
-      claimed.push(job);
+      const value: unknown = result.rows?.[0];
+      if (!value) break;
+      const parsed = parseClaimedJob(value);
+      if (!parsed.job) {
+        const row = value as Record<string, unknown>;
+        const id = typeof row.id === "number" && Number.isSafeInteger(row.id) ? row.id : null;
+        if (id === null) {
+          throw new Error("claimed job row did not include a usable id; claim transaction rolled back");
+        }
+        const invalidFields = parsed.invalidFields;
+        const message = `invalid claimed job row: ${invalidFields.join(", ")}`;
+        const now = new Date();
+        const failed = await tx.update(jobQueue).set({
+          status: "failed",
+          error: message,
+          lockedAt: null,
+          lockedBy: null,
+          updatedAt: now,
+        }).where(and(
+          eq(jobQueue.id, id),
+          eq(jobQueue.status, "active"),
+          eq(jobQueue.lockedBy, WORKER_ID),
+        )).returning({ id: jobQueue.id });
+        if (failed.length > 0) {
+          const queue = typeof row.queue === "string" ? row.queue : "";
+          await tx.insert(jobRuns).values({
+            jobQueueId: id,
+            type: jobRunType(queue),
+            repoId: null,
+            prId: null,
+            status: "failed",
+            payload: { invalidClaimFields: invalidFields },
+            error: message,
+            startedAt: now,
+            finishedAt: now,
+          });
+        }
+        continue;
+      }
+      claimed.push(parsed.job);
     }
     return claimed;
   });
