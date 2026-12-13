@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { WebhooksPanel } from "@/components/WebhooksPanel";
 
@@ -14,24 +14,46 @@ interface Settings {
 
 export default function RepoSettingsPage() {
   const { org: orgSlug, repo: repoName } = useParams<{ org: string; repo: string }>();
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const repoKey = `${orgSlug}/${repoName}`;
+  const [settingsState, setSettingsState] = useState<{ repoKey: string; data: Settings } | null>(null);
+  const settings = settingsState?.repoKey === repoKey ? settingsState.data : null;
   const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ repoKey: string; message: string } | null>(null);
+  const error = errorState?.repoKey === repoKey ? errorState.message : null;
   const [busy, setBusy] = useState(false);
+  const settingsRequest = useRef<AbortController | null>(null);
 
   async function load() {
+    settingsRequest.current?.abort();
+    const controller = new AbortController();
+    settingsRequest.current = controller;
     setError(null);
     try {
-      const res = await fetch(`/api/${orgSlug}/${repoName}/settings`);
+      const res = await fetch(`/api/${orgSlug}/${repoName}/settings`, { signal: controller.signal });
       if (!res.ok) throw new Error(`Could not load repository settings (${res.status}).`);
       const data = (await res.json()) as Settings;
-      setSettings(data);
+      if (controller.signal.aborted) return;
+      setSettingsState({ repoKey, data });
       setDraft(data.protectedBranches.join(", "));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load repository settings.");
+      if (!controller.signal.aborted) {
+        setErrorState({ repoKey, message: e instanceof Error ? e.message : "Could not load repository settings." });
+      }
+    } finally {
+      if (settingsRequest.current === controller) settingsRequest.current = null;
     }
   }
-  useEffect(() => { void load(); }, [orgSlug, repoName]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void load();
+    return () => {
+      settingsRequest.current?.abort();
+      settingsRequest.current = null;
+    };
+  }, [orgSlug, repoName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function setError(message: string | null) {
+    setErrorState(message ? { repoKey, message } : null);
+  }
 
   async function save() {
     setBusy(true); setError(null);
@@ -44,7 +66,7 @@ export default function RepoSettingsPage() {
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
-      setSettings({ ...(settings as Settings), protectedBranches: branches });
+      setSettingsState({ repoKey, data: { ...(settings as Settings), protectedBranches: branches } });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

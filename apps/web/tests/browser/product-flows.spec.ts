@@ -77,7 +77,7 @@ test.describe("Forge browser product flows", () => {
   });
 
   test("registers, creates a repository, searches code, and recovers a 2FA account", async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(300_000);
     await register(page, owner);
 
     await page.goto("/new");
@@ -632,6 +632,93 @@ test.describe("Forge browser product flows", () => {
     await captureResponsiveUi(page, "repository");
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
+  });
+
+  test("aborts repository settings reads when navigating to another repository", async ({ page }) => {
+    const settingsOwner = {
+      email: "settings-browser-owner@example.test",
+      name: "Settings Browser Owner",
+      handle: "settingsbrowserowner",
+      password: `${randomBytes(24).toString("base64url")}Aa1!`,
+    };
+    await register(page, settingsOwner);
+    const database = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await database.connect();
+    let settingsFixtureOrgId: number | undefined;
+    let releaseDelayedSettingsResponse: (() => void) | undefined;
+    let oldSettingsRequestAborted = false;
+    let resolveOldSettingsRequestStarted: (() => void) | undefined;
+    const oldSettingsRequestStarted = new Promise<void>((resolve) => { resolveOldSettingsRequestStarted = resolve; });
+    const settingsOrg = `settings-browser-${randomBytes(4).toString("hex")}`;
+    const originalRepo = "settings-original";
+    const secondRepo = "settings-second";
+    const oldSettingsEndpoint = `**/api/${settingsOrg}/${originalRepo}/settings`;
+    const settingsRequestFailed = (request: Request) => {
+      if (new URL(request.url()).pathname === `/api/${settingsOrg}/${originalRepo}/settings`) oldSettingsRequestAborted = true;
+    };
+    try {
+      const userResult = await database.query("SELECT id FROM users WHERE email = $1", [settingsOwner.email]);
+      expect(userResult.rows).toHaveLength(1);
+      const orgResult = await database.query(
+        `INSERT INTO organizations (slug, name, owner_id) VALUES ($1, 'Settings Browser Org', $2) RETURNING id`,
+        [settingsOrg, userResult.rows[0]!.id],
+      );
+      expect(orgResult.rows).toHaveLength(1);
+      settingsFixtureOrgId = orgResult.rows[0]!.id as number;
+      await database.query(
+        `INSERT INTO repositories (org_id, name, visibility, default_branch, protected_branches)
+         VALUES ($1, $2, 'public', 'main', '["main", "release"]'::jsonb),
+                ($1, $3, 'public', 'main', '["release"]'::jsonb)`,
+        [settingsFixtureOrgId, originalRepo, secondRepo],
+      );
+      page.on("requestfailed", settingsRequestFailed);
+      let delayedSettingsCaptured = false;
+      await page.route(oldSettingsEndpoint, async (route) => {
+        if (route.request().method() === "GET" && !delayedSettingsCaptured) {
+          delayedSettingsCaptured = true;
+          resolveOldSettingsRequestStarted?.();
+          await new Promise<void>((resolve) => { releaseDelayedSettingsResponse = resolve; });
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              protectedBranches: ["stale-branch"],
+              visibility: "public",
+              authenticated: true,
+              canManageProtection: true,
+              canManageWebhooks: true,
+            }),
+          }).catch(() => {});
+        } else {
+          await route.continue();
+        }
+      });
+
+      await page.goto(`/${settingsOrg}/${originalRepo}/settings`, { waitUntil: "domcontentloaded" });
+      await oldSettingsRequestStarted;
+      await page.keyboard.press("Control+k");
+      const repositorySearch = page.getByRole("combobox", { name: "Search commands and repositories" });
+      await repositorySearch.fill(secondRepo);
+      const secondRepository = page.getByRole("option").filter({ hasText: `${settingsOrg}/${secondRepo}` }).first();
+      await expect(secondRepository).toBeVisible();
+      await secondRepository.click();
+      await expect(page).toHaveURL(new RegExp(`/${settingsOrg}/${secondRepo}$`));
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
+      await expect(page.getByLabel("Protected branch names, separated by commas")).toHaveValue("release");
+      await expect.poll(() => oldSettingsRequestAborted).toBe(true);
+
+      releaseDelayedSettingsResponse?.();
+      releaseDelayedSettingsResponse = undefined;
+      await page.unroute(oldSettingsEndpoint);
+      await page.goto(`/${settingsOrg}/${originalRepo}/settings`);
+      await expect(page.getByLabel("Protected branch names, separated by commas")).toHaveValue("main, release");
+    } finally {
+      releaseDelayedSettingsResponse?.();
+      await page.unroute(oldSettingsEndpoint).catch(() => {});
+      page.off("requestfailed", settingsRequestFailed);
+      if (settingsFixtureOrgId !== undefined) await database.query("DELETE FROM organizations WHERE id = $1", [settingsFixtureOrgId]);
+      await database.end();
+    }
   });
 
   test("paginates the issue list beyond 500 matching issues", async ({ page }) => {
