@@ -2105,7 +2105,15 @@ test.describe("Forge browser product flows", () => {
     const validRsc = await validPrRscResponse;
     expect(validRsc.status()).toBe(200);
     expect(validRsc.headers()["content-type"]).toContain("text/x-component");
-    await expect.poll(() => page.evaluate((marker) => window.sessionStorage.getItem(marker) === "blocked", urlCommitBlockedMarker)).toBe(true);
+    await expect.poll(async () => {
+      try {
+        return await page.evaluate((marker) => window.sessionStorage.getItem(marker) === "blocked", urlCommitBlockedMarker);
+      } catch {
+        // The bounded document fallback can replace the execution context while
+        // the marker remains available in same-origin session storage.
+        return false;
+      }
+    }).toBe(true);
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
     await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`), { timeout: 8_000 });
     await expect(page.getByRole("heading", { name: "Browser pull request" })).toBeVisible();
@@ -2187,6 +2195,18 @@ test.describe("Forge browser product flows", () => {
     await expect(buildLogs).not.toHaveAttribute("open");
     await buildLogs.locator("summary").click();
     await expect(buildLogs).toHaveAttribute("open", "");
+    const logSummary = buildLogs.locator("summary");
+    await expect(buildLogs.locator(".live-logs-status")).toHaveAttribute("role", "status");
+    await expect(buildLogs.locator(".live-logs-status")).toHaveAttribute("aria-atomic", "true");
+    await logSummary.focus();
+    await page.keyboard.press("Space");
+    await expect(buildLogs).not.toHaveAttribute("open");
+    await expect(logSummary).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(buildLogs).toHaveAttribute("open", "");
+    await page.setViewportSize({ width: 320, height: 900 });
+    await expect.poll(() => logSummary.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 900 });
 
     const logFixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
     await logFixtureDb.connect();
@@ -2929,9 +2949,10 @@ test.describe("Forge browser product flows", () => {
   });
 
   test("restores sign-out controls and offers an accessible retry after a stalled request", async ({ page }) => {
-    await register(page, owner);
+    const account = createBrowserAccount("logout");
+    await register(page, account);
     await page.goto("/");
-    const accountMenu = page.getByRole("button", { name: `Account menu for ${owner.name}` });
+    const accountMenu = page.getByRole("button", { name: `Account menu for ${account.name}` });
     await accountMenu.click();
 
     let releaseResponse!: () => void;
@@ -2952,7 +2973,8 @@ test.describe("Forge browser product flows", () => {
   });
 
   test("aborts account-settings bootstrap requests when leaving the page", async ({ page }) => {
-    await register(page, owner);
+    const account = createBrowserAccount("settings");
+    await register(page, account);
     await page.goto("/settings");
 
     let releaseResponses!: () => void;
@@ -2980,15 +3002,15 @@ test.describe("Forge browser product flows", () => {
     await allRequestsStarted;
     expect(started.size).toBe(3);
 
-    await page.getByRole("button", { name: `Account menu for ${owner.name}` }).click();
+    await page.getByRole("button", { name: `Account menu for ${account.name}` }).click();
     await page.getByRole("navigation", { name: "Account menu" }).getByRole("link", { name: "Your profile" }).click();
-    await expect(page).toHaveURL(new RegExp(`/u/${owner.handle}$`));
+    await expect(page).toHaveURL(new RegExp(`/u/${account.handle}$`));
     await expect.poll(() => failed.size).toBe(3);
     releaseResponses();
   });
 
   test("keeps the last unread badge and retries a failed notification summary refresh", async ({ page }) => {
-    await register(page, owner);
+    await register(page, createBrowserAccount("notifications"));
     let summaryCalls = 0;
     await page.route((url) => {
       const parsed = new URL(url);
@@ -3593,6 +3615,16 @@ async function register(page: Page, account: typeof owner): Promise<void> {
   const result = await response.json().catch(() => ({})) as { error?: string };
   expect(response.ok(), `registration failed: HTTP ${response.status()} ${result.error ?? ""}`).toBe(true);
   await expect(page).not.toHaveURL(/\/login/);
+}
+
+function createBrowserAccount(prefix: string): typeof owner {
+  const unique = randomBytes(6).toString("hex");
+  return {
+    email: `${prefix}-${unique}@example.test`,
+    name: `Browser ${prefix}`,
+    handle: `browser${prefix}${unique}`,
+    password: `${randomBytes(24).toString("base64url")}Aa1!`,
+  };
 }
 
 async function signIn(page: Page, account: typeof owner): Promise<void> {

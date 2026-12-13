@@ -161,8 +161,13 @@ export function LiveLogs({ org, repo, prNumber, initial, initialBefore, initialH
     >
       <summary className="live-logs-summary">
         <span className="live-logs-title">Build and job logs</span>
-        <span className={`live-logs-status${connectionStatus === "live" ? " is-live" : ""}`} aria-live="polite">
-          {statusText}{events.length > 0 ? ` · ${events.length} events` : ""}
+        <span
+          className={`live-logs-status${connectionStatus === "live" ? " is-live" : ""}`}
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {statusText}{events.length > 0 && <span aria-hidden="true"> · {events.length} events</span>}
         </span>
       </summary>
       <div className="live-logs-content">

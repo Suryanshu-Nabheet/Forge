@@ -1074,6 +1074,10 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .live-logs-content { padding: 0 14px 14px; }
 .live-logs-output { max-height: 192px; overflow: auto; border: 1px solid var(--border); border-radius: 5px; padding: 12px; background: var(--bg); font: 11.5px/1.55 var(--font-mono); }
 .live-logs-empty { padding-top: 2px; color: var(--text-faint); font-size: 12px; }
+@media (max-width: 480px) {
+  .live-logs-summary { flex-wrap: wrap; }
+  .live-logs-status { text-align: right; }
+}
 .pull-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .pull-list-heading .btn { min-height: 35px; flex: none; font-size: 12px; }
 .pull-list-summary { display: flex; align-items: center; gap: 14px; margin: -7px 0 12px; padding: 0 2px; color: var(--text-dim); font-size: 11px; }
