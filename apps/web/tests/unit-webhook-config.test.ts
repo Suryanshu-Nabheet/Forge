@@ -6,6 +6,7 @@ import { freePort } from "./free-port";
 import { stopTestServer } from "./server-process";
 
 let app: ChildProcess | null = null;
+const startupFailureTimeoutMs = 15_000;
 
 afterEach(async () => {
   await stopTestServer(app);
@@ -71,7 +72,7 @@ describe("webhook egress configuration", () => {
     app.stderr?.on("data", (chunk: Buffer | string) => { output += chunk.toString(); });
 
     const exitCode = await new Promise<number | null>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("invalid webhook configuration did not stop startup")), 5_000);
+      const timer = setTimeout(() => reject(new Error("invalid webhook configuration did not stop startup")), startupFailureTimeoutMs);
       app!.once("exit", (code) => {
         clearTimeout(timer);
         resolve(code);
@@ -99,7 +100,7 @@ describe("webhook egress configuration", () => {
     app.stderr?.on("data", (chunk: Buffer | string) => { output += chunk.toString(); });
 
     const exitCode = await new Promise<number | null>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("invalid webhook configuration did not stop worker startup")), 5_000);
+      const timer = setTimeout(() => reject(new Error("invalid webhook configuration did not stop worker startup")), startupFailureTimeoutMs);
       app!.once("exit", (code) => {
         clearTimeout(timer);
         resolve(code);

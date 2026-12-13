@@ -450,7 +450,7 @@ export async function runDockerPreview(spec: DockerPreviewSpec): Promise<DockerP
       "--env", "HOST=0.0.0.0",
       "--env", "NEXT_TELEMETRY_DISABLED=1",
       SANDBOX_NODE_IMAGE, "sh", "-c", "exec npm run start",
-    ], 15_000);
+    ], 60_000);
     runtimeStarted = true;
     await waitForContainerHttp(runtimeName, PREVIEW_PORT, 60_000);
 
@@ -481,7 +481,7 @@ export async function runDockerPreview(spec: DockerPreviewSpec): Promise<DockerP
       SANDBOX_NODE_IMAGE, "node", "-e", PREVIEW_PROXY_SCRIPT,
     ];
     await startPreviewProxyWithRetry(
-      () => dockerControl(proxyArgs, 15_000),
+      () => dockerControl(proxyArgs, 60_000),
       () => dockerControl(["rm", "-f", proxyName], 5_000),
       (nextAttempt, maxAttempts) => spec.onLog(`[preview] Docker assigned a host port that was already in use; retrying (${nextAttempt}/${maxAttempts})`),
     );

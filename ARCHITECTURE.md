@@ -241,6 +241,7 @@ claims jobs.
 Every PR push queues an isolated build check. It does not launch a live app preview. Build execution requires Docker. Adapters are feature-detected at runtime:
 
 - **Docker adapter** (when Docker is up): extract a `git archive` snapshot into a non-root container with a read-only root, read-only source, bounded tmpfs, CPU/memory/PID limits, and dropped capabilities. The runner supports npm with `package-lock.json`/`npm-shrinkwrap.json` (or version ranges when no lockfile exists) and pnpm with a frozen lockfile using runner-pinned pnpm 9.15.4; Yarn/Bun lockfiles and unsupported dependency URLs are rejected. Safe local `file:` dependencies and in-repository pnpm workspaces are allowed. It checks package manifests and lockfile URLs, removes the repo's `.npmrc`, pins the registry to `registry.npmjs.org`, and disables lifecycle scripts while downloading dependencies. After downloads, it disconnects the container from Docker's network and verifies that no network remains before rebuilding dependencies and running the repository's build script. Logs stream to the PR page. Repository Dockerfiles are rejected; they must not be passed to the host Docker daemon.
+- Live preview startup allows up to 60 seconds for Docker to create each runtime and access-proxy container; app readiness is then checked separately with its own bounded health wait. This avoids treating a slow Docker daemon response as a failed preview before the container has had a chance to start.
 - **Process adapter**: does not execute repository-controlled code. It reports a build as unavailable when Docker is absent. This avoids treating a scrubbed child process as a security boundary. Logs stream → `job_events` → SSE → PR page.
 
 ## 8. Auth & sessions
@@ -260,6 +261,8 @@ Every PR push queues an isolated build check. It does not launch a live app prev
 Dark-mode-first, Linear-inspired, keyboard-first (⌘K command palette, `c`/`i` shortcuts, vim-style list navigation).
 
 The command palette and repository file finder are viewport-bounded dialogs. Their result lists expose listbox/option semantics with keyboard-managed active descendants, and the file finder truncates long paths without widening the dialog. Compare-page branch selectors keep focus in the combobox input, expose the active option through `aria-activedescendant`, and support ArrowUp/ArrowDown, Home/End, Enter, and Escape.
+
+Issue lists use cursor pagination while preserving the current search and state filters; browser coverage traverses all 501 matching issues across 17 pages.
 
 Routes:
 - `/` — dashboard (repos, activity, open PRs)

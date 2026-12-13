@@ -95,13 +95,15 @@ describe("isolated Docker live preview", () => {
     process.env.FORGE_PREVIEW_EXTERNAL_URL = "http://127.0.0.1:3000";
     process.env.FORGE_PREVIEW_PROTOCOL = "http";
     const logs: string[] = [];
+    // Leave enough time to create the second runtime before asserting cookie isolation.
+    const previewTtlMs = 180_000;
 
     try {
       const preview = await runSandboxPreview({
         gitDir,
         commitSha,
         previewId,
-        ttlMs: 90_000,
+        ttlMs: previewTtlMs,
         onLog: (line) => logs.push(line),
       });
       if (!preview.ok || !preview.url) {
@@ -144,7 +146,7 @@ describe("isolated Docker live preview", () => {
         gitDir,
         commitSha,
         previewId: secondPreviewId,
-        ttlMs: 90_000,
+        ttlMs: previewTtlMs,
         onLog: () => {},
       });
       if (!secondPreview.ok || !secondPreview.url) {
@@ -206,5 +208,5 @@ describe("isolated Docker live preview", () => {
       await stopDockerPreview(previewId);
       await rm(temp, { recursive: true, force: true });
     }
-  }, 180_000);
+  }, 300_000);
 });

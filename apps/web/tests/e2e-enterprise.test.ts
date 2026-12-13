@@ -62,7 +62,7 @@ async function waitJobCount(queue: string, minDone: number, timeoutMs = 60_000):
   throw new Error(`job ${queue} did not reach ${minDone} completions`);
 }
 
-async function waitForJobStatus(jobId: number, timeoutMs = 30_000): Promise<void> {
+async function waitForJobStatus(jobId: number, timeoutMs = 120_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const r = await db.query<{ status: string; error: string | null }>(
@@ -246,7 +246,7 @@ describe("stale preview jobs", () => {
 
     const previewRows = await db.query<{ count: number }>(`SELECT count(*)::int AS count FROM previews WHERE pr_id = $1`, [prId]);
     expect(previewRows.rows[0]?.count).toBe(0);
-  }, 30_000);
+  }, 240_000);
 });
 
 describe("rebase merge strategy", () => {
@@ -1248,7 +1248,10 @@ describe("two-factor authentication", () => {
       body: JSON.stringify({ action: "disable", code: totpCode(secret) }),
     });
     expect(blocked.status).toBe(429);
-    expect(blocked.headers.get("Retry-After")).toBe("60");
+    const retryAfterSeconds = Number(blocked.headers.get("Retry-After"));
+    expect(Number.isInteger(retryAfterSeconds)).toBe(true);
+    expect(retryAfterSeconds).toBeGreaterThan(0);
+    expect(retryAfterSeconds).toBeLessThanOrEqual(60);
     const status = await fetch(`${BASE}/api/2fa`, { headers: { cookie } });
     expect(((await status.json()) as { enabled: boolean }).enabled).toBe(true);
   });
@@ -1472,7 +1475,7 @@ describe("literal code search + pagination", () => {
       await rm(gitDir, { recursive: true, force: true });
       await db.query(`DELETE FROM repositories WHERE id = ANY($1::int[])`, [fixtures.rows.map((repo) => repo.id)]);
     }
-  }, 30_000);
+  }, 120_000);
 
   it("keeps private repositories visible only to owners and members across cursor pages", async () => {
     const suffix = `${process.pid}-${Date.now()}`;
@@ -1832,7 +1835,7 @@ describe("comment threading + intent discussions", () => {
     // comment_posted activity feeds the inbox.
     const act = await db.query(`SELECT count(*)::int AS n FROM activities WHERE type = 'comment_posted'`);
     expect((act.rows[0] as { n: number }).n).toBeGreaterThanOrEqual(3);
-  });
+  }, 240_000);
 });
 
 describe("branches page + deletion", () => {

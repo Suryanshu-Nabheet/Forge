@@ -77,6 +77,7 @@ test.describe("Forge browser product flows", () => {
   });
 
   test("registers, creates a repository, searches code, and recovers a 2FA account", async ({ page }) => {
+    test.setTimeout(180_000);
     await register(page, owner);
 
     await page.goto("/new");
@@ -633,6 +634,64 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
   });
 
+  test("paginates the issue list beyond 500 matching issues", async ({ page }) => {
+    test.setTimeout(180_000);
+    await signIn(page, owner);
+    const database = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await database.connect();
+    let repoId: number | undefined;
+    try {
+      const repositoryResult = await database.query(
+        `SELECT r.id FROM repositories r JOIN organizations o ON o.id = r.org_id WHERE o.slug = $1 AND r.name = $2`,
+        [org, repo],
+      );
+      expect(repositoryResult.rows).toHaveLength(1);
+      repoId = repositoryResult.rows[0]!.id as number;
+      await database.query(
+        `INSERT INTO intents (repo_id, number, title, status, kind, labels, triage_mode)
+         SELECT $1, fixture_number, 'Issue pagination-fixture ' || fixture_number,
+           CASE WHEN fixture_number > 503 THEN 'closed' ELSE 'open' END,
+           'issue', '[]'::jsonb, 'none'
+         FROM generate_series(3, 505) AS fixture_number`,
+        [repoId],
+      );
+
+      await page.goto(`/${org}/${repo}/issues?state=open&q=pagination-fixture`);
+      await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
+      const seenIssueNumbers = new Set<number>();
+      let visitedPages = 0;
+      while (visitedPages < 20) {
+        const currentUrl = new URL(page.url());
+        expect(currentUrl.searchParams.get("state")).toBe("open");
+        expect(currentUrl.searchParams.get("q")).toBe("pagination-fixture");
+        const displayedNumbers = await page.locator(".intent-list-number").allTextContents();
+        expect(displayedNumbers).toHaveLength(visitedPages === 16 ? 21 : 30);
+        for (const displayedNumber of displayedNumbers) {
+          const number = Number(displayedNumber.replace("#", ""));
+          expect(number).toBeGreaterThanOrEqual(3);
+          expect(number).toBeLessThanOrEqual(503);
+          seenIssueNumbers.add(number);
+        }
+
+        visitedPages++;
+        const olderIssues = page.locator('.intent-pagination a[href*="before="]');
+        if (await olderIssues.count() === 0) break;
+        const expectedNextNumber = Number(displayedNumbers.at(-1)!.replace("#", "")) - 1;
+        await olderIssues.click();
+        await expect(page.locator(".intent-list-number").first()).toHaveText(`#${expectedNextNumber}`);
+      }
+      expect(visitedPages).toBe(17);
+      expect(seenIssueNumbers.size).toBe(501);
+      expect(seenIssueNumbers.has(3)).toBe(true);
+      expect(seenIssueNumbers.has(503)).toBe(true);
+    } finally {
+      if (repoId !== undefined) {
+        await database.query("DELETE FROM intents WHERE repo_id = $1 AND number BETWEEN 3 AND 505", [repoId]);
+      }
+      await database.end();
+    }
+  });
+
   test("paginates the branch directory and API without hiding the default branch", async ({ page }) => {
     await signIn(page, owner);
     const database = new pg.Client({ connectionString: browserDatabaseUrl() });
@@ -838,6 +897,7 @@ test.describe("Forge browser product flows", () => {
   });
 
   test("creates an issue, updates repository settings, and shows signed-out recovery", async ({ page }) => {
+    test.setTimeout(240_000);
     await signIn(page, owner);
     await page.goto(`/${org}/${repo}/issues/new`);
     await captureResponsiveUi(page, "new-issue");
@@ -952,8 +1012,9 @@ test.describe("Forge browser product flows", () => {
     const scaffoldButton = planActions.getByRole("button", { name: "Create branch scaffold" });
     const scaffoldEndpoint = `**/api/${org}/${repo}/issues/1/scaffold`;
     let scaffoldAttempts = 0;
+    const scaffoldResponseReleases: Array<() => void> = [];
     await page.route(scaffoldEndpoint, async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => scaffoldResponseReleases.push(resolve));
       await route.fulfill({
         status: 201,
         contentType: "application/json",
@@ -967,11 +1028,15 @@ test.describe("Forge browser product flows", () => {
     const planStatus = planActions.getByRole("status");
     await expect(planStatus).toHaveText("Creating branch scaffold…");
     await expect(scaffoldButton).toBeDisabled();
+    await expect.poll(() => scaffoldResponseReleases.length).toBe(1);
+    scaffoldResponseReleases.shift()?.();
     await expect(planActions.getByRole("alert")).toHaveText("The server did not return a branch name. Please try again.");
     await expect(scaffoldButton).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(planStatus).toHaveText("Creating branch scaffold…");
     await expect(scaffoldButton).toBeDisabled();
+    await expect.poll(() => scaffoldResponseReleases.length).toBe(1);
+    scaffoldResponseReleases.shift()?.();
     await expect(planStatus).toHaveText("Scaffold branch created: i1-browser-scaffold");
     await expect(planActions.getByRole("alert")).toHaveCount(0);
     expect(scaffoldAttempts).toBe(2);
@@ -1584,63 +1649,6 @@ test.describe("Forge browser product flows", () => {
     await expect(firstIssueEditorAfterReturn.locator("textarea")).toHaveValue("Issue details saved after retry.");
     await expect(page.getByText("needs-triage ×", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-
-    const issueFixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
-    await issueFixtureDb.connect();
-    let issueFixtureRepoId: number | undefined;
-    try {
-      const repositoryResult = await issueFixtureDb.query(
-        `SELECT r.id FROM repositories r JOIN organizations o ON o.id = r.org_id WHERE o.slug = $1 AND r.name = $2`,
-        [org, repo],
-      );
-      expect(repositoryResult.rows).toHaveLength(1);
-      issueFixtureRepoId = repositoryResult.rows[0]!.id as number;
-      await issueFixtureDb.query(
-        `INSERT INTO intents (repo_id, number, title, status, kind, labels, triage_mode)
-         SELECT $1, fixture_number, 'Issue pagination-fixture ' || fixture_number,
-           CASE WHEN fixture_number > 503 THEN 'closed' ELSE 'open' END,
-           'issue', '[]'::jsonb, 'none'
-         FROM generate_series(3, 505) AS fixture_number`,
-        [issueFixtureRepoId],
-      );
-
-      await page.goto(`/${org}/${repo}/issues?state=open&q=pagination-fixture`);
-      await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
-      const seenIssueNumbers = new Set<number>();
-      let visitedPages = 0;
-      while (visitedPages < 20) {
-        const currentUrl = new URL(page.url());
-        expect(currentUrl.searchParams.get("state")).toBe("open");
-        expect(currentUrl.searchParams.get("q")).toBe("pagination-fixture");
-        const displayedNumbers = await page.locator(".intent-list-number").allTextContents();
-        expect(displayedNumbers).toHaveLength(visitedPages === 16 ? 21 : 30);
-        for (const displayedNumber of displayedNumbers) {
-          const number = Number(displayedNumber.replace("#", ""));
-          expect(number).toBeGreaterThanOrEqual(3);
-          expect(number).toBeLessThanOrEqual(503);
-          seenIssueNumbers.add(number);
-        }
-
-        visitedPages++;
-        const olderIssues = page.locator('.intent-pagination a[href*="before="]');
-        if (await olderIssues.count() === 0) break;
-        const expectedNextNumber = Number(displayedNumbers.at(-1)!.replace("#", "")) - 1;
-        await olderIssues.click();
-        await expect(page.locator(".intent-list-number").first()).toHaveText(`#${expectedNextNumber}`);
-      }
-      expect(visitedPages).toBe(17);
-      expect(seenIssueNumbers.size).toBe(501);
-      expect(seenIssueNumbers.has(3)).toBe(true);
-      expect(seenIssueNumbers.has(503)).toBe(true);
-    } finally {
-      if (issueFixtureRepoId !== undefined) {
-        await issueFixtureDb.query(
-          "DELETE FROM intents WHERE repo_id = $1 AND number BETWEEN 3 AND 505",
-          [issueFixtureRepoId],
-        );
-      }
-      await issueFixtureDb.end();
-    }
 
     const webhookEndpoint = `**/api/${org}/${repo}/hooks`;
     let webhookRetryAllowed = false;

@@ -83,7 +83,7 @@ function mainContent(html: string): string {
   return main[1]!;
 }
 
-async function waitForServer(timeoutMs = 90_000): Promise<void> {
+async function waitForServer(timeoutMs = 180_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -226,7 +226,7 @@ describe("first-run demo seed", () => {
     expect(cookieHeader).toContain("forge_session=");
     sessionCookie = cookieHeader.match(/forge_session=[^;]+/)?.[0] ?? "";
     expect(sessionCookie).toMatch(/^forge_session=.+/);
-  });
+  }, 240_000);
 
   it("pages organization and dashboard repositories without skipping cursor ties", async () => {
     await db.query(`

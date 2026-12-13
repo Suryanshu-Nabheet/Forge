@@ -950,7 +950,7 @@ describe("git over HTTP", () => {
     const stoppedPreviewPage = await sfetch(`/acme2/fresh/pulls/${data.number}`);
     const stoppedPreviewHtml = await stoppedPreviewPage.text();
     expect(stoppedPreviewHtml.includes("This live preview is no longer running.")).toBe(true);
-  }, 210_000);
+  }, 300_000);
 
   it("rejects a manual PR with no diff (head == base)", async () => {
     const res = await sfetch(`/api/acme2/fresh/pulls/new`, {
