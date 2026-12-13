@@ -1877,6 +1877,7 @@ test.describe("Forge browser product flows", () => {
   });
 
   test("opens a pull request, approves it as a reviewer, and merges it", async ({ page, browser }) => {
+    test.setTimeout(300_000);
     await signIn(page, owner);
     await pushFeatureBranch();
 

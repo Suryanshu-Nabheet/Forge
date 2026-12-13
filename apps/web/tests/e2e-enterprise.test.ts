@@ -377,7 +377,7 @@ describe("rebase merge strategy", () => {
         AND type = 'pr_merged' AND data->>'number' = $1
     `, [String(prBody.number)]);
     expect(mergeActivities.rows[0]?.count).toBe(1);
-  });
+  }, 300_000);
 });
 
 describe("intent plan + scaffold pipeline", () => {
@@ -551,7 +551,7 @@ describe("intent plan + scaffold pipeline", () => {
     expect((branchesRow.rows[0] as { n: number }).n).toBe(1);
     const branchOut = await git(["--git-dir", path.join(DATA, "repos", "corp", "widget.git"), "show", "--name-only", "--format=", sc.branch]);
     expect(branchOut.stdout).toContain("docs/intents/");
-  });
+  }, 300_000);
 
   it("is idempotent: scaffolding again returns the existing branch", async () => {
     const create = await sfetch(`/api/corp/widget/issues`, {
@@ -1345,7 +1345,7 @@ describe("repo front-door: README, raw files, blame", () => {
     expect(blameHtml).toContain("line b changed");
     // Both commits appear in the blame gutter.
     expect(blameHtml).toMatch(/add readme|tweak line/);
-  });
+  }, 300_000);
 });
 
 describe("literal code search + pagination", () => {

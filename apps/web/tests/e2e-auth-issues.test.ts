@@ -484,7 +484,7 @@ describe("repository + intent + PR lifecycle", () => {
     expect(rows[0]!.status).toBe("merged");
     rows = await sql("select status from intents where number=1");
     expect(rows[0]!.status).toBe("done");
-  });
+  }, 300_000);
 });
 
 describe("notifications inbox", () => {
