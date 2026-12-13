@@ -23,6 +23,7 @@ const PREVIEW_RELEASE_FILE = "/tmp/forge-preview-release";
 const MAX_CONCURRENT_DOCKER_BUILDS = 2;
 const MAX_PREVIEW_PROXY_BIND_ATTEMPTS = 3;
 const MAX_INSTALL_ATTEMPTS = 3;
+export const DOCKER_CONTAINER_CREATE_TIMEOUT_MS = 60_000;
 const NPM_REGISTRY = "https://registry.npmjs.org/";
 const PREVIEW_PORT = 3000;
 const PREVIEW_PROXY_PORT = 8080;
@@ -316,7 +317,7 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
           "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=1m,uid=1000,gid=1000",
           "--volume", `${workspaceVolume}:/work:ro`,
           SANDBOX_NODE_IMAGE, "sh", "-c", "while :; do sleep 60; done",
-        ], 15_000);
+        ], DOCKER_CONTAINER_CREATE_TIMEOUT_MS);
         containerRun.disableTimeout();
         containerRun.detach();
         await dockerControl(["rm", "-f", containerName], 5_000);
@@ -450,7 +451,7 @@ export async function runDockerPreview(spec: DockerPreviewSpec): Promise<DockerP
       "--env", "HOST=0.0.0.0",
       "--env", "NEXT_TELEMETRY_DISABLED=1",
       SANDBOX_NODE_IMAGE, "sh", "-c", "exec npm run start",
-    ], 60_000);
+    ], DOCKER_CONTAINER_CREATE_TIMEOUT_MS);
     runtimeStarted = true;
     await waitForContainerHttp(runtimeName, PREVIEW_PORT, 60_000);
 
@@ -481,7 +482,7 @@ export async function runDockerPreview(spec: DockerPreviewSpec): Promise<DockerP
       SANDBOX_NODE_IMAGE, "node", "-e", PREVIEW_PROXY_SCRIPT,
     ];
     await startPreviewProxyWithRetry(
-      () => dockerControl(proxyArgs, 60_000),
+      () => dockerControl(proxyArgs, DOCKER_CONTAINER_CREATE_TIMEOUT_MS),
       () => dockerControl(["rm", "-f", proxyName], 5_000),
       (nextAttempt, maxAttempts) => spec.onLog(`[preview] Docker assigned a host port that was already in use; retrying (${nextAttempt}/${maxAttempts})`),
     );
