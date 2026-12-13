@@ -754,6 +754,7 @@ describe("production recovery paths", () => {
       FORGE_EMBEDDINGS_URL: endpoint,
       FORGE_EMBEDDINGS_MODEL: "fairness-model",
       FORGE_EMBEDDINGS_DIM: "2",
+      FORGE_AI_TIMEOUT_MS: "120000",
       FORGE_SEMANTIC_INDEX_CONCURRENCY: "2",
     };
     const workerProcesses: Array<ReturnType<typeof startWorker>> = [];
@@ -763,7 +764,10 @@ describe("production recovery paths", () => {
 
     try {
       await waitForOutput(firstWorker, "[worker:");
-      await waitFor(async () => fixture.requestCount(), (count) => count >= 1, "the first process to claim one semantic index", 30_000);
+      await waitFor(async () => fixture.requestCount(), (count) => count >= 1, "the first process to claim one semantic index", 30_000)
+        .catch((error: unknown) => {
+          throw new Error(`${error instanceof Error ? error.message : String(error)}\nworker output:\n${firstWorker.output.join("")}`);
+        });
 
       // Queue more indexing work only after the first process has one blocked
       // index. Its per-process cap is one, so the second process must compete
@@ -811,14 +815,17 @@ describe("production recovery paths", () => {
             "SELECT id, status FROM job_queue WHERE id = ANY($1::int[]) ORDER BY id",
             [indexIds],
           );
-          return result.rows.length === indexIds.length && result.rows.every((row) => row.status === "done");
-        }, (done) => done, "queued semantic indexes to finish after provider release", 30_000);
+          return result.rows;
+        }, (rows) => rows.length === indexIds.length && rows.every((row) => row.status === "done"), "queued semantic indexes to finish after provider release", 30_000)
+          .catch((error: unknown) => {
+            throw new Error(`${error instanceof Error ? error.message : String(error)}\nworker output:\n${workerProcesses.map((worker) => worker.output.join("")).join("\n--- worker ---\n")}`);
+          });
       } finally {
         await Promise.all(workerProcesses.map((worker) => stopWorker(worker)));
         await fixture.close();
       }
     }
-  }, 60_000);
+  }, 120_000);
 
   it("stages semantic-index batches before atomically promoting the full branch index", async () => {
     const storageRoot = path.join(tempRoot, "worker-storage-batches");
@@ -847,10 +854,14 @@ describe("production recovery paths", () => {
       FORGE_EMBEDDINGS_URL: endpoint,
       FORGE_EMBEDDINGS_MODEL: "batch-model",
       FORGE_EMBEDDINGS_DIM: "2",
+      FORGE_AI_TIMEOUT_MS: "120000",
     });
     try {
       await waitForOutput(worker, "[worker:");
-      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000);
+      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000)
+        .catch((error: unknown) => {
+          throw new Error(`${error instanceof Error ? error.message : String(error)}\nworker output:\n${worker.output.join("")}`);
+        });
 
       const staged = await workerDb.query<{ count: number }>(`
         SELECT count(*)::int AS count FROM embedding_index_staging
@@ -928,10 +939,14 @@ describe("production recovery paths", () => {
       FORGE_EMBEDDINGS_URL: endpoint,
       FORGE_EMBEDDINGS_MODEL: "batch-model",
       FORGE_EMBEDDINGS_DIM: "2",
+      FORGE_AI_TIMEOUT_MS: "120000",
     });
     try {
       await waitForOutput(worker, "[worker:");
-      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000);
+      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000)
+        .catch((error: unknown) => {
+          throw new Error(`${error instanceof Error ? error.message : String(error)}\nworker output:\n${worker.output.join("")}`);
+        });
       const staged = await workerDb.query<{ count: number }>(`
         SELECT count(*)::int AS count FROM embedding_index_staging
         WHERE repo_id = $1 AND branch = 'main' AND job_id = $2
@@ -1007,7 +1022,7 @@ describe("production recovery paths", () => {
       expect(staged.rows[0]?.count).toBe(64);
 
       const worktree = path.join(tempRoot, `${repoName}-worktree`);
-      const bareRepo = path.join(storageRoot, "repos", `index-race-${suffix}-${repoName}`, `${repoName}.git`);
+      const bareRepo = path.join(storageRoot, "repos", indexRaceOrgSlug(repoName), `${repoName}.git`);
       await writeFile(path.join(worktree, "tip.txt"), "new branch tip\n");
       await exec("git", ["-C", worktree, "add", "tip.txt"]);
       await exec("git", ["-C", worktree, "commit", "--quiet", "-m", "move branch tip during index build"]);
@@ -1157,7 +1172,7 @@ async function createIndexRaceRepository(
   additionalFiles: Record<string, string> = {},
 ): Promise<{ id: number; commitSha: string }> {
   const identifier = `${suffix}-${repoName}`;
-  const orgSlug = `index-race-${identifier}`;
+  const orgSlug = indexRaceOrgSlug(repoName);
   const repoRoot = path.join(storageRoot, "repos", orgSlug);
   const worktree = path.join(tempRoot, `${repoName}-worktree`);
   const bareRepo = path.join(repoRoot, `${repoName}.git`);
@@ -1192,6 +1207,11 @@ async function createIndexRaceRepository(
   `, [organization.rows[0]!.id, repoName]);
 
   return { id: repository.rows[0]!.id, commitSha: stdout.trim() };
+}
+
+function indexRaceOrgSlug(repoName: string): string {
+  const identifier = `${suffix}-${repoName}`;
+  return `index-race-${createHash("sha256").update(identifier).digest("hex").slice(0, 12)}`;
 }
 
 async function startEmbeddingFixture(): Promise<{ port: number; close: () => Promise<void>; releaseOldRequest: () => void; requests: { new: number; old: number } }> {

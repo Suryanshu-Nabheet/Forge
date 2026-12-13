@@ -5,11 +5,13 @@ import type { DiffFile, ReviewAnalysis, ReviewFinding } from "@forge/shared";
 import { aiMode } from "./client";
 import { embedLocal, cosine } from "./embeddings";
 
-export async function analyzeDiffForReview(diff: DiffFile[]): Promise<ReviewAnalysis> {
+export async function analyzeDiffForReview(diff: DiffFile[], options: { signal?: AbortSignal } = {}): Promise<ReviewAnalysis> {
+  options.signal?.throwIfAborted();
   if (aiMode() === "claude") {
     try {
-      return await claudeReview(diff);
+      return await claudeReview(diff, options.signal);
     } catch (err) {
+      if (options.signal?.aborted) throw err;
       console.warn("[ai] claude review failed, falling back to heuristic:", err);
       return heuristicReview(diff);
     }
@@ -196,7 +198,7 @@ export function heuristicReview(diff: DiffFile[]): ReviewAnalysis {
 
 // ---------- claude mode ----------
 
-async function claudeReview(diff: DiffFile[]): Promise<ReviewAnalysis> {
+async function claudeReview(diff: DiffFile[], signal?: AbortSignal): Promise<ReviewAnalysis> {
   const { getClaude, textOf } = await import("./client");
   const client = await getClaude();
   if (!client) return heuristicReview(diff);
@@ -216,7 +218,7 @@ DIFF:
 ${diffText}`,
       },
     ],
-  });
+  }, { signal });
 
   const text = textOf(response);
   const parsed = parseReviewAnalysis(text);

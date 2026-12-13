@@ -74,7 +74,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
   }
 
   try {
-    const queryVector = chunks.length > 0 ? await embedQuery(question) : undefined;
+    const queryVector = chunks.length > 0 ? await embedQuery(question, { signal: req.signal }) : undefined;
     if (queryVector && queryVector.length !== profile.dimension) {
       return NextResponse.json({
         error: "the query provider dimension does not match this index",
@@ -82,9 +82,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
         needsReindex: true,
       }, { status: 409 });
     }
-    const answer = await answerQuestion(question, chunks, queryVector);
+    const answer = await answerQuestion(question, chunks, queryVector, { signal: req.signal });
     return NextResponse.json(answer);
   } catch (error) {
+    if (req.signal.aborted) throw error;
     console.error("[ask] query embedding failed:", error);
     if (isAiProviderTimeout(error) || isAiProviderRateLimit(error)) return aiProviderFailureResponse(error, "codebase answers");
     return NextResponse.json({ error: "codebase answers are temporarily unavailable" }, { status: 503 });

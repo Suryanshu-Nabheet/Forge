@@ -151,7 +151,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Test webhook DNS answers containing mixed public/private addresses and IPv4-mapped IPv6 targets; verify each answer set is rejected before delivery when any address is disallowed, including compressed, expanded, and dotted mapped IPv6 forms (8 focused cases; full quality gate and root tests passed).
 - [x] Verify webhook HTTP redirects are recorded as failed deliveries without following them to an unchecked destination (enterprise integration asserts a 302 failure and zero requests to the redirect target; 36 tests passed).
 - [x] Serialize migration adoption and execution across concurrent web and worker processes with a database advisory lock; verify two competing startup processes, failure rollback, and retry. Full `pnpm check` passed (285 application tests; 20 recovery tests, 1 skipped).
-- [ ] Propagate caller cancellation through AI review and Q&A provider requests; verify a disconnected client aborts upstream work and releases request capacity.
+- [x] Propagate optional cancellation signals through AI review, Q&A, and configured embedding requests; forward the Ask API request signal, abort upstream work on disconnect, and prevent cancellation from starting heuristic fallback. Targeted cancellation tests: 3 passed; `pnpm check`: 356 app tests passed, 3 skipped, and 20 recovery tests passed, 1 skipped; root `pnpm test`: 376 passed, 4 skipped.
 - [ ] Bound and test concurrent provider calls per worker so bursts of semantic-index and review jobs cannot exhaust provider connections or memory.
 
 ## Reliability, Performance & Test Coverage
@@ -181,6 +181,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Failure-test Redis restart and data loss while SSE streams are active; verify new admission fails closed until leases recover without exceeding the per-user cap.
 - [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; diagnose early response EOF and verify repeated full root runs.
 - [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
+- [x] Keep semantic-index recovery fixtures valid with seven-digit runner PIDs, align repository paths with generated slugs, and let intentionally blocked provider requests outlive their test orchestration window (`pnpm test:recovery`: 20 passed, 1 skipped; full quality gates passed).
 
 ## Completed foundation (historical)
 

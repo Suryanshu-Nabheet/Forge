@@ -11,7 +11,13 @@ import { cosine, embedQuery, rankChunksByVector, type EmbeddedChunk } from "./em
 // citations while still allowing loosely phrased relevant code to match.
 const MIN_QA_RELEVANCE = 0.08;
 
-export async function answerQuestion(question: string, chunks: EmbeddedChunk[], queryVector?: number[]): Promise<QaAnswer> {
+export async function answerQuestion(
+  question: string,
+  chunks: EmbeddedChunk[],
+  queryVector?: number[],
+  options: { signal?: AbortSignal } = {},
+): Promise<QaAnswer> {
+  options.signal?.throwIfAborted();
   if (chunks.length === 0) {
     return {
       question,
@@ -23,7 +29,7 @@ export async function answerQuestion(question: string, chunks: EmbeddedChunk[], 
     };
   }
   const mode = aiMode();
-  const vector = queryVector ?? await embedQuery(question);
+  const vector = queryVector ?? await embedQuery(question, { signal: options.signal });
   const top = rankChunksByVector(vector, chunks, mode === "claude" ? 8 : 5)
     .filter((chunk) => cosine(vector, chunk.embedding) >= MIN_QA_RELEVANCE);
   if (top.length === 0) {
@@ -37,8 +43,9 @@ export async function answerQuestion(question: string, chunks: EmbeddedChunk[], 
   }
   if (mode === "claude") {
     try {
-      return await claudeQa(question, top);
+      return await claudeQa(question, top, options.signal);
     } catch (err) {
+      if (options.signal?.aborted) throw err;
       if (isAiProviderTimeout(err) || isAiProviderRateLimit(err)) throw err;
       console.warn("[ai] claude QA failed, falling back to heuristic:", err);
     }
@@ -76,7 +83,7 @@ function firstMeaningfulLines(content: string, maxLines = 4): string {
   return lines.slice(0, maxLines).join("\n");
 }
 
-async function claudeQa(question: string, chunks: EmbeddedChunk[]): Promise<QaAnswer> {
+async function claudeQa(question: string, chunks: EmbeddedChunk[], signal?: AbortSignal): Promise<QaAnswer> {
   const { getClaude, textOf } = await import("./client");
   const client = await getClaude();
   if (!client) return heuristicQa(question, chunks);
@@ -97,7 +104,7 @@ CODEBASE EXCERPTS:
 ${context}`,
       },
     ],
-  });
+  }, { signal });
   const text = textOf(response);
   // Only the chunks the answer actually cites ([n] markers) become citations.
   const citedIdx = new Set<number>();

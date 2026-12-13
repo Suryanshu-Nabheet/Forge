@@ -178,6 +178,7 @@ Autonomous features beyond review:
 - **Claude mode** (SDK wired, activates when a key is present): full-diff analysis via the Claude SDK with structured JSON output (findings, riskScore, summary, suggested patches), and RAG-style Q&A with citations.
 - **Heuristic mode** (default fallback, fully deterministic): static-analysis rules — secret scanning (AWS/GitHub/Slack/generic key assignments), dangerous API patterns (`eval`, `exec` with concat, SQL string building, unawaited promises, prototype-pollution sinks), missing-test coverage delta, and a weighted risk score. Deterministic output makes integration tests stable.
 - Both modes emit the same `ReviewAnalysis` shape → persisted as `review_comments` (kind=ai_review) + `pull_requests.riskScore/riskSummary`.
+- AI review and Q&A provider entry points accept an optional `AbortSignal`. Review and Q&A rethrow an aborted provider request instead of starting heuristic fallback work. The synchronous Ask API forwards its incoming request signal through query embedding and Claude generation, so a disconnected browser releases the provider request; queued PR review jobs remain independent of the HTTP request that enqueued them.
 
 ### 5.1 Semantic indexing & Q&A
 

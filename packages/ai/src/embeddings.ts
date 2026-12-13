@@ -145,23 +145,25 @@ export function cosine(a: number[], b: number[]): number {
  * Once an API provider is configured, failures are surfaced instead of
  * silently mixing its vectors with local vectors in the same index.
  */
-export async function embedChunks(chunks: CodeChunk[]): Promise<EmbeddedChunk[]> {
+export async function embedChunks(chunks: CodeChunk[], options: { signal?: AbortSignal } = {}): Promise<EmbeddedChunk[]> {
+  options.signal?.throwIfAborted();
   for (const [index, chunk] of chunks.entries()) {
     if (Buffer.byteLength(chunk.content, "utf8") > MAX_EMBED_CHUNK_BYTES) {
       throw new Error(`embedding chunk ${index} exceeds the ${MAX_EMBED_CHUNK_BYTES}-byte limit`);
     }
   }
   if (process.env.FORGE_EMBEDDINGS_URL) {
-    const vectors = await embedViaApi(chunks.map((chunk) => chunk.content));
+    const vectors = await embedViaApi(chunks.map((chunk) => chunk.content), options.signal);
     return chunks.map((chunk, index) => ({ ...chunk, embedding: vectors[index]! }));
   }
   return chunks.map((c) => ({ ...c, embedding: embedLocal(c.content, c.symbol) }));
 }
 
 /** Embed a query with the same provider and model used to build the index. */
-export async function embedQuery(text: string): Promise<number[]> {
+export async function embedQuery(text: string, options: { signal?: AbortSignal } = {}): Promise<number[]> {
+  options.signal?.throwIfAborted();
   if (!process.env.FORGE_EMBEDDINGS_URL) return embedLocal(text, null);
-  const [vector] = await embedViaApi([text]);
+  const [vector] = await embedViaApi([text], options.signal);
   if (!vector) throw new Error("embeddings API returned no query vector");
   return vector;
 }
@@ -222,7 +224,7 @@ async function readEmbeddingResponse(response: Response): Promise<EmbeddingApiRe
   }
 }
 
-async function embedViaApi(inputs: string[]): Promise<number[][]> {
+async function embedViaApi(inputs: string[], callerSignal?: AbortSignal): Promise<number[][]> {
   const url = process.env.FORGE_EMBEDDINGS_URL!;
   const configuredDim = process.env.FORGE_EMBEDDINGS_DIM;
   const expectedDim = configuredDim ? Number(configuredDim) : null;
@@ -238,6 +240,7 @@ async function embedViaApi(inputs: string[]): Promise<number[][]> {
   let observedDim = expectedDim;
   for (let i = 0; i < inputs.length; i += BATCH) {
     const batch = inputs.slice(i, i + BATCH);
+    callerSignal?.throwIfAborted();
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -250,7 +253,9 @@ async function embedViaApi(inputs: string[]): Promise<number[][]> {
         model: process.env.FORGE_EMBEDDINGS_MODEL,
         input: batch,
       }),
-      signal: AbortSignal.timeout(aiProviderTimeoutMs()),
+      signal: callerSignal
+        ? AbortSignal.any([callerSignal, AbortSignal.timeout(aiProviderTimeoutMs())])
+        : AbortSignal.timeout(aiProviderTimeoutMs()),
     });
     if (!res.ok) throw new Error(`embeddings API request failed with status ${res.status}`);
     const data = await readEmbeddingResponse(res);
