@@ -204,6 +204,8 @@ Authenticated SSE streams use allowlisted channel shapes and a 64 KiB serialized
 
 Redis-backed Forge state is namespaced by `FORGE_DEPLOYMENT_ID` using the shared `forge:{encoded-id}:` prefix; the ID is trimmed and URI-component encoded before it is added to a key or channel. Every replica in one installation must use the same stable ID; installations sharing a Redis service must use distinct IDs. The prefix applies to login/signup throttles, SSE event and authorization channels, and SSE connection-lease keys. An unset or blank value maps to `default` for compatibility with existing single-installation deployments.
 
+`GET /metrics` exposes process-local Prometheus counters for Redis SSE initialization outcomes, shared quota denials, lease-renewal failures, and expired lease recovery. Labels are fixed and contain no user, repository, channel, or deployment identifiers. Scrapes are loopback-only by default; `FORGE_METRICS_TOKEN` enables authenticated remote scrapes using the `X-Forge-Metrics-Token` header. Counters reset with the process and must be scraped from each replica for complete fleet visibility.
+
 ## 6b. Webhooks (`packages/jobs/src/webhooks.ts`)
 
 Per-repo hooks (`webhooks` table) receive events on push (from the post-receive handler),

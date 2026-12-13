@@ -1,6 +1,7 @@
 import { createRetryingInitializer, type RetryingInitializerOptions } from "./retrying-initializer";
 import { formatSseFrame, parseSseEnvelope, serializeSseEnvelope } from "./sse-envelope";
 import { redisDeploymentPrefix } from "@forge/shared";
+import type { SseMetrics } from "./sse-metrics";
 
 export function getSseRedisChannels(deploymentId?: string): { events: string; authorizationInvalidation: string } {
   const prefix = redisDeploymentPrefix(deploymentId);
@@ -27,10 +28,11 @@ export interface SseFanoutOptions {
   invalidateLocalAuthorization?: (userId: number) => void;
   retry?: RetryingInitializerOptions;
   deploymentId?: string;
+  metrics?: Pick<SseMetrics, "redisInitialization">;
 }
 
 /** Local SSE delivery plus validated, optional Redis fanout across replicas. */
-export function createSseFanout({ origin, enabled, initialize, deliverLocal, invalidateLocalAuthorization, retry, deploymentId }: SseFanoutOptions) {
+export function createSseFanout({ origin, enabled, initialize, deliverLocal, invalidateLocalAuthorization, retry, deploymentId, metrics }: SseFanoutOptions) {
   const redisChannels = getSseRedisChannels(deploymentId);
   const retryBaseDelayMs = retry?.baseDelayMs ?? 1_000;
   const retryMaxDelayMs = Math.max(retryBaseDelayMs, retry?.maxDelayMs ?? 30_000);
@@ -41,17 +43,26 @@ export function createSseFanout({ origin, enabled, initialize, deliverLocal, inv
   let closing = false;
   let closeAttempt: Promise<void> | null = null;
 
-  const getPublisher = createRetryingInitializer<SseFanoutPublisher>(async () => initialize({
-    onMessage: (message) => {
-      const envelope = parseSseEnvelope(message);
-      if (!envelope || envelope.origin === origin) return;
-      const frame = formatSseFrame(envelope);
-      if (frame) deliverLocal(envelope.channel, frame);
-    },
-    onAuthorizationInvalidation: (userId, source) => {
-      if (Number.isSafeInteger(userId) && userId > 0 && source !== origin) invalidateLocalAuthorization?.(userId);
-    },
-  }), retry);
+  const getPublisher = createRetryingInitializer<SseFanoutPublisher>(async () => {
+    try {
+      const publisher = await initialize({
+        onMessage: (message) => {
+          const envelope = parseSseEnvelope(message);
+          if (!envelope || envelope.origin === origin) return;
+          const frame = formatSseFrame(envelope);
+          if (frame) deliverLocal(envelope.channel, frame);
+        },
+        onAuthorizationInvalidation: (userId, source) => {
+          if (Number.isSafeInteger(userId) && userId > 0 && source !== origin) invalidateLocalAuthorization?.(userId);
+        },
+      });
+      metrics?.redisInitialization("success");
+      return publisher;
+    } catch (error) {
+      metrics?.redisInitialization("failure");
+      throw error;
+    }
+  }, retry);
 
   function getActivePublisher(): Promise<SseFanoutPublisher | null> {
     if (closing || !enabled) return Promise.resolve(null);

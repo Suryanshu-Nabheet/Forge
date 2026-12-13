@@ -32,6 +32,12 @@ fanout channels, and stream-quota leases so one installation cannot consume or
 receive another installation's Redis-backed state. If unset, the namespace is
 `default` for backwards compatibility.
 
+The `/metrics` endpoint reports process-local Redis/SSE counters with fixed
+metric names and labels. It is available over loopback without a token. Remote
+scraping is denied unless `FORGE_METRICS_TOKEN` is configured and sent in the
+`X-Forge-Metrics-Token` header; configure a high-entropy secret and keep the
+endpoint behind trusted network controls.
+
 The custom Node server trusts `X-Forwarded-For` only when the direct socket peer
 matches `FORGE_TRUSTED_PROXY_CIDRS`, and then only accepts one valid IP address.
 Configure the last proxy to overwrite that header. Without trusted proxy config,

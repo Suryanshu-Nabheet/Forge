@@ -45,11 +45,13 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       await firstQuota.release(firstUserId, "replica-a-one");
       expect(await secondQuota.reserve(firstUserId, "replica-a-three", 2, 10_000)).toBe(true);
 
-      const expiringQuota = createSseQuotaCommands(firstClient);
-      const checkingQuota = createSseQuotaCommands(secondClient);
+      const expiredCounts: number[] = [];
+      const expiringQuota = createSseQuotaCommands(firstClient, "quota-test-a", (count) => expiredCounts.push(count));
+      const checkingQuota = createSseQuotaCommands(secondClient, "quota-test-a", (count) => expiredCounts.push(count));
       expect(await expiringQuota.reserve(expiryUserId, "expired-lease", 1, 50)).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(await checkingQuota.reserve(expiryUserId, "replacement-lease", 1, 50)).toBe(true);
+      expect(expiredCounts.reduce((total, count) => total + count, 0)).toBe(1);
       await checkingQuota.release(expiryUserId, "replacement-lease");
     } finally {
       await Promise.all([

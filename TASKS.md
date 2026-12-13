@@ -177,7 +177,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cap streamed embedding provider responses before JSON parsing; cancel oversized responses and cover the streaming limit.
 - [x] Report bounded semantic-index batch progress without logging repository source text or embedding values.
 - [x] Namespace Redis SSE, rate-limit, and lease keys by `FORGE_DEPLOYMENT_ID`; Redis-backed process tests confirm separate installations isolate signup limits, SSE channels, and leases (focused Redis suite: 14 passed).
-- [ ] Add low-cardinality operational metrics for Redis fanout initialization, SSE quota denial, lease-renewal failure, and expired lease recovery.
+- [x] Add low-cardinality Prometheus counters for Redis fanout initialization, SSE quota denial, lease-renewal failure, and expired lease recovery; expose `/metrics` to loopback or authenticated remote scrapers (focused Redis/metrics suite: 16 passed; workspace lint and typecheck passed).
 - [ ] Failure-test Redis restart and data loss while SSE streams are active; verify new admission fails closed until leases recover without exceeding the per-user cap.
 - [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; diagnose early response EOF and verify repeated full root runs.
 - [ ] Reproduce and eliminate auth integration 500s observed only after the full test suite; the auth file passed all 15 cases when run alone.

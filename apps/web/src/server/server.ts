@@ -14,11 +14,13 @@ import { registerSseAuthorizationInvalidation } from "./sse-auth-invalidation";
 import { createSseQuotaCommands, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
 import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
 import { parseSshPort } from "./ssh-config";
+import { createSseMetrics, isMetricsAuthorized } from "./sse-metrics";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
 const HTTP_SHUTDOWN_DEADLINE_MS = 20_000;
 const SSE_REDIS_CHANNELS = getSseRedisChannels(process.env.FORGE_DEPLOYMENT_ID);
+const sseMetrics = createSseMetrics();
 
 // post-receive hooks must call back to THIS server (tests run on other ports).
 process.env.FORGE_POST_RECEIVE_URL ??= `http://127.0.0.1:${port}/internal/hooks/post-receive`;
@@ -136,6 +138,24 @@ async function main() {
         });
         res.writeHead(health.status, health.headers);
         res.end(health.body);
+        return;
+      }
+      if (req.method === "GET" && pathname === "/metrics") {
+        const presentedMetricsToken = req.headers["x-forge-metrics-token"];
+        if (!isMetricsAuthorized(
+          req.socket.remoteAddress,
+          typeof presentedMetricsToken === "string" ? presentedMetricsToken : undefined,
+          process.env.FORGE_METRICS_TOKEN,
+        )) {
+          res.writeHead(404, { "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(sseMetrics.renderPrometheus());
         return;
       }
 
@@ -276,6 +296,7 @@ const sseFanout = createSseFanout({
   origin: SSE_ORIGIN_ID,
   enabled: Boolean(process.env.REDIS_URL),
   deploymentId: process.env.FORGE_DEPLOYMENT_ID,
+  metrics: sseMetrics,
   deliverLocal,
   invalidateLocalAuthorization: (userId) => sseClients.closeUser(userId),
   initialize: async ({ onMessage, onAuthorizationInvalidation }) => {
@@ -306,7 +327,7 @@ const sseFanout = createSseFanout({
       });
       await sub.subscribe(SSE_REDIS_CHANNELS.events, SSE_REDIS_CHANNELS.authorizationInvalidation);
       if (!pub || !sub) throw new Error("Redis fanout connections were not initialized");
-      const quota = createSseQuotaCommands(pub, process.env.FORGE_DEPLOYMENT_ID);
+      const quota = createSseQuotaCommands(pub, process.env.FORGE_DEPLOYMENT_ID, (count) => sseMetrics.expiredLeasesRecovered(count));
       console.log("[sse] redis fanout enabled");
       const publisher = pub;
       const subscriber = sub;
@@ -486,6 +507,7 @@ async function handleSse(
     return;
   }
   if (sharedQuota === false) {
+    sseMetrics.quotaDenied();
     rejectSseQuota(res);
     return;
   }
@@ -505,7 +527,10 @@ async function handleSse(
   if (sharedQuota) {
     leaseRenewal = setInterval(() => {
       void sseFanout.renewUserConnection(userId, leaseId, SSE_QUOTA_LEASE_MS).then((renewed) => {
-        if (renewed === false) res.destroy();
+        if (renewed === false) {
+          sseMetrics.leaseRenewalFailed();
+          res.destroy();
+        }
       });
     }, SSE_QUOTA_RENEW_MS);
     leaseRenewal.unref?.();

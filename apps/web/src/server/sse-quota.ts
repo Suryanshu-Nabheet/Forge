@@ -22,13 +22,13 @@ const RESERVE_SCRIPT = `
   local leaseId = ARGV[2]
   local leaseMs = tonumber(ARGV[3])
   local keyTtl = tonumber(ARGV[4])
-  redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
+  local reaped = redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
   if not redis.call('ZSCORE', key, leaseId) and redis.call('ZCARD', key) >= maximum then
-    return 0
+    return {0, reaped}
   end
   redis.call('ZADD', key, now + leaseMs, leaseId)
   redis.call('PEXPIRE', key, keyTtl)
-  return 1
+  return {1, reaped}
 `;
 
 const RENEW_SCRIPT = `
@@ -38,11 +38,11 @@ const RENEW_SCRIPT = `
   local leaseId = ARGV[1]
   local leaseMs = tonumber(ARGV[2])
   local keyTtl = tonumber(ARGV[3])
-  redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
-  if not redis.call('ZSCORE', key, leaseId) then return 0 end
+  local reaped = redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
+  if not redis.call('ZSCORE', key, leaseId) then return {0, reaped} end
   redis.call('ZADD', key, now + leaseMs, leaseId)
   redis.call('PEXPIRE', key, keyTtl)
-  return 1
+  return {1, reaped}
 `;
 
 const RELEASE_SCRIPT = `
@@ -53,7 +53,11 @@ const RELEASE_SCRIPT = `
 `;
 
 /** Atomic Redis leases extend the per-user stream cap across server replicas. */
-export function createSseQuotaCommands(redis: SseQuotaRedisClient, deploymentId?: string): SseQuotaCommands {
+export function createSseQuotaCommands(
+  redis: SseQuotaRedisClient,
+  deploymentId?: string,
+  onExpiredLeases: (count: number) => void = () => {},
+): SseQuotaCommands {
   const prefix = redisDeploymentPrefix(deploymentId);
   return {
     async reserve(userId, leaseId, maxConnections, leaseMs) {
@@ -66,7 +70,9 @@ export function createSseQuotaCommands(redis: SseQuotaRedisClient, deploymentId?
         leaseMs,
         leaseMs * 2,
       );
-      return Number(result) === 1;
+      const [reserved, expired] = Array.isArray(result) ? result : [result, 0];
+      if (Number(expired) > 0) onExpiredLeases(Number(expired));
+      return Number(reserved) === 1;
     },
     async renew(userId, leaseId, leaseMs) {
       const result = await redis.eval(
@@ -77,7 +83,9 @@ export function createSseQuotaCommands(redis: SseQuotaRedisClient, deploymentId?
         leaseMs,
         leaseMs * 2,
       );
-      return Number(result) === 1;
+      const [renewed, expired] = Array.isArray(result) ? result : [result, 0];
+      if (Number(expired) > 0) onExpiredLeases(Number(expired));
+      return Number(renewed) === 1;
     },
     async release(userId, leaseId) {
       await redis.eval(RELEASE_SCRIPT, 1, quotaKey(userId, prefix), leaseId);

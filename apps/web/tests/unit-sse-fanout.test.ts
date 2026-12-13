@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSseFanout, getSseRedisChannels, type SseFanoutPublisher } from "../src/server/sse-fanout";
+import { createSseMetrics } from "../src/server/sse-metrics";
 
 const testChannels = getSseRedisChannels();
 
@@ -65,6 +66,32 @@ describe("Redis SSE fanout", () => {
     await vi.waitFor(() => expect(publish).toHaveBeenCalled());
     expect(publish.mock.calls[0]?.[0]).toBe("forge:forge-east:sse");
     await fanout.close();
+  });
+
+  it("counts successful and failed Redis initializations with fixed labels", async () => {
+    const metrics = createSseMetrics();
+    const failed = createSseFanout({
+      origin: 778,
+      enabled: true,
+      initialize: async () => { throw new Error("unavailable"); },
+      deliverLocal: () => {},
+      metrics,
+      retry: { baseDelayMs: 60_000, maxDelayMs: 60_000 },
+    });
+    await expect(failed.start()).resolves.toBe(false);
+    await failed.close();
+
+    const connected = createSseFanout({
+      origin: 779,
+      enabled: true,
+      initialize: async () => ({ publish: async () => 1 }),
+      deliverLocal: () => {},
+      metrics,
+    });
+    await expect(connected.start()).resolves.toBe(true);
+    await connected.close();
+    expect(metrics.renderPrometheus()).toContain('forge_redis_sse_initialization_total{outcome="success"} 1');
+    expect(metrics.renderPrometheus()).toContain('forge_redis_sse_initialization_total{outcome="failure"} 1');
   });
 
   it("requires a Redis reservation when configured but keeps disabled deployments local", async () => {
