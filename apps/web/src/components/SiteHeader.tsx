@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Command, Inbox, LayoutDashboard, Plus, Search } from "lucide-react";
+import { Command, Inbox, LayoutDashboard, Plus, RefreshCw, Search } from "lucide-react";
 import { ForgeBrand } from "@/components/ForgeBrand";
 import { SignOutButton } from "@/components/SignOutButton";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -13,12 +13,17 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
   const isDashboard = pathname === "/";
   const isInbox = pathname.startsWith("/notifications");
   const [notificationUnread, setNotificationUnread] = useState(unread);
+  const [notificationRefreshAttempt, setNotificationRefreshAttempt] = useState(0);
+  const [notificationRefreshFailed, setNotificationRefreshFailed] = useState(false);
+  const [notificationRefreshPending, setNotificationRefreshPending] = useState(false);
 
   useEffect(() => setNotificationUnread(unread), [unread]);
 
   useEffect(() => {
     if (!userHandle) {
       setNotificationUnread(0);
+      setNotificationRefreshFailed(false);
+      setNotificationRefreshPending(false);
       return;
     }
 
@@ -33,13 +38,21 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
           cache: "no-store",
           signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error(`Notification summary returned ${response.status}`);
         const payload = await response.json() as { unread?: unknown };
-        if (active && typeof payload.unread === "number" && Number.isSafeInteger(payload.unread) && payload.unread >= 0) {
+        if (typeof payload.unread !== "number" || !Number.isSafeInteger(payload.unread) || payload.unread < 0) {
+          throw new Error("Notification summary returned an invalid unread count");
+        }
+        if (active && !controller.signal.aborted) {
           setNotificationUnread(payload.unread);
+          setNotificationRefreshFailed(false);
+          setNotificationRefreshPending(false);
         }
       } catch {
-        // Keep the last known count when the notification service is unavailable.
+        if (active && !controller.signal.aborted) {
+          setNotificationRefreshFailed(true);
+          setNotificationRefreshPending(false);
+        }
       }
     };
     const handleNotificationsUpdated = () => { void refreshUnread(); };
@@ -51,7 +64,7 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
       currentRequest?.abort();
       window.removeEventListener("forge:notifications-updated", handleNotificationsUpdated);
     };
-  }, [userHandle]);
+  }, [userHandle, notificationRefreshAttempt]);
 
   return (
     <header className="site-header sticky top-0 z-40">
@@ -69,6 +82,30 @@ export function SiteHeader({ unread, userName, userHandle, initialTheme }: { unr
               </span>
             )}
           </Link>
+          {(notificationRefreshFailed || notificationRefreshPending) && (
+            <>
+              <span className="notification-refresh-status sr-only" role="status">
+                {notificationRefreshPending
+                  ? "Refreshing unread notification count."
+                  : "Could not refresh unread notifications. Showing the last known count."}
+              </span>
+              <button
+                type="button"
+                className="notification-refresh-button"
+                aria-label="Retry unread notification count refresh"
+                title="Unread count may be out of date. Retry refresh."
+                aria-busy={notificationRefreshPending}
+                disabled={notificationRefreshPending}
+                onClick={() => {
+                  setNotificationRefreshFailed(false);
+                  setNotificationRefreshPending(true);
+                  setNotificationRefreshAttempt((attempt) => attempt + 1);
+                }}
+              >
+                <RefreshCw size={13} aria-hidden="true" />
+              </button>
+            </>
+          )}
         </div>
         <button
           type="button"

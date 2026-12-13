@@ -2987,6 +2987,33 @@ test.describe("Forge browser product flows", () => {
     releaseResponses();
   });
 
+  test("keeps the last unread badge and retries a failed notification summary refresh", async ({ page }) => {
+    await register(page, owner);
+    let summaryCalls = 0;
+    await page.route((url) => {
+      const parsed = new URL(url);
+      return parsed.pathname === "/api/notifications" && parsed.searchParams.get("summary") === "1";
+    }, async (route) => {
+      summaryCalls++;
+      if (summaryCalls === 2) {
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "temporarily unavailable" }) });
+      } else {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ unread: summaryCalls === 1 ? 7 : 2 }) });
+      }
+    });
+
+    await page.goto("/");
+    const unreadBadge = page.locator(".notification-count");
+    await expect(unreadBadge).toHaveText("7");
+    await page.evaluate(() => window.dispatchEvent(new Event("forge:notifications-updated")));
+    await expect(page.locator(".notification-refresh-status")).toContainText("Showing the last known count.");
+    await expect(unreadBadge).toHaveText("7");
+
+    await page.getByRole("button", { name: "Retry unread notification count refresh" }).click();
+    await expect(unreadBadge).toHaveText("2");
+    await expect(page.getByRole("button", { name: "Retry unread notification count refresh" })).toHaveCount(0);
+  });
+
   test("announces delayed workspace and search loading during keyboard navigation", async ({ page }) => {
     const expectLoading = async () => {
       const status = page.getByRole("status", { name: "Loading page" });
