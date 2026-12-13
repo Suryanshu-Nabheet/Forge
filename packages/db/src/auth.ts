@@ -3,6 +3,7 @@
 // Better-Auth was evaluated; for this MVP we own a tiny, auditable surface.
 
 import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
+import { redisDeploymentPrefix } from "@forge/shared";
 import { and, eq, gt, lt, sql, desc } from "drizzle-orm";
 import { db, type DbSession } from "./db";
 import { users, sessions, personalAccessTokens, sshKeys, auditLog, type AuditAction } from "./schema";
@@ -216,11 +217,12 @@ async function getRedis(): Promise<RedisLike | null> {
 }
 
 const loginAttemptBucket = (email: string, ip: string) => JSON.stringify([email, ip]);
-const loginAttemptKey = (email: string, ip: string) => `forge:loginattempt:${Buffer.from(loginAttemptBucket(email, ip)).toString("base64url")}`;
-const lockoutAuditKey = (email: string, ip: string) => `forge:loginlockout:${Buffer.from(JSON.stringify([email, ip])).toString("base64url")}`;
+const redisPrefix = () => redisDeploymentPrefix(process.env.FORGE_DEPLOYMENT_ID);
+const loginAttemptKey = (email: string, ip: string) => `${redisPrefix()}loginattempt:${Buffer.from(loginAttemptBucket(email, ip)).toString("base64url")}`;
+const lockoutAuditKey = (email: string, ip: string) => `${redisPrefix()}loginlockout:${Buffer.from(JSON.stringify([email, ip])).toString("base64url")}`;
 const localLockoutAuditKey = loginAttemptBucket;
-const loginIpRateKey = (ip: string) => `forge:loginiprate:${Buffer.from(ip).toString("base64url")}`;
-const signupRateKey = (ip: string) => `forge:signuprate:${Buffer.from(ip).toString("base64url")}`;
+const loginIpRateKey = (ip: string) => `${redisPrefix()}loginiprate:${Buffer.from(ip).toString("base64url")}`;
+const signupRateKey = (ip: string) => `${redisPrefix()}signuprate:${Buffer.from(ip).toString("base64url")}`;
 
 export interface LoginAttemptDecision {
   allowed: boolean;

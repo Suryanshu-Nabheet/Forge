@@ -1,7 +1,11 @@
 import { createRetryingInitializer, type RetryingInitializerOptions } from "./retrying-initializer";
 import { formatSseFrame, parseSseEnvelope, serializeSseEnvelope } from "./sse-envelope";
+import { redisDeploymentPrefix } from "@forge/shared";
 
-export const SSE_AUTHORIZATION_INVALIDATION_CHANNEL = "forge:sse:authz";
+export function getSseRedisChannels(deploymentId?: string): { events: string; authorizationInvalidation: string } {
+  const prefix = redisDeploymentPrefix(deploymentId);
+  return { events: `${prefix}sse`, authorizationInvalidation: `${prefix}sse:authz` };
+}
 
 export interface SseFanoutPublisher {
   publish(channel: string, message: string): Promise<unknown>;
@@ -22,10 +26,12 @@ export interface SseFanoutOptions {
   deliverLocal: (channel: string, frame: string) => void;
   invalidateLocalAuthorization?: (userId: number) => void;
   retry?: RetryingInitializerOptions;
+  deploymentId?: string;
 }
 
 /** Local SSE delivery plus validated, optional Redis fanout across replicas. */
-export function createSseFanout({ origin, enabled, initialize, deliverLocal, invalidateLocalAuthorization, retry }: SseFanoutOptions) {
+export function createSseFanout({ origin, enabled, initialize, deliverLocal, invalidateLocalAuthorization, retry, deploymentId }: SseFanoutOptions) {
+  const redisChannels = getSseRedisChannels(deploymentId);
   const retryBaseDelayMs = retry?.baseDelayMs ?? 1_000;
   const retryMaxDelayMs = Math.max(retryBaseDelayMs, retry?.maxDelayMs ?? 30_000);
   let connection: SseFanoutPublisher | null = null;
@@ -95,7 +101,7 @@ export function createSseFanout({ origin, enabled, initialize, deliverLocal, inv
       if (!enabled) return;
       void ensurePublisher().then((publisher) => {
         if (!publisher) return;
-        void publisher.publish("forge:sse", serialized.message).catch(() => {});
+        void publisher.publish(redisChannels.events, serialized.message).catch(() => {});
       });
     },
 

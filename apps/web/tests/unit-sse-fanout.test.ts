@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSseFanout, type SseFanoutPublisher } from "../src/server/sse-fanout";
+import { createSseFanout, getSseRedisChannels, type SseFanoutPublisher } from "../src/server/sse-fanout";
+
+const testChannels = getSseRedisChannels();
 
 type Subscriber = {
   origin: number;
@@ -11,8 +13,8 @@ function createBroker() {
   const subscribers = new Set<Subscriber>();
   const relay = (channel: string, message: string): number => {
     for (const subscriber of subscribers) {
-      if (channel === "forge:sse") subscriber.onMessage(message);
-      else if (channel === "forge:sse:authz" && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+      if (channel === testChannels.events) subscriber.onMessage(message);
+      else if (channel === testChannels.authorizationInvalidation && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
         const [sourceValue, userValue] = message.split(":");
         const source = Number(sourceValue);
         const userId = Number(userValue);
@@ -32,7 +34,7 @@ function createBroker() {
       subscribers.add({ origin, ...handlers });
       return {
         publish: async (channel, message) => relay(channel, message),
-        invalidateUserAuthorization: async (userId) => relay("forge:sse:authz", `${origin}:${userId}`),
+        invalidateUserAuthorization: async (userId) => relay(testChannels.authorizationInvalidation, `${origin}:${userId}`),
       };
     },
   });
@@ -40,6 +42,31 @@ function createBroker() {
 }
 
 describe("Redis SSE fanout", () => {
+  it("isolates pub/sub channels by deployment while keeping a stable default", () => {
+    expect(getSseRedisChannels("forge-east")).toEqual({
+      events: "forge:forge-east:sse",
+      authorizationInvalidation: "forge:forge-east:sse:authz",
+    });
+    expect(getSseRedisChannels("forge-west").events).not.toBe(getSseRedisChannels("forge-east").events);
+    expect(getSseRedisChannels(undefined).events).toBe("forge:default:sse");
+  });
+
+  it("publishes events on its deployment-specific Redis channel", async () => {
+    const publish = vi.fn(async () => 1);
+    const fanout = createSseFanout({
+      origin: 777,
+      enabled: true,
+      deploymentId: "forge-east",
+      initialize: async () => ({ publish }),
+      deliverLocal: () => {},
+    });
+    await fanout.start();
+    fanout.publish("acme/widget/pr-7", "log", { id: 1 });
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
+    expect(publish.mock.calls[0]?.[0]).toBe("forge:forge-east:sse");
+    await fanout.close();
+  });
+
   it("requires a Redis reservation when configured but keeps disabled deployments local", async () => {
     const configured = createSseFanout({
       origin: 100,
@@ -158,8 +185,8 @@ describe("Redis SSE fanout", () => {
       const subscribers = new Set<Subscriber>();
       const relay = async (channel: string, message: string) => {
         for (const subscriber of subscribers) {
-          if (channel === "forge:sse") subscriber.onMessage(message);
-          else if (channel === "forge:sse:authz" && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+          if (channel === testChannels.events) subscriber.onMessage(message);
+          else if (channel === testChannels.authorizationInvalidation && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
             const [sourceValue, userValue] = message.split(":");
             const source = Number(sourceValue);
             const userId = Number(userValue);
@@ -179,7 +206,7 @@ describe("Redis SSE fanout", () => {
         subscribers.add({ origin: 303, ...handlers });
         return {
           publish: (channel, message) => relay(channel, message),
-          invalidateUserAuthorization: (userId) => relay("forge:sse:authz", `303:${userId}`),
+          invalidateUserAuthorization: (userId) => relay(testChannels.authorizationInvalidation, `303:${userId}`),
         };
       });
       const publisherReplica = createSseFanout({
@@ -196,7 +223,7 @@ describe("Redis SSE fanout", () => {
           subscribers.add({ origin: 404, ...handlers });
           return {
             publish: (channel, message) => relay(channel, message),
-            invalidateUserAuthorization: (userId) => relay("forge:sse:authz", `404:${userId}`),
+            invalidateUserAuthorization: (userId) => relay(testChannels.authorizationInvalidation, `404:${userId}`),
           };
         },
         deliverLocal: (_channel, frame) => remoteFrames.push(frame),

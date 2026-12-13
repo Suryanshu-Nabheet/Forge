@@ -25,6 +25,13 @@ names. Signup is limited to 20 valid attempts per client IP per 15 minutes by
 default. In-memory by default; **Redis-shared across replicas when
 `REDIS_URL` is set**.
 
+When multiple Forge installations use the same Redis service, configure a
+distinct `FORGE_DEPLOYMENT_ID` for each installation and use that same value on
+all of its web replicas. This namespaces authentication rate-limit keys, SSE
+fanout channels, and stream-quota leases so one installation cannot consume or
+receive another installation's Redis-backed state. If unset, the namespace is
+`default` for backwards compatibility.
+
 The custom Node server trusts `X-Forwarded-For` only when the direct socket peer
 matches `FORGE_TRUSTED_PROXY_CIDRS`, and then only accepts one valid IP address.
 Configure the last proxy to overwrite that header. Without trusted proxy config,

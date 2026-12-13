@@ -1,3 +1,5 @@
+import { redisDeploymentPrefix } from "@forge/shared";
+
 export const SSE_CONNECTIONS_PER_USER = 5;
 export const SSE_QUOTA_LEASE_MS = 60_000;
 export const SSE_QUOTA_RENEW_MS = 15_000;
@@ -51,13 +53,14 @@ const RELEASE_SCRIPT = `
 `;
 
 /** Atomic Redis leases extend the per-user stream cap across server replicas. */
-export function createSseQuotaCommands(redis: SseQuotaRedisClient): SseQuotaCommands {
+export function createSseQuotaCommands(redis: SseQuotaRedisClient, deploymentId?: string): SseQuotaCommands {
+  const prefix = redisDeploymentPrefix(deploymentId);
   return {
     async reserve(userId, leaseId, maxConnections, leaseMs) {
       const result = await redis.eval(
         RESERVE_SCRIPT,
         1,
-        quotaKey(userId),
+        quotaKey(userId, prefix),
         maxConnections,
         leaseId,
         leaseMs,
@@ -69,7 +72,7 @@ export function createSseQuotaCommands(redis: SseQuotaRedisClient): SseQuotaComm
       const result = await redis.eval(
         RENEW_SCRIPT,
         1,
-        quotaKey(userId),
+        quotaKey(userId, prefix),
         leaseId,
         leaseMs,
         leaseMs * 2,
@@ -77,11 +80,11 @@ export function createSseQuotaCommands(redis: SseQuotaRedisClient): SseQuotaComm
       return Number(result) === 1;
     },
     async release(userId, leaseId) {
-      await redis.eval(RELEASE_SCRIPT, 1, quotaKey(userId), leaseId);
+      await redis.eval(RELEASE_SCRIPT, 1, quotaKey(userId, prefix), leaseId);
     },
   };
 }
 
-function quotaKey(userId: number): string {
-  return `forge:sse:connections:${userId}`;
+function quotaKey(userId: number, prefix: string): string {
+  return `${prefix}sse:connections:${userId}`;
 }

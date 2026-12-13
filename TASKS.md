@@ -176,10 +176,11 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Verify a branch-tip change during staged promotion rolls back the swap and cleans only the superseded job’s staging rows.
 - [x] Cap streamed embedding provider responses before JSON parsing; cancel oversized responses and cover the streaming limit.
 - [x] Report bounded semantic-index batch progress without logging repository source text or embedding values.
-- [ ] Namespace Redis SSE, rate-limit, and lease keys by an explicit deployment identifier; verify two Forge installations can safely share one Redis service.
+- [x] Namespace Redis SSE, rate-limit, and lease keys by `FORGE_DEPLOYMENT_ID`; unit tests verify distinct namespaces and a two-process Redis integration test confirms separate installations do not receive each other’s events (focused Redis suite: 13 passed).
 - [ ] Add low-cardinality operational metrics for Redis fanout initialization, SSE quota denial, lease-renewal failure, and expired lease recovery.
 - [ ] Failure-test Redis restart and data loss while SSE streams are active; verify new admission fails closed until leases recover without exceeding the per-user cap.
 - [ ] Stabilize the throttled large-pack Git clone integration test under full-suite load; diagnose early response EOF and verify repeated full root runs.
+- [ ] Reproduce and eliminate auth integration 500s observed only after the full test suite; the auth file passed all 15 cases when run alone.
 - [x] Set total file, chunk, and runtime budgets for semantic indexing so oversized repositories fail predictably without starving other jobs.
 - [x] Keep semantic-index recovery fixtures valid with seven-digit runner PIDs, align repository paths with generated slugs, and let intentionally blocked provider requests outlive their test orchestration window (`pnpm test:recovery`: 20 passed, 1 skipped; full quality gates passed).
 

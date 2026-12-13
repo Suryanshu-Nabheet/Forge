@@ -9,7 +9,7 @@ import { attachTrustedClientIp, trustedProxyConfigError } from "./client-ip";
 import { livenessResponse, readinessResponse } from "./health";
 import { closeHttpServer } from "./http-shutdown";
 import { SseClientRegistry } from "./sse-clients";
-import { createSseFanout, SSE_AUTHORIZATION_INVALIDATION_CHANNEL } from "./sse-fanout";
+import { createSseFanout, getSseRedisChannels } from "./sse-fanout";
 import { registerSseAuthorizationInvalidation } from "./sse-auth-invalidation";
 import { createSseQuotaCommands, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
 import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
@@ -18,6 +18,7 @@ import { parseSshPort } from "./ssh-config";
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
 const HTTP_SHUTDOWN_DEADLINE_MS = 20_000;
+const SSE_REDIS_CHANNELS = getSseRedisChannels(process.env.FORGE_DEPLOYMENT_ID);
 
 // post-receive hooks must call back to THIS server (tests run on other ports).
 process.env.FORGE_POST_RECEIVE_URL ??= `http://127.0.0.1:${port}/internal/hooks/post-receive`;
@@ -274,6 +275,7 @@ const SSE_ORIGIN_ID = randomInt(1, 2 ** 48);
 const sseFanout = createSseFanout({
   origin: SSE_ORIGIN_ID,
   enabled: Boolean(process.env.REDIS_URL),
+  deploymentId: process.env.FORGE_DEPLOYMENT_ID,
   deliverLocal,
   invalidateLocalAuthorization: (userId) => sseClients.closeUser(userId),
   initialize: async ({ onMessage, onAuthorizationInvalidation }) => {
@@ -294,23 +296,23 @@ const sseFanout = createSseFanout({
       sub.on("error", (err) => console.error("[sse] redis subscriber error:", err.message));
       await sub.connect();
       sub.on("message", (channel: string, message: string) => {
-        if (channel === "forge:sse") onMessage(message);
-        else if (channel === SSE_AUTHORIZATION_INVALIDATION_CHANNEL && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+        if (channel === SSE_REDIS_CHANNELS.events) onMessage(message);
+        else if (channel === SSE_REDIS_CHANNELS.authorizationInvalidation && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
           const [sourceValue, userValue] = message.split(":");
           const source = Number(sourceValue);
           const userId = Number(userValue);
           if (Number.isSafeInteger(source) && Number.isSafeInteger(userId)) onAuthorizationInvalidation(userId, source);
         }
       });
-      await sub.subscribe("forge:sse", SSE_AUTHORIZATION_INVALIDATION_CHANNEL);
+      await sub.subscribe(SSE_REDIS_CHANNELS.events, SSE_REDIS_CHANNELS.authorizationInvalidation);
       if (!pub || !sub) throw new Error("Redis fanout connections were not initialized");
-      const quota = createSseQuotaCommands(pub);
+      const quota = createSseQuotaCommands(pub, process.env.FORGE_DEPLOYMENT_ID);
       console.log("[sse] redis fanout enabled");
       const publisher = pub;
       const subscriber = sub;
       return {
         publish: (channel, message) => publisher.publish(channel, message),
-        invalidateUserAuthorization: (userId) => publisher.publish(SSE_AUTHORIZATION_INVALIDATION_CHANNEL, `${SSE_ORIGIN_ID}:${userId}`),
+        invalidateUserAuthorization: (userId) => publisher.publish(SSE_REDIS_CHANNELS.authorizationInvalidation, `${SSE_ORIGIN_ID}:${userId}`),
         reserveUserConnection: quota.reserve,
         renewUserConnection: quota.renew,
         releaseUserConnection: quota.release,

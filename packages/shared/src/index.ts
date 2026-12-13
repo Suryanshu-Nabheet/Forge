@@ -12,6 +12,12 @@ export type PreviewStatus = "queued" | "building" | "running" | "succeeded" | "f
 export type CommentKind = "ai_review" | "ai_plan" | "human";
 export type WebhookEventName = "push" | "pull_request" | "pr_merged" | "ping" | "release";
 
+/** Redis key prefix shared by all replicas belonging to one Forge deployment. */
+export function redisDeploymentPrefix(deploymentId: string | undefined): string {
+  const id = deploymentId?.trim() || "default";
+  return `forge:${encodeURIComponent(id)}:`;
+}
+
 // ---------- Git ----------
 export interface GitRefUpdate {
   ref: string;

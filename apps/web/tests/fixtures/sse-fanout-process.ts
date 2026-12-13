@@ -1,9 +1,11 @@
 import { createInterface } from "node:readline";
 import Redis from "ioredis";
-import { createSseFanout, SSE_AUTHORIZATION_INVALIDATION_CHANNEL } from "../../src/server/sse-fanout";
+import { createSseFanout, getSseRedisChannels } from "../../src/server/sse-fanout";
 
 const origin = Number(process.env.FORGE_SSE_TEST_ORIGIN);
 const redisUrl = process.env.FORGE_TEST_REDIS_URL;
+const deploymentId = process.env.FORGE_DEPLOYMENT_ID;
+const redisChannels = getSseRedisChannels(deploymentId);
 let rawPublisher: Redis | null = null;
 if (!Number.isSafeInteger(origin) || origin <= 0 || !redisUrl) {
   throw new Error("SSE fixture requires a valid origin and FORGE_TEST_REDIS_URL");
@@ -12,6 +14,7 @@ if (!Number.isSafeInteger(origin) || origin <= 0 || !redisUrl) {
 const fanout = createSseFanout({
   origin,
   enabled: true,
+  deploymentId,
   deliverLocal: (channel, frame) => write({ type: "frame", channel, frame }),
   initialize: async ({ onMessage, onAuthorizationInvalidation }) => {
     const publisher = new Redis(redisUrl, {
@@ -26,20 +29,20 @@ const fanout = createSseFanout({
       subscriber = publisher.duplicate();
       await subscriber.connect();
       subscriber.on("message", (channel, message) => {
-        if (channel === "forge:sse") onMessage(message);
-        else if (channel === SSE_AUTHORIZATION_INVALIDATION_CHANNEL && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
+        if (channel === redisChannels.events) onMessage(message);
+        else if (channel === redisChannels.authorizationInvalidation && /^([1-9]\d*):([1-9]\d*)$/.test(message)) {
           const [sourceValue, userValue] = message.split(":");
           const source = Number(sourceValue);
           const userId = Number(userValue);
           if (Number.isSafeInteger(source) && Number.isSafeInteger(userId)) onAuthorizationInvalidation(userId, source);
         }
       });
-      await subscriber.subscribe("forge:sse", SSE_AUTHORIZATION_INVALIDATION_CHANNEL);
+      await subscriber.subscribe(redisChannels.events, redisChannels.authorizationInvalidation);
       const activeSubscriber = subscriber;
       if (!activeSubscriber) throw new Error("Redis SSE fixture subscriber was not initialized");
       return {
         publish: (channel, message) => publisher.publish(channel, message),
-        invalidateUserAuthorization: (userId) => publisher.publish(SSE_AUTHORIZATION_INVALIDATION_CHANNEL, `${origin}:${userId}`),
+        invalidateUserAuthorization: (userId) => publisher.publish(redisChannels.authorizationInvalidation, `${origin}:${userId}`),
         close: async () => {
           await Promise.all([activeSubscriber.quit(), publisher.quit()]);
           rawPublisher = null;
@@ -73,7 +76,7 @@ input.on("line", (line) => {
       if (!rawPublisher || typeof command.message !== "string" || !Number.isSafeInteger(command.id)) {
         throw new Error("SSE fixture raw-publish command is incomplete");
       }
-      void rawPublisher.publish("forge:sse", command.message).then(() => {
+      void rawPublisher.publish(redisChannels.events, command.message).then(() => {
         write({ type: "raw-published", id: command.id });
       }).catch((error: unknown) => {
         process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

@@ -20,12 +20,13 @@ function redisTestUrl(): string {
   return url.toString();
 }
 
-function startReplica(origin: number) {
+function startReplica(origin: number, deploymentId = "sse-tests") {
   const child = spawn(process.execPath, ["--import", "tsx", "tests/fixtures/sse-fanout-process.ts"], {
     cwd: process.cwd(),
     env: {
       ...process.env,
       FORGE_SSE_TEST_ORIGIN: String(origin),
+      FORGE_DEPLOYMENT_ID: deploymentId,
       FORGE_TEST_REDIS_URL: redisTestUrl(),
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -112,6 +113,21 @@ describe.skipIf(!baseRedisUrl)("cross-process Redis SSE fanout", () => {
     expect(replicaA.messages.filter(isFrame)).toHaveLength(1);
     expect(replicaB.messages.filter(isFrame)).toHaveLength(1);
 
+    await Promise.all([replicaA.shutdown(), replicaB.shutdown()]);
+  });
+
+  it("does not relay frames between separate Forge deployments sharing Redis", async () => {
+    const replicaA = startReplica(303, "installation-a");
+    const replicaB = startReplica(404, "installation-b");
+    await Promise.all([
+      replicaA.waitFor((message) => message.type === "ready"),
+      replicaB.waitFor((message) => message.type === "ready"),
+    ]);
+
+    replicaA.send({ channel: "acme/widget/pr-7", event: "log", data: { id: 4_100 } });
+    await replicaA.waitFor((message) => message.type === "frame");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(replicaB.messages.filter((message) => message.type === "frame")).toHaveLength(0);
     await Promise.all([replicaA.shutdown(), replicaB.shutdown()]);
   });
 });
