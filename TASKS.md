@@ -26,7 +26,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Add ArrowUp/ArrowDown, Home/End, Enter, and Escape support to the compare branch combobox, with active-descendant semantics and browser coverage (focused setup-plus-interaction run passed 2/2; the complete 14-flow Chromium suite passed).
 - [x] Abort repository-settings reads when navigating between repositories and prove a late response cannot replace the current repository's settings; the isolated Chromium flow passed (1/1) and verified cancellation plus repository-specific values.
 - [ ] Synchronize star/watch/fork counts when `RepoSocialButtons` receives new repository props after client navigation; cover switching between two repositories.
-- [ ] Clear the new-repository fallback navigation timer on unmount and verify stalled navigation still recovers once without redirecting after leaving the form.
+- [x] Clear the new-repository fallback navigation timer on unmount; the focused Chromium setup flow verified exactly one document fallback after an aborted RSC route and no delayed navigation after leaving the form.
 - [x] Validate branch-search response JSON before rendering it and keep malformed responses in a recoverable error state; parser unit cases passed and the Chromium malformed-response/retry flow passed (1/1).
 - [x] Validate each webhook and delivery record before rendering the response; parser unit tests, the isolated malformed-delivery/retry flow, `pnpm check`, standalone typecheck/build/tests, and the full 17-scenario Chromium suite passed.
 - [ ] Stabilize the pull-request inline-comment refresh when a successful post is not visible before the render assertion; the full browser suite hit this once and passed on immediate rerun.

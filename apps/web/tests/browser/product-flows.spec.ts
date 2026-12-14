@@ -130,6 +130,64 @@ test.describe("Forge browser product flows", () => {
     expect(repositoryDocumentNavigations).toBe(1);
     await page.unroute(repositoryRscRoute);
 
+    const abandonedRepo = "navigation-cancel-fixture";
+    const abandonedPath = `/${org}/${abandonedRepo}`;
+    await page.goto("/new");
+    await page.getByLabel("Org slug").fill(org);
+    await page.getByLabel("Repository name").fill(abandonedRepo);
+    await page.evaluate(() => {
+      const observed = window as Window & { __newRepoFallbackTimer?: number; __newRepoFallbackCleared?: boolean };
+      const originalSetTimeout = window.setTimeout.bind(window);
+      const originalClearTimeout = window.clearTimeout.bind(window);
+      window.setTimeout = ((...args: Parameters<typeof window.setTimeout>) => {
+        const timer = originalSetTimeout(...args);
+        if (args[1] === 2_000) observed.__newRepoFallbackTimer = timer;
+        return timer;
+      }) as typeof window.setTimeout;
+      window.clearTimeout = ((timer?: number) => {
+        if (timer === observed.__newRepoFallbackTimer) observed.__newRepoFallbackCleared = true;
+        originalClearTimeout(timer);
+      }) as typeof window.clearTimeout;
+    });
+    let releaseAbandonedRoute: () => void = () => {};
+    const abandonedRouteHeld = new Promise<void>((resolve) => { releaseAbandonedRoute = resolve; });
+    let abandonedRscRequested = false;
+    let resolveAbandonedRscRequest: () => void = () => {};
+    const abandonedRscRequest = new Promise<void>((resolve) => { resolveAbandonedRscRequest = resolve; });
+    const abandonedRscRoute = `**${abandonedPath}?_rsc=*`;
+    await page.route(abandonedRscRoute, async (route) => {
+      if (!new URL(route.request().url()).searchParams.has("_rsc")) {
+        await route.continue();
+        return;
+      }
+      abandonedRscRequested = true;
+      resolveAbandonedRscRequest();
+      await abandonedRouteHeld;
+      await route.abort().catch(() => undefined);
+    });
+    let abandonedDocumentNavigations = 0;
+    const countAbandonedDocumentNavigation = (request: import("@playwright/test").Request) => {
+      if (request.isNavigationRequest() && request.resourceType() === "document"
+        && new URL(request.url()).pathname === abandonedPath) abandonedDocumentNavigations++;
+    };
+    page.on("request", countAbandonedDocumentNavigation);
+    await page.getByRole("button", { name: "Create repository" }).click();
+    await abandonedRscRequest;
+    const scheduledFallback = await page.evaluate(() => (window as Window & { __newRepoFallbackTimer?: number }).__newRepoFallbackTimer);
+    expect(scheduledFallback).toBeDefined();
+    await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect.poll(() => page.evaluate(() => (window as Window & { __newRepoFallbackCleared?: boolean }).__newRepoFallbackCleared)).toBe(true);
+    releaseAbandonedRoute();
+    await page.unroute(abandonedRscRoute);
+    await page.waitForTimeout(2_100);
+    expect(abandonedRscRequested).toBe(true);
+    expect(abandonedDocumentNavigations).toBe(0);
+    await expect(page).toHaveURL(/\/$/);
+    page.off("request", countAbandonedDocumentNavigation);
+    const removeAbandonedRepo = await page.request.delete(`${baseURL}/api/orgs/${org}/repos/${abandonedRepo}`);
+    expect(removeAbandonedRepo.ok()).toBe(true);
+
     const membersEndpoint = `**/api/orgs/${org}/members`;
     let failMemberList = true;
     const failMemberListOnce = async (route: Route) => {

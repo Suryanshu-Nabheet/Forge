@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Globe2, LockKeyhole, ShieldCheck } from "lucide-react";
@@ -16,6 +16,11 @@ export default function NewRepoForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [authExpired, setAuthExpired] = useState(false);
+  const fallbackTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
+  }, []);
 
   const orgValid = SLUG_PATTERN.test(orgSlug.trim());
   const nameValid = SLUG_PATTERN.test(name.trim());
@@ -42,7 +47,8 @@ export default function NewRepoForm() {
       const destination = `/${data.orgSlug ?? orgSlug.trim()}/${data.name ?? name.trim()}`;
       router.push(destination);
       navigationStarted = true;
-      window.setTimeout(() => {
+      fallbackTimer.current = window.setTimeout(() => {
+        fallbackTimer.current = null;
         const currentPath = window.location.pathname;
         const repoRouteCommitted = currentPath === destination && Boolean(document.querySelector(".repo-tabs"));
         if (!repoRouteCommitted && (currentPath === "/new" || currentPath === destination)) {
