@@ -29,7 +29,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Clear the new-repository fallback navigation timer on unmount; the focused Chromium setup flow verified exactly one document fallback after an aborted RSC route and no delayed navigation after leaving the form.
 - [x] Validate branch-search response JSON before rendering it and keep malformed responses in a recoverable error state; parser unit cases passed and the Chromium malformed-response/retry flow passed (1/1).
 - [x] Validate each webhook and delivery record before rendering the response; parser unit tests, the isolated malformed-delivery/retry flow, `pnpm check`, standalone typecheck/build/tests, and the full 17-scenario Chromium suite passed.
-- [ ] Stabilize the pull-request inline-comment refresh when a successful post is not visible before the render assertion; the full browser suite hit this once and passed on immediate rerun.
+- [x] Stabilize pull-request inline-comment rendering assertions by waiting for the successful PR RSC refresh after the HTTP 200 post; the full 17-scenario Chromium suite passed, including retry, rendered comment, reload, review, and merge checks.
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [x] Reconcile optimistic issue and pull-request status after refresh errors or external updates.

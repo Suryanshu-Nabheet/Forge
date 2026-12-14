@@ -2232,6 +2232,12 @@ test.describe("Forge browser product flows", () => {
       response.url().endsWith(`/${org}/${repo}/pulls/1/comments`)
       && response.request().method() === "POST"
     ));
+    const inlineCommentRefresh = page.waitForResponse((response) => {
+      const responseUrl = new URL(response.url());
+      return responseUrl.pathname === `/${org}/${repo}/pulls/1`
+        && responseUrl.searchParams.has("_rsc")
+        && response.status() === 200;
+    });
     await inlineComposer.getByRole("button", { name: "Comment", exact: true }).click();
     const inlineRetryResult = await inlineRetryResponse;
     expect(inlineRetryResult.status()).toBe(200);
@@ -2241,6 +2247,7 @@ test.describe("Forge browser product flows", () => {
       line: 1,
       side: "new",
     });
+    await inlineCommentRefresh;
     await expect(page.getByText("Inline comment preserved for retry.", { exact: true })).toBeVisible();
     await expect(inlineComposer).toHaveCount(0);
     await expect(inlineTrigger).toBeFocused();
