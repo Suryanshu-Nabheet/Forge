@@ -203,7 +203,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Add Redis Cluster compatibility coverage or explicitly reject/document clustered Redis URLs for the multi-key SSE lease scripts.
 - [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.
 - [ ] Add operational guidance for clearing an SSE recovery guard after verifying all old streams have drained, including the effect of manual Redis key edits.
-- [ ] Stress bounded cleanup with more malformed job rows than one claim batch while healthy work is queued; verify malformed cleanup makes progress without starving valid jobs.
+- [x] Stress bounded cleanup with more malformed job rows than one claim batch while healthy work is queued; a focused test and the full recovery suite passed (25 passed, 1 skipped), verifying all 12 malformed rows reach terminal diagnostics while valid queued work is handled.
 - [ ] Validate every job payload at enqueue time as well as claim time, and cover all queue producers with contract tests.
 - [ ] Add low-cardinality worker metrics for malformed persisted jobs and lease expirations without exposing queue payloads or identifiers.
 - [ ] Race two worker processes against malformed claim rows and assert one terminal diagnostic run per row.

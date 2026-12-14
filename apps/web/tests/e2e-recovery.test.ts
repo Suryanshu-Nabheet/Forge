@@ -444,6 +444,44 @@ describe("production recovery paths", () => {
     }
   }, 45_000);
 
+  it("cleans malformed rows in bounded batches without starving valid queued work", async () => {
+    const malformed = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, attempts, max_attempts)
+      SELECT 'intent_plan', $1, -1, 0
+      FROM generate_series(1, 12)
+      RETURNING id
+    `, [{ repoId: 1, intentId: 1 }]);
+    const healthy = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('qa_answer', $1, 1) RETURNING id
+    `, [{ repoId: 2_147_483_647, branch: "main", question: "progress probe", askerId: null }]);
+    const ids = malformed.rows.map((row) => row.id);
+    const worker = startWorker(3_000, { FORGE_JOB_CONCURRENCY: "1" });
+
+    try {
+      await waitFor(async () => {
+        const rows = await workerDb.query<{ failed_malformed: number; healthy_terminal: boolean }>(`
+          SELECT count(*) FILTER (WHERE id = ANY($1::int[]) AND status = 'failed')::int AS failed_malformed,
+                 bool_or(id = $2 AND status IN ('done', 'failed') AND attempts = 1) AS healthy_terminal
+          FROM job_queue
+          WHERE id = ANY($1::int[]) OR id = $2
+        `, [ids, healthy.rows[0]!.id]);
+        return rows.rows[0];
+      }, (state) => state?.failed_malformed === ids.length && state.healthy_terminal === true,
+      "all malformed rows to be diagnosed while valid queued work completes", 30_000);
+
+      const healthyRun = await workerDb.query<{ error: string | null; payload: { invalidClaimFields?: string[] } }>(
+        "SELECT error, payload FROM job_runs WHERE job_queue_id = $1 ORDER BY id DESC LIMIT 1",
+        [healthy.rows[0]!.id],
+      );
+      expect(healthyRun.rows).toHaveLength(1);
+      expect(healthyRun.rows[0]?.payload).not.toHaveProperty("invalidClaimFields");
+    } finally {
+      await stopWorker(worker);
+      await workerDb.query("DELETE FROM job_queue WHERE id = ANY($1::int[])", [[...ids, healthy.rows[0]!.id]]);
+    }
+  }, 45_000);
+
   it("cleans staged vectors for terminal jobs while preserving live and queued work", async () => {
     const repo = await createIndexRaceRepository(path.join(tempRoot, "worker-storage"), "staging-janitor");
     const payload = { repoId: repo.id, branch: "main", commitSha: repo.commitSha };
