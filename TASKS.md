@@ -27,7 +27,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Abort repository-settings reads when navigating between repositories and prove a late response cannot replace the current repository's settings; the isolated Chromium flow passed (1/1) and verified cancellation plus repository-specific values.
 - [ ] Synchronize star/watch/fork counts when `RepoSocialButtons` receives new repository props after client navigation; cover switching between two repositories.
 - [ ] Clear the new-repository fallback navigation timer on unmount and verify stalled navigation still recovers once without redirecting after leaving the form.
-- [ ] Validate branch-search response JSON before rendering it and keep malformed responses in a recoverable error state.
+- [x] Validate branch-search response JSON before rendering it and keep malformed responses in a recoverable error state; parser unit cases passed and the Chromium malformed-response/retry flow passed (1/1).
 - [ ] Validate each webhook and delivery record before casting the response into UI state; cover malformed records and preserve the retry action.
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.

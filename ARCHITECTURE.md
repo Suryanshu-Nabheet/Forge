@@ -264,6 +264,8 @@ Dark-mode-first, Linear-inspired, keyboard-first (⌘K command palette, `c`/`i` 
 
 The command palette and repository file finder are viewport-bounded dialogs. Their result lists expose listbox/option semantics with keyboard-managed active descendants, and the file finder truncates long paths without widening the dialog. Compare-page branch selectors keep focus in the combobox input, expose the active option through `aria-activedescendant`, and support ArrowUp/ArrowDown, Home/End, Enter, and Escape.
 
+The repository branch switcher validates each search page before updating its options: the response must contain at most 50 unique, non-empty branch names and a null or non-empty cursor. Invalid pages enter the same accessible error state as failed requests, with a retry action; browser coverage injects a malformed page and verifies successful recovery.
+
 Issue lists use cursor pagination while preserving the current search and state filters; browser coverage traverses all 501 matching issues across 17 pages.
 
 Routes:

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, ChevronDown, GitBranch, Search } from "lucide-react";
+import { parseBranchPageResponse } from "@/components/branch-page-response";
 
 interface BranchSwitcherProps {
   org: string;
@@ -12,11 +13,6 @@ interface BranchSwitcherProps {
   branchCount: number;
   path: string;
   destination?: string;
-}
-
-interface BranchPageResponse {
-  branches: string[];
-  nextCursor: string | null;
 }
 
 export function BranchSwitcher({ org, repo, branch, branchCount, path, destination }: BranchSwitcherProps) {
@@ -45,7 +41,8 @@ export function BranchSwitcher({ org, repo, branch, branchCount, path, destinati
         signal: controller.signal,
       }).then(async (response) => {
         if (!response.ok) throw new Error("Branch search failed");
-        const page = await response.json() as BranchPageResponse;
+        const page = parseBranchPageResponse(await response.json());
+        if (!page) throw new Error("Branch search returned an invalid page");
         setMatches(page.branches);
         setNextCursor(page.nextCursor);
       }).catch((cause: unknown) => {
@@ -108,7 +105,8 @@ export function BranchSwitcher({ org, repo, branch, branchCount, path, destinati
     try {
       const response = await fetch(`/api/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/branches?${params}`, { cache: "no-store" });
       if (!response.ok) throw new Error("Branch search failed");
-      const page = await response.json() as BranchPageResponse;
+      const page = parseBranchPageResponse(await response.json());
+      if (!page) throw new Error("Branch search returned an invalid page");
       setMatches((current) => [...current, ...page.branches]);
       setNextCursor(page.nextCursor);
     } catch {
