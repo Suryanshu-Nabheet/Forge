@@ -266,6 +266,8 @@ The command palette and repository file finder are viewport-bounded dialogs. The
 
 The repository branch switcher validates each search page before updating its options: the response must contain at most 50 unique, non-empty branch names and a null or non-empty cursor. Invalid pages enter the same accessible error state as failed requests, with a retry action; browser coverage injects a malformed page and verifies successful recovery.
 
+Webhook settings validates each hook and its recent delivery records before rendering response data. It bounds the list to 20 hooks and 10 deliveries per hook, checks required fields and allowed event/status values, and keeps malformed responses in the existing accessible retry state.
+
 Issue lists use cursor pagination while preserving the current search and state filters; browser coverage traverses all 501 matching issues across 17 pages.
 
 Routes:

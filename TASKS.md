@@ -28,7 +28,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Synchronize star/watch/fork counts when `RepoSocialButtons` receives new repository props after client navigation; cover switching between two repositories.
 - [ ] Clear the new-repository fallback navigation timer on unmount and verify stalled navigation still recovers once without redirecting after leaving the form.
 - [x] Validate branch-search response JSON before rendering it and keep malformed responses in a recoverable error state; parser unit cases passed and the Chromium malformed-response/retry flow passed (1/1).
-- [ ] Validate each webhook and delivery record before casting the response into UI state; cover malformed records and preserve the retry action.
+- [x] Validate each webhook and delivery record before rendering the response; parser unit tests, the isolated malformed-delivery/retry flow, `pnpm check`, standalone typecheck/build/tests, and the full 17-scenario Chromium suite passed.
+- [ ] Stabilize the pull-request inline-comment refresh when a successful post is not visible before the render assertion; the full browser suite hit this once and passed on immediate rerun.
 - [x] Keep file-finder links and listbox keyboard semantics accessible to screen readers.
 - [x] Verify repository loading announcements and progress state with reduced-motion settings.
 - [x] Reconcile optimistic issue and pull-request status after refresh errors or external updates.

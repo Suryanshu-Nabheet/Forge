@@ -1,29 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { parseWebhookListResponse, type WebhookHook } from "@/components/webhook-response";
 
-interface Delivery {
-  id: number;
-  event: string;
-  status: "pending" | "delivered" | "failed";
-  responseStatus: number | null;
-  durationMs: number | null;
-  error: string | null;
-  createdAt: string;
-}
-
-interface Hook {
-  id: number;
-  url: string;
-  events: string[];
-  active: boolean;
-  createdAt: string;
-  deliveries: Delivery[];
+function readApiError(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const error = (value as Record<string, unknown>).error;
+  return typeof error === "string" ? error : null;
 }
 
 /** Webhook management panel on the repo settings page. */
 export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
-  const [hooks, setHooks] = useState<Hook[]>([]);
+  const [hooks, setHooks] = useState<WebhookHook[]>([]);
   const [url, setUrl] = useState("");
   const [events, setEvents] = useState<string[]>(["push"]);
   const [newSecret, setNewSecret] = useState<string | null>(null);
@@ -37,10 +25,11 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
     setLoading(true);
     try {
       const res = await fetch(`/api/${org}/${repo}/hooks`, { signal });
-      const data = await res.json().catch(() => null) as { webhooks?: unknown; error?: string } | null;
-      if (!res.ok) throw new Error(data?.error ?? `Could not load webhooks (${res.status}).`);
-      if (!Array.isArray(data?.webhooks)) throw new Error("The server returned an invalid webhook list.");
-      setHooks(data.webhooks as Hook[]);
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(readApiError(data) ?? `Could not load webhooks (${res.status}).`);
+      const parsed = parseWebhookListResponse(data);
+      if (!parsed) throw new Error("The server returned an invalid webhook list.");
+      setHooks(parsed);
       setLoadError(null);
     } catch (cause) {
       if (signal?.aborted || (cause instanceof DOMException && cause.name === "AbortError")) return;
