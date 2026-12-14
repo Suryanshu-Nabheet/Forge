@@ -22,7 +22,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Show confirmed issue comments and replies immediately after posting.
 - [x] Test repository progress behavior for browser back/forward and interrupted navigation; fall back to one bounded document load when a repository link does not commit.
 - [x] Keep repository navigation recovery armed until the browser URL commits; reproduce valid RSC responses with a blocked history update and verify one bounded document fallback.
-- [ ] Track privacy-safe counts for repository client-navigation fallbacks so repeated RSC commit failures are observable.
+- [x] Track privacy-safe repository client-navigation fallback counts with fixed reason labels; browser coverage verifies one count before the bounded document fallback navigates to its target.
 - [x] Add ArrowUp/ArrowDown, Home/End, Enter, and Escape support to the compare branch combobox, with active-descendant semantics and browser coverage (focused setup-plus-interaction run passed 2/2; the complete 14-flow Chromium suite passed).
 - [x] Abort repository-settings reads when navigating between repositories and prove a late response cannot replace the current repository's settings; the isolated Chromium flow passed (1/1) and verified cancellation plus repository-specific values.
 - [x] Reset star/watch/fork state when client navigation switches repositories; the full 17-scenario Chromium suite verified navigation from a fork back to its source updates all three counts without a document reload.

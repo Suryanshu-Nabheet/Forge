@@ -14,7 +14,7 @@ import { registerSseAuthorizationInvalidation } from "./sse-auth-invalidation";
 import { createSseQuotaCommands, initializeSseQuotaEpoch, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
 import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
 import { parseSshPort } from "./ssh-config";
-import { createSseMetrics, isMetricsAuthorized } from "./sse-metrics";
+import { createSseMetrics, isMetricsAuthorized, isSameOriginTelemetryRequest, parseRepositoryNavigationFallback } from "./sse-metrics";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -156,6 +156,42 @@ async function main() {
           "Cache-Control": "no-store",
         });
         res.end(sseMetrics.renderPrometheus());
+        return;
+      }
+      if (req.method === "POST" && pathname === "/internal/metrics/repository-navigation-fallback") {
+        if (!isSameOriginTelemetryRequest({
+          origin: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
+          host: typeof req.headers.host === "string" ? req.headers.host : undefined,
+          configuredExternalUrl: process.env.FORGE_EXTERNAL_URL,
+          encrypted: "encrypted" in req.socket && Boolean(req.socket.encrypted),
+        })) {
+          res.writeHead(403, { "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        const contentLength = Number(req.headers["content-length"] ?? 0);
+        if (!Number.isSafeInteger(contentLength) || contentLength > 128) {
+          req.resume();
+          res.writeHead(413, { "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        const contentType = String(req.headers["content-type"] ?? "");
+        if (!contentType.toLowerCase().startsWith("application/json")) {
+          req.resume();
+          res.writeHead(415, { "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        const reason = parseRepositoryNavigationFallback(await readBody(req, 128));
+        if (!reason) {
+          res.writeHead(400, { "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        sseMetrics.repositoryNavigationFallback(reason);
+        res.writeHead(204, { "Cache-Control": "no-store" });
+        res.end();
         return;
       }
 

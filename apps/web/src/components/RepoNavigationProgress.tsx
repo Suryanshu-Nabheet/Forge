@@ -62,6 +62,12 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
   }, [defaultBranch, hide, org, repo, routeKey, start]);
 
   useEffect(() => {
+    const reportFallback = (reason: "route_not_committed" | "content_not_rendered") => {
+      navigator.sendBeacon(
+        "/internal/metrics/repository-navigation-fallback",
+        new Blob([JSON.stringify({ reason })], { type: "application/json" }),
+      );
+    };
     const scheduleRouteRecovery = (destination: URL) => {
       const destinationRoute = `${destination.pathname}?${new URLSearchParams(destination.search).toString()}`;
       const expectedBranch = destination.searchParams.get("ref") ?? defaultBranch;
@@ -78,6 +84,8 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
         routeRecoveryRef.current = null;
         routeRecoveryTargetRef.current = null;
         if (shouldFallbackToDocument) {
+          const reason = currentRoute === destinationRoute ? "content_not_rendered" : "route_not_committed";
+          reportFallback(reason);
           // The address bar may already have committed this App Router entry
           // while the matching tree did not render. Replace that stale entry
           // when reloading it; assigning the same URL would add a duplicate
@@ -89,7 +97,6 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
         }
       }, 2_000);
     };
-
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const target = event.target;

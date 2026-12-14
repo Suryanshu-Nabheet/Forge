@@ -236,6 +236,20 @@ test.describe("Forge browser product flows", () => {
     });
     await page.goto(`/${org}/${repo}`);
     await expect(page.getByText("search-target.txt")).toBeVisible();
+    const fallbackCountBefore = await repositoryNavigationFallbackCount(page, "route_not_committed");
+    const fallbackTelemetryResponse = page.waitForResponse((response) => (
+      new URL(response.url()).pathname === "/internal/metrics/repository-navigation-fallback"
+    ), { timeout: 5_000 });
+    await page.evaluate(({ orgSlug, repoName }) => {
+      window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", {
+        detail: { org: orgSlug, repo: repoName, href: `/${orgSlug}/${repoName}/pulls/1` },
+      }));
+    }, { orgSlug: org, repoName: repo });
+    expect((await fallbackTelemetryResponse).status()).toBe(204);
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
+    await expect.poll(() => repositoryNavigationFallbackCount(page, "route_not_committed")).toBe(fallbackCountBefore + 1);
+    await page.goto(`/${org}/${repo}`);
+    await expect(page.getByText("search-target.txt")).toBeVisible();
     await expect(page.locator(".latest-commit-summary")).toContainText("Add browser project overview");
     await expect(page.getByRole("navigation", { name: "Repository navigation" }).getByRole("link"))
       .toHaveText(["Code", "Issues", "Pull requests", "Commits", "Branches", "Releases", "Ask AI", "Settings"]);
@@ -3447,9 +3461,13 @@ async function expectClientRouteTransition(
   expectRepositoryProgress = true,
 ): Promise<void> {
   let documentNavigations = 0;
+  const documentNavigationUrls: string[] = [];
   let rscRequests = 0;
   const trackDocumentNavigation = (request: import("@playwright/test").Request) => {
-    if (request.isNavigationRequest() && request.resourceType() === "document") documentNavigations++;
+    if (request.isNavigationRequest() && request.resourceType() === "document") {
+      documentNavigations++;
+      documentNavigationUrls.push(request.url());
+    }
     if (matchesRscRequest(new URL(request.url()))) rscRequests++;
   };
 
@@ -3470,13 +3488,22 @@ async function expectClientRouteTransition(
     if (activate) await activate();
     else await link.click();
     if (expectRepositoryProgress) {
-      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen)).toBe("true");
+      await expect.poll(async () => {
+        if (documentNavigations > 0) return "document-navigation";
+        try {
+          return await page.evaluate(() => document.documentElement.dataset.forgeRepoProgressSeen);
+        } catch {
+          // A bounded document fallback destroys the old execution context before
+          // the browser request listener increments documentNavigations.
+          return "document-navigation";
+        }
+      }).toBeTruthy();
     }
     await verifyDestination();
     if (expectRepositoryProgress) {
       await expect(page.locator('.repo-navigation-progress[aria-label="Loading repository"]')).toBeHidden();
     }
-    expect(documentNavigations).toBeLessThanOrEqual(1);
+    expect(documentNavigations, `Unexpected document navigations: ${documentNavigationUrls.join(", ")}`).toBeLessThanOrEqual(1);
     expect(rscRequests).toBeGreaterThan(0);
   } finally {
     page.off("request", trackDocumentNavigation);
@@ -3903,6 +3930,15 @@ async function signIn(page: Page, account: typeof owner): Promise<void> {
   await page.getByLabel("Password", { exact: true }).fill(account.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).not.toHaveURL(/\/login/);
+}
+
+async function repositoryNavigationFallbackCount(page: Page, reason: "route_not_committed" | "content_not_rendered"): Promise<number> {
+  const response = await page.request.get(`${baseURL}/metrics`);
+  expect(response.ok()).toBe(true);
+  const metrics = await response.text();
+  const count = new RegExp(`^forge_repo_navigation_fallback_total\\{reason="${reason}"\\} (\\d+)$`, "m").exec(metrics)?.[1];
+  expect(count).toBeDefined();
+  return Number(count);
 }
 
 async function seedDefaultBranch(): Promise<void> {

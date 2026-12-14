@@ -1,12 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 
 export type RedisInitializationOutcome = "success" | "failure";
+export type RepositoryNavigationFallbackReason = "route_not_committed" | "content_not_rendered";
 
 export interface SseMetrics {
   redisInitialization(outcome: RedisInitializationOutcome): void;
   quotaDenied(): void;
   leaseRenewalFailed(): void;
   expiredLeasesRecovered(count: number): void;
+  repositoryNavigationFallback(reason: RepositoryNavigationFallbackReason): void;
   renderPrometheus(): string;
 }
 
@@ -17,6 +19,8 @@ export function createSseMetrics(): SseMetrics {
   let quotaDenials = 0;
   let leaseRenewalFailures = 0;
   let expiredLeaseCount = 0;
+  let routeNotCommittedFallbacks = 0;
+  let contentNotRenderedFallbacks = 0;
 
   return {
     redisInitialization(outcome) {
@@ -27,6 +31,10 @@ export function createSseMetrics(): SseMetrics {
     leaseRenewalFailed() { leaseRenewalFailures++; },
     expiredLeasesRecovered(count) {
       if (Number.isSafeInteger(count) && count > 0) expiredLeaseCount += count;
+    },
+    repositoryNavigationFallback(reason) {
+      if (reason === "route_not_committed") routeNotCommittedFallbacks++;
+      else contentNotRenderedFallbacks++;
     },
     renderPrometheus() {
       return [
@@ -43,10 +51,46 @@ export function createSseMetrics(): SseMetrics {
         "# HELP forge_sse_expired_leases_recovered_total Expired SSE leases removed during quota operations.",
         "# TYPE forge_sse_expired_leases_recovered_total counter",
         `forge_sse_expired_leases_recovered_total ${expiredLeaseCount}`,
+        "# HELP forge_repo_navigation_fallback_total Repository client navigations recovered with a document load.",
+        "# TYPE forge_repo_navigation_fallback_total counter",
+        `forge_repo_navigation_fallback_total{reason="route_not_committed"} ${routeNotCommittedFallbacks}`,
+        `forge_repo_navigation_fallback_total{reason="content_not_rendered"} ${contentNotRenderedFallbacks}`,
         "",
       ].join("\n");
     },
   };
+}
+
+export function parseRepositoryNavigationFallback(body: string): RepositoryNavigationFallbackReason | null {
+  if (body.length > 128) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const fields = Object.keys(value);
+  if (fields.length !== 1 || fields[0] !== "reason") return null;
+  const reason = (value as { reason?: unknown }).reason;
+  return reason === "route_not_committed" || reason === "content_not_rendered" ? reason : null;
+}
+
+export function isSameOriginTelemetryRequest(input: {
+  origin: string | undefined;
+  host: string | undefined;
+  configuredExternalUrl: string | undefined;
+  encrypted: boolean;
+}): boolean {
+  if (!input.origin) return false;
+  try {
+    const expectedOrigin = input.configuredExternalUrl
+      ? new URL(input.configuredExternalUrl).origin
+      : input.host ? `${input.encrypted ? "https" : "http"}://${input.host}` : null;
+    return expectedOrigin !== null && new URL(input.origin).origin === expectedOrigin;
+  } catch {
+    return false;
+  }
 }
 
 export function isLoopbackAddress(address: string | undefined): boolean {
