@@ -163,6 +163,7 @@ describe("production recovery paths", () => {
 
     const oldDatabase = new pg.Client({ connectionString: upgradePopulatedDbUrl });
     await oldDatabase.connect();
+    let boundaryJobId: number | null = null;
     try {
       const user = await oldDatabase.query<{ id: number }>(
         "INSERT INTO users (email, name, handle, password_hash) VALUES ($1, $2, $3, $4) RETURNING id",
@@ -172,6 +173,12 @@ describe("production recovery paths", () => {
         "INSERT INTO organizations (slug, name, owner_id) VALUES ($1, $2, $3)",
         ["upgrade-org", "Upgrade Org", user.rows[0]!.id],
       );
+      const boundaryJob = await oldDatabase.query<{ id: number }>(`
+        INSERT INTO job_queue (queue, payload, status, attempts, max_attempts)
+        VALUES ('intent_plan', $1, 'queued', 2147483646, 2147483647)
+        RETURNING id
+      `, [{ repoId: 2_147_483_647, intentId: 2_147_483_647 }]);
+      boundaryJobId = boundaryJob.rows[0]!.id;
     } finally {
       await oldDatabase.end();
     }
@@ -213,6 +220,34 @@ describe("production recovery paths", () => {
         WHERE users.email = $1
       `, ["upgrade@forge.test"]);
       expect(preserved.rows).toEqual([{ email: "upgrade@forge.test", slug: "upgrade-org" }]);
+
+      expect(boundaryJobId).not.toBeNull();
+      const boundaryId = boundaryJobId!;
+      const beforeClaim = await populated.query<{ status: string; attempts: number; max_attempts: number }>(
+        "SELECT status, attempts, max_attempts FROM job_queue WHERE id = $1",
+        [boundaryId],
+      );
+      expect(beforeClaim.rows).toEqual([{ status: "queued", attempts: 2_147_483_646, max_attempts: 2_147_483_647 }]);
+
+      const worker = startWorker(3_000, { DATABASE_URL: upgradePopulatedDbUrl });
+      try {
+        await waitFor(async () => {
+          const current = await populated.query<{ status: string; attempts: number }>(
+            "SELECT status, attempts FROM job_queue WHERE id = $1",
+            [boundaryId],
+          );
+          return current.rows[0];
+        }, (current) => current?.status === "failed" && current.attempts === 2_147_483_647,
+        "migrated boundary job to fail at the int32 attempt limit", 30_000);
+        const runs = await populated.query<{ count: number; status: string | null; error: string | null }>(`
+          SELECT count(*)::int AS count, min(status) AS status, min(error) AS error
+          FROM job_runs WHERE job_queue_id = $1
+        `, [boundaryId]);
+        expect(runs.rows[0]).toMatchObject({ count: 1, status: "failed" });
+        expect(runs.rows[0]?.error).toContain("intent 2147483647 not found");
+      } finally {
+        await stopWorker(worker);
+      }
     } finally {
       await Promise.all([clean.end(), populated.end()]);
     }
