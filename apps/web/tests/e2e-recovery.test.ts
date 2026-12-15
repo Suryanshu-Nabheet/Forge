@@ -422,6 +422,62 @@ describe("production recovery paths", () => {
     }
   }, 45_000);
 
+  it("writes one terminal diagnostic per malformed claim row across two workers", async () => {
+    const malformed = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      SELECT '   ', jsonb_build_object('repoId', 1, 'intentId', n), 5
+      FROM generate_series(1, 24) AS n
+      RETURNING id
+    `);
+    const ids = malformed.rows.map((row) => row.id);
+    const workerA = startWorker(3_000);
+    const workerB = startWorker(3_000);
+
+    try {
+      await waitFor(async () => {
+        const result = await workerDb.query<{ terminal: number }>(`
+          SELECT count(*)::int AS terminal
+          FROM job_queue
+          WHERE id = ANY($1::int[]) AND status = 'failed' AND error IS NOT NULL
+        `, [ids]);
+        return result.rows[0]?.terminal;
+      }, (terminal) => terminal === ids.length, "two workers to terminalize every malformed claim row", 30_000);
+
+      const result = await workerDb.query<{
+        id: number;
+        status: string;
+        attempts: number;
+        locked_by: string | null;
+        diagnostic_runs: number;
+        running_runs: number;
+      }>(`
+        SELECT jq.id, jq.status, jq.attempts, jq.locked_by,
+               (SELECT count(*)::int FROM job_runs jr
+                WHERE jr.job_queue_id = jq.id AND jr.status = 'failed'
+                  AND jr.payload ? 'invalidClaimFields') AS diagnostic_runs,
+               (SELECT count(*)::int FROM job_runs jr
+                WHERE jr.job_queue_id = jq.id AND jr.status = 'running') AS running_runs
+        FROM job_queue jq
+        WHERE jq.id = ANY($1::int[])
+        ORDER BY jq.id
+      `, [ids]);
+      expect(result.rows).toHaveLength(ids.length);
+      for (const row of result.rows) {
+        expect(row).toMatchObject({
+          status: "failed",
+          attempts: 1,
+          locked_by: null,
+          diagnostic_runs: 1,
+          running_runs: 0,
+        });
+      }
+    } finally {
+      await stopWorker(workerA);
+      await stopWorker(workerB);
+      await workerDb.query("DELETE FROM job_queue WHERE id = ANY($1::int[])", [ids]);
+    }
+  }, 60_000);
+
   it("terminalizes queued rows with invalid attempt counters before claiming", async () => {
     const malformed = await workerDb.query<{ id: number }>(`
       INSERT INTO job_queue (queue, payload, attempts, max_attempts)
