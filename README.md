@@ -104,6 +104,7 @@ Forge stores state in both PostgreSQL and `FORGE_STORAGE_ROOT`. Back up and rest
 | `REDIS_URL` | Shares login/signup limits and SSE fanout across replicas; SSE rejects Redis Cluster and requires `INFO cluster` permission |
 | `FORGE_DEPLOYMENT_ID` | Stable Redis namespace shared by replicas in one installation; use a unique value when installations share Redis (default `default`) |
 | `FORGE_METRICS_TOKEN` | Optional token for non-loopback Prometheus scraping at `/metrics`; loopback requests are allowed without a token |
+| `FORGE_WORKER_METRICS_PORT` / `FORGE_WORKER_METRICS_HOST` | Optional standalone-worker `/metrics` listener; unset or `0` disables it, and the host defaults to loopback |
 | `FORGE_LOGIN_IP_RATE_LIMIT` | Login request cap per verified client IP per minute (default `300`) |
 | `FORGE_WEBHOOK_EGRESS` | Controls outbound webhook destinations |
 

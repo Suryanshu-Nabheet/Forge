@@ -60,11 +60,15 @@ key; do not flush Redis or delete per-user lease keys:
 redis-cli -u "$REDIS_URL" DEL 'forge:<URI-encoded-deployment-id>:sse:lease-recovery'
 ```
 
-The `/metrics` endpoint reports process-local Redis/SSE counters with fixed
-metric names and labels. It is available over loopback without a token. Remote
-scraping is denied unless `FORGE_METRICS_TOKEN` is configured and sent in the
-`X-Forge-Metrics-Token` header; configure a high-entropy secret and keep the
-endpoint behind trusted network controls.
+The `/metrics` endpoint reports process-local Redis/SSE and worker counters with
+fixed metric names and labels. Worker labels use a fixed queue allowlist and
+validation stages; payloads and job, user, or repository identifiers are never
+included. The web endpoint is available over loopback without a token. A
+standalone worker exposes the same counters only when
+`FORGE_WORKER_METRICS_PORT` is configured, and binds to loopback by default.
+Remote scraping is denied unless `FORGE_METRICS_TOKEN` is configured and sent
+in the `X-Forge-Metrics-Token` header; configure a high-entropy secret and keep
+the endpoint behind trusted network controls.
 
 The custom Node server trusts `X-Forwarded-For` only when the direct socket peer
 matches `FORGE_TRUSTED_PROXY_CIDRS`, and then only accepts one valid IP address.

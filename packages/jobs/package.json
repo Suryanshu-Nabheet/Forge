@@ -5,6 +5,7 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./metrics": "./src/metrics.ts",
     "./provider-gate": "./src/provider-gate.ts",
     "./webhook-config": "./src/webhook-config.ts"
   },

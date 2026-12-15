@@ -2,6 +2,7 @@
 // for production deployments that split web and workers.
 
 import { startWorker, stopWorker } from "@forge/jobs";
+import { closeWorkerMetricsServer, startWorkerMetricsServer, workerMetricsServerOptions } from "./metrics-server";
 
 async function main() {
   console.log("[forge-worker] standalone worker starting");
@@ -14,11 +15,20 @@ async function main() {
     for (const f of problems.fatal) console.error(`[forge-worker] FATAL: ${f}`);
     process.exit(1);
   }
+  const metricsOptions = workerMetricsServerOptions(process.env);
+  const metricsServer = metricsOptions ? await startWorkerMetricsServer(metricsOptions) : null;
   await startWorker();
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log("[forge-worker] shutting down…");
-    await stopWorker();
-    process.exit(0);
+    try {
+      await stopWorker();
+    } finally {
+      await closeWorkerMetricsServer(metricsServer).catch((err) => console.error("[forge-worker] metrics shutdown error:", err));
+      process.exit(0);
+    }
   };
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);

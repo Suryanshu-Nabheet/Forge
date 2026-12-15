@@ -16,6 +16,7 @@ import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
 import { assertRedisStandalone } from "./redis-topology";
 import { parseSshPort } from "./ssh-config";
 import { createSseMetrics, isMetricsAuthorized, isSameOriginTelemetryRequest, parseRepositoryNavigationFallback } from "./sse-metrics";
+import { workerMetrics } from "@forge/jobs/metrics";
 
 const dev = process.env.NODE_ENV !== "production";
 const port = Number(process.env.FORGE_PORT ?? 3000);
@@ -157,7 +158,7 @@ async function main() {
           "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
           "Cache-Control": "no-store",
         });
-        res.end(sseMetrics.renderPrometheus());
+        res.end(`${sseMetrics.renderPrometheus()}${workerMetrics.renderPrometheus()}`);
         return;
       }
       if (req.method === "POST" && pathname === "/internal/metrics/repository-navigation-fallback") {

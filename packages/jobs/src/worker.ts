@@ -15,6 +15,7 @@ import { InvalidQueuedJobError, jobRunType, parseQueuedJob, type QueuedJob } fro
 import { createPublicActivitySignal } from "./activity-event";
 import { configureWebhookEgress } from "./webhook-config";
 import { createConcurrencyGate } from "./provider-gate";
+import { workerMetrics, type MalformedJobStage } from "./metrics";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -247,20 +248,28 @@ function positiveIntegerSetting(name: string, fallback: number, maximum = Number
 
 async function claimJobs(): Promise<ClaimedJob[]> {
   // Requeue expired leases and close the attempt row before claiming work again.
-  await db.execute(sql`
+  const expired = await db.execute(sql`
     WITH expired AS (
       UPDATE job_queue SET status = 'queued', locked_at = NULL, locked_by = NULL
       WHERE status = 'active' AND locked_at < now() - (${JOB_LEASE_MS} * interval '1 millisecond')
-      RETURNING id
+      RETURNING id, queue
+    ), failed_runs AS (
+      UPDATE job_runs SET status = 'failed', error = 'worker lease expired before completion', finished_at = now()
+      WHERE status = 'running' AND job_queue_id IN (SELECT id FROM expired)
+      RETURNING job_queue_id
     )
-    UPDATE job_runs SET status = 'failed', error = 'worker lease expired before completion', finished_at = now()
-    WHERE status = 'running' AND job_queue_id IN (SELECT id FROM expired)
+    SELECT expired.queue FROM expired CROSS JOIN (SELECT count(*) FROM failed_runs) AS completed
   `);
+  for (const row of expired.rows ?? []) {
+    const queue = asPayloadRecord(row)?.queue;
+    workerMetrics.expiredJobLease(typeof queue === "string" ? queue : "unknown");
+  }
   // Serialize claims across replicas so the semantic-index concurrency cap is
   // global, while non-index queues can use free slots when that cap is full.
   const budget = Math.min(CLAIM_LIMIT, Math.max(0, MAX_CONCURRENT_JOBS - inFlight));
   if (budget === 0) return [];
-  const rows = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
+    const malformedJobs: Array<{ queue: string; stage: MalformedJobStage }> = [];
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('forge:job-claim')::bigint)`);
     const malformedCounters = await tx.execute(sql`
       WITH malformed AS (
@@ -301,6 +310,7 @@ async function claimJobs(): Promise<ClaimedJob[]> {
         startedAt: new Date(),
         finishedAt: new Date(),
       });
+      malformedJobs.push({ queue: row.queue, stage: "attempt_counters" });
     }
     const claimed: ClaimedJob[] = [];
     for (let slot = 0; slot < budget; slot++) {
@@ -360,14 +370,18 @@ async function claimJobs(): Promise<ClaimedJob[]> {
             startedAt: now,
             finishedAt: now,
           });
+          malformedJobs.push({ queue, stage: "claim_row" });
         }
         continue;
       }
       claimed.push(parsed.job);
     }
-    return claimed;
+    return { claimed, malformedJobs };
   });
-  for (const job of rows) {
+  for (const malformed of result.malformedJobs) {
+    workerMetrics.malformedPersistedJob(malformed.queue, malformed.stage);
+  }
+  for (const job of result.claimed) {
     inFlight++;
     const completion = runJobWithLease(job)
       .catch((err) => {
@@ -379,7 +393,7 @@ async function claimJobs(): Promise<ClaimedJob[]> {
       });
     inFlightJobs.add(completion);
   }
-  return rows;
+  return result.claimed;
 }
 
 async function runJobWithLease(job: ClaimedJob): Promise<void> {
@@ -450,7 +464,10 @@ async function runJob(job: Job): Promise<void> {
 
   const startedAt = Date.now();
   try {
-    if (validationError) throw validationError;
+    if (validationError) {
+      workerMetrics.malformedPersistedJob(queue, "payload");
+      throw validationError;
+    }
     if (!queuedJob) throw new InvalidQueuedJobError("queue payload validation did not produce a job");
     const result = await dispatch(queuedJob, runId, id);
     if (result?.deferred === true) {

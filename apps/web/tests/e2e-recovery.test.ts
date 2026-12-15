@@ -10,6 +10,7 @@ import path from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adminDsn, testDbDsn } from "./helpers/db";
+import { freePort } from "./free-port";
 
 const exec = promisify(execFile);
 const suffix = String(process.pid);
@@ -260,7 +261,8 @@ describe("production recovery paths", () => {
     expect(liveLease.rows[0]?.attempts).toBe(1);
     expect(Number(liveLease.rows[0]?.age_ms)).toBeLessThan(leaseMs);
 
-    const replacement = startWorker(leaseMs);
+    const metricsPort = await freePort();
+    const replacement = startWorker(leaseMs, { FORGE_WORKER_METRICS_PORT: String(metricsPort) });
     await waitForOutput(replacement, "[worker:");
     await delay(leaseMs);
     const stillSingleOwner = await workerDb.query<{ locked_by: string | null; attempts: number }>(
@@ -291,6 +293,14 @@ describe("production recovery paths", () => {
     `, [crashJobId]);
     expect(recovered.rows[0]).toMatchObject({ status: "failed", attempts: 2, locked_by: null, running_runs: 0 });
     expect(recovered.rows[0]?.runs).toBeGreaterThanOrEqual(1);
+    const leaseMetrics = await waitFor(
+      async () => fetch(`http://127.0.0.1:${metricsPort}/metrics`).then((response) => response.text()).catch(() => ""),
+      (body) => body.includes('forge_worker_expired_job_leases_total{queue="qa_answer"} 1'),
+      "worker lease expiration metric",
+      10_000,
+    );
+    expect(leaseMetrics).not.toContain(crashMarker);
+    expect(leaseMetrics).not.toMatch(/\{[^}]*\b(?:job_id|repo_id|payload|user_id)=/i);
     await stopWorker(replacement);
 
     const multiQueue = "qa_answer";
@@ -364,7 +374,8 @@ describe("production recovery paths", () => {
       INSERT INTO job_queue (queue, payload, max_attempts)
       VALUES ('unrecognized_queue', '{}', 5) RETURNING id
     `);
-    const worker = startWorker(3_000);
+    const metricsPort = await freePort();
+    const worker = startWorker(3_000, { FORGE_WORKER_METRICS_PORT: String(metricsPort) });
     try {
       const ids = [invalidQueue.rows[0]!.id, unknownQueue.rows[0]!.id];
       await waitFor(async () => {
@@ -396,6 +407,16 @@ describe("production recovery paths", () => {
       ]);
       expect(runs.rows[0]?.error).toContain("repoId must be a positive integer");
       expect(runs.rows[1]?.error).toContain("unknown job queue");
+      const malformedMetrics = await waitFor(
+        async () => fetch(`http://127.0.0.1:${metricsPort}/metrics`).then((response) => response.text()).catch(() => ""),
+        (body) => body.includes('forge_worker_malformed_persisted_jobs_total{queue="intent_plan",stage="payload"} 1')
+          && body.includes('forge_worker_malformed_persisted_jobs_total{queue="unknown",stage="payload"} 1'),
+        "worker malformed payload metrics",
+        10_000,
+      );
+      expect(malformedMetrics).not.toContain("not-an-id");
+      expect(malformedMetrics).not.toContain("unrecognized_queue");
+      expect(malformedMetrics).not.toMatch(/\{[^}]*\b(?:job_id|repo_id|payload|user_id)=/i);
     } finally {
       await stopWorker(worker);
     }
@@ -411,7 +432,8 @@ describe("production recovery paths", () => {
       VALUES ('intent_plan', $1, 2147483647, 2147483647) RETURNING id
     `, [{ repoId: 1, intentId: 1 }]);
     const ids = [malformed.rows[0]!.id, overflow.rows[0]!.id];
-    const worker = startWorker(3_000);
+    const metricsPort = await freePort();
+    const worker = startWorker(3_000, { FORGE_WORKER_METRICS_PORT: String(metricsPort) });
 
     try {
       await waitFor(async () => {
@@ -438,6 +460,13 @@ describe("production recovery paths", () => {
         { job_queue_id: ids[0], status: "failed", type: "intent_plan", payload: { invalidClaimFields: ["attempts", "maxAttempts"] } },
         { job_queue_id: ids[1], status: "failed", type: "intent_plan", payload: { invalidClaimFields: ["attempts"] } },
       ]);
+      const counterMetrics = await waitFor(
+        async () => fetch(`http://127.0.0.1:${metricsPort}/metrics`).then((response) => response.text()).catch(() => ""),
+        (body) => body.includes('forge_worker_malformed_persisted_jobs_total{queue="intent_plan",stage="attempt_counters"} 2'),
+        "malformed attempt-counter metrics",
+        10_000,
+      );
+      expect(counterMetrics).not.toContain("2147483647");
     } finally {
       await stopWorker(worker);
       await workerDb.query("DELETE FROM job_queue WHERE id = ANY($1::int[])", [ids]);

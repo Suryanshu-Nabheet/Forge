@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+export { isMetricsAuthorized } from "@forge/jobs/metrics";
 
 export type RedisInitializationOutcome = "success" | "failure";
 export type RepositoryNavigationFallbackReason = "route_not_committed" | "content_not_rendered";
@@ -92,16 +92,3 @@ export function isSameOriginTelemetryRequest(input: {
     return false;
   }
 }
-
-export function isLoopbackAddress(address: string | undefined): boolean {
-  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
-}
-
-export function isMetricsAuthorized(address: string | undefined, presentedToken: string | undefined, configuredToken: string | undefined): boolean {
-  if (isLoopbackAddress(address)) return true;
-  if (!configuredToken || !presentedToken) return false;
-  const expected = Buffer.from(configuredToken);
-  const actual = Buffer.from(presentedToken);
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
-}
-
