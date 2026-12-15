@@ -761,6 +761,7 @@ describe("org member management", () => {
           FORGE_NEXT_DIST_DIR: replicaDist,
           FORGE_PORT: String(replicaPort),
           FORGE_SSH_PORT: "0",
+          FORGE_DEPLOYMENT_ID: SSE_TEST_DEPLOYMENT_ID,
           FORGE_HOOK_TOKEN: "test-hook-token-123",
           REDIS_URL: process.env.FORGE_TEST_REDIS_URL!,
           ANTHROPIC_API_KEY: "",

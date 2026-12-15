@@ -200,7 +200,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Extend only the rebase, plan/scaffold, README/blame, and intent-to-PR lifecycle integration cases to five minutes after full-suite timeouts at 120 seconds; isolated enterprise coverage passed 36/36 and auth/issue lifecycle coverage passed 15/15.
 - [ ] Exercise SSE recovery when Redis is temporarily unreachable during an active recovery guard; verify the guard TTL and server retry path cannot admit early.
 - [ ] Validate deployment epoch initialization when two replicas start concurrently against a fresh database and Redis; assert one durable epoch and no unnecessary recovery quarantine.
-- [ ] Add Redis Cluster compatibility coverage or explicitly reject/document clustered Redis URLs for the multi-key SSE lease scripts.
+- [x] Reject Redis Cluster for multi-key SSE lease scripts and document the standalone Redis requirement; topology parser tests passed (3/3), cross-replica SSE quota integration passed, `pnpm check` passed with Redis enabled, and root `pnpm test` passed (407 tests, 1 skipped).
 - [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.
 - [ ] Add operational guidance for clearing an SSE recovery guard after verifying all old streams have drained, including the effect of manual Redis key edits.
 - [x] Stress bounded cleanup with more malformed job rows than one claim batch while healthy work is queued; a focused test and the full recovery suite passed (25 passed, 1 skipped), verifying all 12 malformed rows reach terminal diagnostics while valid queued work is handled.

@@ -13,6 +13,7 @@ import { createSseFanout, getSseRedisChannels } from "./sse-fanout";
 import { registerSseAuthorizationInvalidation } from "./sse-auth-invalidation";
 import { createSseQuotaCommands, initializeSseQuotaEpoch, SSE_CONNECTIONS_PER_USER, SSE_QUOTA_LEASE_MS, SSE_QUOTA_RENEW_MS } from "./sse-quota";
 import { createSseAuthSingleFlight } from "./sse-auth-singleflight";
+import { assertRedisStandalone } from "./redis-topology";
 import { parseSshPort } from "./ssh-config";
 import { createSseMetrics, isMetricsAuthorized, isSameOriginTelemetryRequest, parseRepositoryNavigationFallback } from "./sse-metrics";
 
@@ -21,6 +22,7 @@ const port = Number(process.env.FORGE_PORT ?? 3000);
 const HTTP_SHUTDOWN_DEADLINE_MS = 20_000;
 const SSE_REDIS_CHANNELS = getSseRedisChannels(process.env.FORGE_DEPLOYMENT_ID);
 const sseMetrics = createSseMetrics();
+let redisTopologyFailureLogged = false;
 
 // post-receive hooks must call back to THIS server (tests run on other ports).
 process.env.FORGE_POST_RECEIVE_URL ??= `http://127.0.0.1:${port}/internal/hooks/post-receive`;
@@ -348,6 +350,17 @@ const sseFanout = createSseFanout({
       });
       pub.on("error", (err) => console.error("[sse] redis publisher error:", err.message));
       await pub.connect();
+      const redisTopology = await pub.info("cluster");
+      try {
+        assertRedisStandalone(redisTopology);
+      } catch (error) {
+        if (!redisTopologyFailureLogged) {
+          const detail = error instanceof Error ? error.message : String(error);
+          console.error(`[sse] Redis topology rejected: ${detail}`);
+          redisTopologyFailureLogged = true;
+        }
+        throw error;
+      }
       // Subscriber: a dedicated connection (Redis requires one per mode).
       sub = pub.duplicate();
       sub.on("error", (err) => console.error("[sse] redis subscriber error:", err.message));

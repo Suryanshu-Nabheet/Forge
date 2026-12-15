@@ -101,7 +101,7 @@ Forge stores state in both PostgreSQL and `FORGE_STORAGE_ROOT`. Back up and rest
 | `FORGE_JOB_CONCURRENCY` | Per-process in-flight job cap (default 8, range 1–100) |
 | `FORGE_SEMANTIC_INDEX_CONCURRENCY` | Global indexing-job cap across workers (default 2, range 1–100) |
 | `FORGE_AI_PROVIDER_CONCURRENCY` | Per-process cap for concurrent AI provider calls (default 4, range 1–100) |
-| `REDIS_URL` | Shares login and signup rate limits and live-log event fanout across replicas |
+| `REDIS_URL` | Shares login/signup limits and SSE fanout across replicas; SSE rejects Redis Cluster and requires `INFO cluster` permission |
 | `FORGE_DEPLOYMENT_ID` | Stable Redis namespace shared by replicas in one installation; use a unique value when installations share Redis (default `default`) |
 | `FORGE_METRICS_TOKEN` | Optional token for non-loopback Prometheus scraping at `/metrics`; loopback requests are allowed without a token |
 | `FORGE_LOGIN_IP_RATE_LIMIT` | Login request cap per verified client IP per minute (default `300`) |
