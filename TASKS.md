@@ -54,6 +54,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Key issue sidebar state by repository and issue identity; verify each issue renders its own title, description, and labels after navigation.
 - [x] Add previous/next issue navigation and reset unsaved client state on same-segment issue transitions; verify both directions in Chromium.
 - [ ] Isolate the remaining browser product flows from their shared main fixture; registration and pull-request review now provision independently and pass as focused runs, and the full browser suite passes 17/17. Issue pagination, branch, and repository search flows still reuse the main fixture and need independent setup.
+- [ ] Verify keyboard focus and the selected destination remain correct when file-finder navigation is interrupted by a rapid second selection or component unmount.
+- [ ] Verify an expired session during a pending repository mutation produces an accessible sign-in recovery path without silently applying stale optimistic state.
 - [x] Stabilize browser back navigation from a commit detail through parent commits to the commit list; the full 17-scenario Chromium suite passed the detail → parent → list Back/Forward regression flow.
 - [x] Preserve Back navigation when a repository tree route commits its URL but fails to render; use a replacing document recovery for the stale same-URL entry and verify one fallback plus Back to the prior branch (focused registration-plus-PR Chromium run passed 2/2).
 - [x] Verify command-palette and file-finder keyboard navigation at 320px and 200% zoom; the browser flow passed dialog-bound checks, keyboard result selection, focus restoration, and file-finder recovery at 320px and 640 CSS pixels (the typical content width at 200% zoom). The existing command-palette 320px flow also remains covered.
@@ -107,6 +109,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 
+- [ ] Crash the post-receive reconciliation between Git ref update and database sync, then verify the scheduled repair restores commit, branch, and pull-request metadata without duplicate jobs.
+- [ ] Race pull-request merge against a branch-protection update and verify the merge transaction honors the latest protection state.
+
 - [x] Make branch deletion compare-and-swap against the branch tip shown to the user.
 - [x] Reconcile branch and pull request metadata safely when push callbacks arrive late or out of order.
 - [x] Make concurrent PR merge attempts return a stable, actionable result.
@@ -144,6 +149,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## AI Review, Semantic Search & Previews (`packages/ai`, `packages/sandbox`)
 
+- [ ] Cancel semantic-index generation during a provider batch and verify the provider gate releases its slot and staged vectors are cleaned before retry.
+- [ ] Feed truncated and structurally invalid AI plan responses through the plan route and verify they leave the issue actionable with a bounded, user-safe error.
+
 - [x] Validate AI-selected scaffold paths against repository symlinks before writing; cover traversal and symlink cases.
 - [x] Show actionable retry guidance when semantic indexing fails or is stale.
 - [x] Verify provider changes cannot mix incompatible embedding dimensions or model versions.
@@ -168,6 +176,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Bound provider-bound indexing, review, Q&A, and plan calls with a FIFO per-worker gate (`FORGE_AI_PROVIDER_CONCURRENCY`, default 4, range 1–100); test concurrency, FIFO admission, failure release, and invalid startup settings. `pnpm check`: 359 app tests passed, 3 skipped, and 24 recovery tests passed; root `pnpm typecheck` passed; root `pnpm test`: 383 passed, 3 skipped.
 
 ## Reliability, Performance & Test Coverage
+
+- [ ] Restart Redis while a signup rate-limit bucket is active and verify the documented limiter behavior does not accidentally reset the installation-wide abuse boundary.
+- [ ] Verify a server cannot admit SSE streams after its quota epoch is durable in Postgres but Redis initialization fails partway through recovery; retry startup without creating a second epoch.
 
 - [x] Keep architecture and operations docs aligned with migrations, checks, and actual runtime behavior.
 - [x] Keep global PR activity SSE ticks free of cross-repository identifiers; verify the payload stays contentless.
@@ -198,7 +209,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Isolate Redis-backed SSE integration runs with a unique deployment ID shared across replicas so durable epochs from prior test databases cannot quarantine a fresh test run (focused SSE quota e2e: 1 passed).
 - [x] Recheck the previously observed Next development-server vendor-chunk and manifest disappearance; it was not reproduced in four consecutive full root test runs (407, 408, 408, and 408 passed with one skipped each) or the latest full `pnpm check` run (383 app tests, 25 recovery tests, 1 skipped).
 - [x] Extend only the rebase, plan/scaffold, README/blame, and intent-to-PR lifecycle integration cases to five minutes after full-suite timeouts at 120 seconds; isolated enterprise coverage passed 36/36 and auth/issue lifecycle coverage passed 15/15.
-- [ ] Exercise SSE recovery when Redis is temporarily unreachable during an active recovery guard; verify the guard TTL and server retry path cannot admit early.
+- [x] Exercise SSE recovery through the fanout boundary while Redis is temporarily unreachable during an active recovery guard; real Redis preserves the guard TTL across simulated command loss, unavailable reservations remain fail-closed after service returns, and admission resumes only after expiry (`pnpm check`: 385 app tests, 25 recovery tests with 1 skipped; root typecheck passed; `pnpm test`: 410 passed, 1 skipped).
 - [x] Validate deployment epoch initialization when two replicas start concurrently in a fresh deployment namespace; a PostgreSQL/Redis integration test confirms both starts share one durable epoch, the Redis marker matches, and no recovery quarantine is created (`pnpm check`: 383 app tests and 25 recovery tests passed, 1 skipped; root `pnpm test`: 408 passed, 1 skipped).
 - [x] Reject Redis Cluster for multi-key SSE lease scripts and document the standalone Redis requirement; topology parser tests passed (3/3), cross-replica SSE quota integration passed, `pnpm check` passed with Redis enabled, and root `pnpm test` passed (407 tests, 1 skipped).
 - [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.

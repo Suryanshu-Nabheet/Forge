@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import Redis from "ioredis";
 import { describe, expect, it, vi } from "vitest";
 import { createSseQuotaCommands, initializeSseQuotaEpoch, SSE_QUOTA_LEASE_MS, sseQuotaDeploymentKeys } from "../src/server/sse-quota";
+import { createSseFanout, type SseFanoutPublisher } from "../src/server/sse-fanout";
 import { testDbDsn } from "./helpers/db";
 
 const configuredRedisUrl = process.env.FORGE_TEST_REDIS_URL;
@@ -96,6 +97,55 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       expect(await quota.reserve(73, "replacement-stream", 1, 5_000)).toBe(true);
       await quota.release(73, "replacement-stream");
     } finally {
+      await client.flushdb().catch(() => {});
+      client.disconnect();
+    }
+  }, 10_000);
+
+  it("keeps admissions closed through a temporary Redis outage while the recovery guard is active", async () => {
+    const redisUrl = new URL(configuredRedisUrl!);
+    redisUrl.pathname = "/10";
+    const client = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const deploymentId = `quota-recovery-outage-${randomInt(1_000_000_000)}`;
+    const epoch = `epoch-${randomInt(1_000_000_000)}`;
+    const recoveryGraceMs = 700;
+    let redisAvailable = true;
+    const quota = createSseQuotaCommands({
+      eval: (script, numberOfKeys, ...args) => {
+        if (!redisAvailable) return Promise.reject(new Error("Redis temporarily unavailable"));
+        return client.eval(script, numberOfKeys, ...args);
+      },
+    }, deploymentId, epoch, () => {}, recoveryGraceMs);
+    const fanout = createSseFanout({
+      origin: 107,
+      enabled: true,
+      initialize: async (): Promise<SseFanoutPublisher> => ({
+        publish: async () => 0,
+        reserveUserConnection: (userId, leaseId, maximum, leaseMs) => quota.reserve(userId, leaseId, maximum, leaseMs),
+      }),
+      deliverLocal: () => {},
+    });
+
+    try {
+      await client.connect();
+      const keys = sseQuotaDeploymentKeys(deploymentId);
+      await client.set(keys.epoch, epoch);
+      await fanout.start();
+
+      await client.flushdb();
+      await expect(fanout.reserveUserConnection(75, "during-recovery", 1, 5_000)).resolves.toBe("unavailable");
+
+      redisAvailable = false;
+      await expect(fanout.reserveUserConnection(75, "during-outage", 1, 5_000)).resolves.toBe("unavailable");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      redisAvailable = true;
+
+      await expect(fanout.reserveUserConnection(75, "after-outage", 1, 5_000)).resolves.toBe("unavailable");
+      await new Promise((resolve) => setTimeout(resolve, recoveryGraceMs));
+      await expect(fanout.reserveUserConnection(75, "after-recovery", 1, 5_000)).resolves.toBe(true);
+      await fanout.releaseUserConnection(75, "after-recovery");
+    } finally {
+      await fanout.close();
       await client.flushdb().catch(() => {});
       client.disconnect();
     }
