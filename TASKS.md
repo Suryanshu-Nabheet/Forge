@@ -204,7 +204,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.
 - [x] Document the SSE recovery guard's 60-second drain window, deployment-scoped inspection keys, and risks of manual deletion; `pnpm check` passed (383 app tests, 25 recovery tests, 1 skipped) and root `pnpm test` passed (408 passed, 1 skipped).
 - [x] Stress bounded cleanup with more malformed job rows than one claim batch while healthy work is queued; a focused test and the full recovery suite passed (25 passed, 1 skipped), verifying all 12 malformed rows reach terminal diagnostics while valid queued work is handled.
-- [ ] Validate every job payload at enqueue time as well as claim time, and cover all queue producers with contract tests.
+- [x] Validate every job payload at enqueue time as well as claim time; shared enqueue, branch deletion recovery, and semantic index rebuild producers all parse through the queue schema before writing. Contract tests cover all six payload schemas and reject malformed enqueue data before database access; `pnpm check` passed (lint, typecheck, build, audit, 60 app test files / 384 tests, and 25 recovery tests with 1 skipped).
 - [ ] Add low-cardinality worker metrics for malformed persisted jobs and lease expirations without exposing queue payloads or identifiers.
 - [ ] Race two worker processes against malformed claim rows and assert one terminal diagnostic run per row.
 - [ ] Verify migrations and worker behavior when persisted queue counters approach the PostgreSQL int32 boundary during upgrade and recovery.

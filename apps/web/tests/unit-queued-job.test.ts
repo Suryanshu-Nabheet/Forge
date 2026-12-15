@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InvalidQueuedJobError,
   JOB_QUEUE_NAMES,
+  enqueue,
   jobRunType,
   parseQueuedJob,
 } from "@forge/jobs";
@@ -73,5 +74,17 @@ describe("persisted job queue validation", () => {
   it("maps unknown queue names to a safe observable run type", () => {
     expect(jobRunType("branch_delete_reconcile")).toBe("branch_delete_reconcile");
     expect(jobRunType("unrecognized")).toBe("unknown");
+  });
+
+  it("rejects malformed jobs before enqueue writes to the database", async () => {
+    const insert = vi.fn();
+    const database = { insert } as never;
+
+    await expect(enqueue("semantic_index", {
+      repoId: 1,
+      branch: "main",
+      commitSha: "bad-sha",
+    } as never, database)).rejects.toThrow(InvalidQueuedJobError);
+    expect(insert).not.toHaveBeenCalled();
   });
 });

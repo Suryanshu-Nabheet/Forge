@@ -7,6 +7,8 @@ import { organizations, repositories, branches, commits, pullRequests, intents, 
 import { embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
 import { repoGitDir, revParse, revListCommits, commitParents, commitStats, listBranchRefs } from "@forge/git";
 import { dispatchWebhookEvent } from "./webhooks";
+import { parseQueuedJob, type JobQueueName } from "./queued-job";
+import type { JobPayload } from "@forge/shared";
 
 interface PostReceiveBody {
   org: string;
@@ -342,8 +344,9 @@ async function syncBranch(
   return openedPullRequest;
 }
 
-export async function enqueue(queue: string, payload: Record<string, unknown>, database: DbSession = db): Promise<number> {
-  const [job] = await database.insert(jobQueue).values({ queue, payload }).returning({ id: jobQueue.id });
+export async function enqueue<K extends JobQueueName>(queue: K, payload: JobPayload<K>, database: DbSession = db): Promise<number> {
+  const validated = parseQueuedJob(queue, payload);
+  const [job] = await database.insert(jobQueue).values({ queue: validated.queue, payload: validated.payload }).returning({ id: jobQueue.id });
   if (!job) throw new Error("enqueue failed");
   return job.id;
 }

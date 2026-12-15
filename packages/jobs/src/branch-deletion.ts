@@ -3,6 +3,7 @@ import { db, withAdvisoryLock, type DbSession } from "@forge/db";
 import { activities, auditLog, branches, jobQueue, organizations, repositories } from "@forge/db";
 import { listBranchRefs, repoGitDir } from "@forge/git";
 import type { JobPayload } from "@forge/shared";
+import { parseQueuedJob } from "./queued-job";
 
 export type BranchDeletionRecovery = JobPayload<"branch_delete_reconcile">;
 
@@ -14,9 +15,10 @@ export async function scheduleBranchDeletionRecovery(
   database: DbSession,
   payload: BranchDeletionRecovery,
 ): Promise<void> {
+  const validated = parseQueuedJob(RECOVERY_QUEUE, payload);
   await database.insert(jobQueue).values({
-    queue: RECOVERY_QUEUE,
-    payload: { ...payload },
+    queue: validated.queue,
+    payload: validated.payload,
     maxAttempts: MAX_RECOVERY_ATTEMPTS,
     runAt: new Date(Date.now() + 5_000),
   });

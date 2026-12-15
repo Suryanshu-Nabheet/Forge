@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db, branches, embeddingIndexes, jobQueue } from "@forge/db";
+import { parseQueuedJob } from "@forge/jobs";
 import { embeddingProviderKey, embeddingProviderModel } from "@forge/ai";
 import { repoGitDir, revParse } from "@forge/git";
 import { canWriteRepo, findVisibleRepo, requireWritableRepo } from "@/server/authz";
@@ -107,9 +108,10 @@ export async function POST(req: Request, { params }: RouteParams) {
       set: { commitSha, updatedAt: new Date() },
     });
 
+    const queued = parseQueuedJob("semantic_index", { repoId: gate.repo.repoId, branch, commitSha });
     const [job] = await tx.insert(jobQueue).values({
-      queue: "semantic_index",
-      payload: { repoId: gate.repo.repoId, branch, commitSha },
+      queue: queued.queue,
+      payload: queued.payload,
     }).returning({ id: jobQueue.id });
     if (!job) throw new Error("index rebuild could not be queued");
 
