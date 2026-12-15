@@ -51,13 +51,21 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
   useEffect(() => {
     if (previousRoute.current === routeKey) return;
     previousRoute.current = routeKey;
+    const focusKey = fileFinderFocusKey(org, repo);
+    let shouldRestoreFocus = openRoute.current !== null;
     try {
-      sessionStorage.removeItem(fileFinderFocusKey(org, repo));
+      const pendingDestination = sessionStorage.getItem(focusKey);
+      const currentDestination = `${window.location.pathname}${window.location.search}`;
+      shouldRestoreFocus ||= pendingDestination === currentDestination;
+      if (pendingDestination && new URL(pendingDestination, window.location.origin).pathname !== window.location.pathname) {
+        sessionStorage.removeItem(focusKey);
+      }
     } catch {
       // Focus restoration is best effort when storage is unavailable.
     }
-    if (openRoute.current === null) return;
+    if (!shouldRestoreFocus) return;
     openRoute.current = null;
+    if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
     routeCloseTimer.current = window.setTimeout(() => {
       routeCloseTimer.current = null;
       setOpen(false);
@@ -65,7 +73,16 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
       setEntries([]);
       setState("idle");
       setActiveIndex(0);
-      triggerRef.current?.focus();
+      try {
+        const pendingDestination = sessionStorage.getItem(focusKey);
+        const currentDestination = `${window.location.pathname}${window.location.search}`;
+        if (pendingDestination && pendingDestination !== currentDestination) return;
+        if (pendingDestination) return;
+        if (!focusFinderTrigger(triggerRef.current)) return;
+      } catch {
+        // Focus restoration is best effort when storage is unavailable.
+        focusFinderTrigger(triggerRef.current);
+      }
     }, 0);
   }, [org, repo, routeKey]);
 
@@ -78,21 +95,32 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
     return () => window.clearTimeout(timer);
   }, [branch, org, path, repo]);
 
-  useEffect(() => {
-    try {
-      const key = fileFinderFocusKey(org, repo);
-      if (sessionStorage.getItem(key) !== "pending") return;
-      sessionStorage.removeItem(key);
-      const timer = window.setTimeout(() => triggerRef.current?.focus(), 0);
-      return () => window.clearTimeout(timer);
-    } catch {
-      return;
-    }
-  }, [org, repo]);
-
   useEffect(() => () => {
     if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
   }, []);
+
+  useEffect(() => {
+    const key = fileFinderFocusKey(org, repo);
+    const clearOnPageHide = () => {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        // Focus restoration is best effort when storage is unavailable.
+      }
+    };
+    window.addEventListener("pagehide", clearOnPageHide);
+    return () => {
+      window.removeEventListener("pagehide", clearOnPageHide);
+      try {
+        const destination = sessionStorage.getItem(key);
+        if (destination && new URL(destination, window.location.origin).pathname !== window.location.pathname) {
+          sessionStorage.removeItem(key);
+        }
+      } catch {
+        // Focus restoration is best effort when storage is unavailable.
+      }
+    };
+  }, [org, repo]);
 
   const openFinder = () => {
     if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
@@ -105,7 +133,7 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
     if (!entries.some((entry) => entry.path === path)) return;
     const destination = `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`;
     try {
-      sessionStorage.setItem(fileFinderFocusKey(org, repo), "pending");
+      sessionStorage.setItem(fileFinderFocusKey(org, repo), destination);
     } catch {
       // Route navigation still works when session storage is unavailable.
     }
@@ -274,6 +302,15 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
 
 function fileFinderFocusKey(org: string, repo: string): string {
   return `forge:file-finder-focus:${org}/${repo}`;
+}
+
+function focusFinderTrigger(trigger: HTMLButtonElement | null): boolean {
+  const candidates = [trigger, ...document.querySelectorAll<HTMLButtonElement>(".code-file-search-trigger")];
+  const currentTrigger = candidates.find((candidate) => candidate?.isConnected
+    && candidate.getClientRects().length > 0 && !candidate.closest("[hidden]"));
+  if (!currentTrigger) return false;
+  currentTrigger?.focus();
+  return document.activeElement === currentTrigger;
 }
 
 function iconForPath(path: string) {

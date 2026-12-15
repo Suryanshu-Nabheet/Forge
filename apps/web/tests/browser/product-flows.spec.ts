@@ -395,6 +395,100 @@ test.describe("Forge browser product flows", () => {
       await expect(page.getByRole("navigation", { name: "File path" })).toContainText("src");
     });
 
+    await page.goto(repositoryPath);
+    let releaseFirstFinderRoute: () => void = () => {};
+    const firstFinderRouteHeld = new Promise<void>((resolve) => { releaseFirstFinderRoute = resolve; });
+    let firstFinderRouteRequested = false;
+    let resolveFirstFinderRoute: () => void = () => {};
+    const firstFinderRequest = new Promise<void>((resolve) => { resolveFirstFinderRoute = resolve; });
+    let secondFinderRouteRequested = false;
+    let resolveSecondFinderRoute: () => void = () => {};
+    const secondFinderRequest = new Promise<void>((resolve) => { resolveSecondFinderRoute = resolve; });
+    const rapidFinderRoute = `**${repositoryPath}?*`;
+    await page.route(rapidFinderRoute, async (route) => {
+      const url = new URL(route.request().url());
+      if (!url.searchParams.has("_rsc")) {
+        await route.continue();
+        return;
+      }
+      const selectedPath = url.searchParams.get("path");
+      if (selectedPath === "src" && !firstFinderRouteRequested) {
+        firstFinderRouteRequested = true;
+        resolveFirstFinderRoute();
+        await firstFinderRouteHeld;
+        await route.continue().catch(() => undefined);
+      } else if (selectedPath === "search-target.txt") {
+        secondFinderRouteRequested = true;
+        resolveSecondFinderRoute();
+        await route.continue();
+      } else {
+        await route.continue();
+      }
+    });
+    try {
+      await page.getByRole("button", { name: "Find file" }).click();
+      const rapidSearch = page.getByRole("combobox", { name: "Search repository files" });
+      await rapidSearch.fill("s");
+      const rapidFolder = page.getByRole("option", { name: "Folder src" });
+      await expect(rapidFolder).toBeVisible();
+      await rapidFolder.dispatchEvent("click");
+      await firstFinderRequest;
+      await rapidSearch.fill("search-target");
+      const rapidFile = page.getByRole("option", { name: "File search-target.txt" });
+      await expect(rapidFile).toBeVisible();
+      await rapidFile.click();
+      await secondFinderRequest;
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}\\?ref=main&path=search-target.txt$`));
+      await expect(page.getByText("A stable browser test result for semantic search.")).toBeVisible();
+      releaseFirstFinderRoute();
+      await expect(page.getByRole("button", { name: "Find file" })).toBeFocused();
+      expect(firstFinderRouteRequested).toBe(true);
+      expect(secondFinderRouteRequested).toBe(true);
+    } finally {
+      releaseFirstFinderRoute();
+      await page.unroute(rapidFinderRoute);
+    }
+
+    await page.goto(repositoryPath);
+    let releaseUnmountedFinderRoute: () => void = () => {};
+    const unmountedFinderRouteHeld = new Promise<void>((resolve) => { releaseUnmountedFinderRoute = resolve; });
+    let unmountedFinderRouteRequested = false;
+    let resolveUnmountedFinderRoute: () => void = () => {};
+    const unmountedFinderRequest = new Promise<void>((resolve) => { resolveUnmountedFinderRoute = resolve; });
+    const unmountedFinderRoute = `**${repositoryPath}?*`;
+    await page.route(unmountedFinderRoute, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.has("_rsc") && url.searchParams.get("path") === "README.md") {
+        unmountedFinderRouteRequested = true;
+        resolveUnmountedFinderRoute();
+        await unmountedFinderRouteHeld;
+        await route.continue().catch(() => undefined);
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await page.getByRole("button", { name: "Find file" }).click();
+      const unmountSearch = page.getByRole("combobox", { name: "Search repository files" });
+      await unmountSearch.fill("README");
+      const unmountFile = page.getByRole("option", { name: "File README.md" });
+      await expect(unmountFile).toBeVisible();
+      await unmountFile.dispatchEvent("click");
+      await unmountedFinderRequest;
+      await page.goto("/");
+      expect(await page.evaluate(({ orgSlug, repoName }) => sessionStorage.getItem(`forge:file-finder-focus:${orgSlug}/${repoName}`), {
+        orgSlug: org,
+        repoName: repo,
+      })).toBeNull();
+      releaseUnmountedFinderRoute();
+      await page.goto(repositoryPath);
+      await expect(page.getByRole("button", { name: "Find file" })).not.toBeFocused();
+      expect(unmountedFinderRouteRequested).toBe(true);
+    } finally {
+      releaseUnmountedFinderRoute();
+      await page.unroute(unmountedFinderRoute);
+    }
+
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.evaluate(({ orgSlug, repoName }) => {
       window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org: orgSlug, repo: repoName } }));

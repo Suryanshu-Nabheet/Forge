@@ -135,6 +135,7 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       const branch = current.searchParams.get("ref") ?? defaultBranch;
       const path = current.searchParams.get("path") ?? "";
       if (renderedContentRef.current === `${branch}\0${path}`) {
+        restoreFileFinderFocus(org, repo, current.pathname + current.search);
         if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
         routeRecoveryRef.current = null;
         routeRecoveryTargetRef.current = null;
@@ -200,4 +201,33 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       <span className="repo-navigation-progress-bar" aria-hidden="true" />
     </div>
   );
+}
+
+function restoreFileFinderFocus(org: string, repo: string, destination: string): void {
+  try {
+    const key = `forge:file-finder-focus:${org}/${repo}`;
+    if (sessionStorage.getItem(key) !== destination) return;
+    let attempts = 0;
+    const restore = () => {
+      if (sessionStorage.getItem(key) !== destination
+        || `${window.location.pathname}${window.location.search}` !== destination) return;
+      const trigger = [...document.querySelectorAll<HTMLButtonElement>(".code-file-search-trigger")]
+        .find((button) => button.getClientRects().length > 0 && !button.closest("[hidden]"));
+      if (!trigger) {
+        if (attempts++ < 8) window.setTimeout(restore, 50);
+        return;
+      }
+      const active = document.activeElement;
+      if (active === document.body || active === document.documentElement
+        || !(active instanceof HTMLElement) || !active.isConnected) trigger.focus();
+      if (document.activeElement === trigger || (active !== document.body && active !== document.documentElement)) {
+        sessionStorage.removeItem(key);
+        return;
+      }
+      if (attempts++ < 8) window.setTimeout(restore, 50);
+    };
+    window.setTimeout(restore, 50);
+  } catch {
+    // Focus restoration is best effort when storage is unavailable.
+  }
 }
