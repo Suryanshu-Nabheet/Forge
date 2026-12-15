@@ -270,7 +270,15 @@ function HunkBlock({ hunk, fileComments, org, repo, number, filePath }: {
               <span className={l.type === "add" ? "text-[var(--green)]" : l.type === "remove" ? "text-[var(--red)]" : ""}>{marker} </span>
               {l.content}
               {l.newLine !== null && (
-                <DiffCommentBox org={org} repo={repo} number={number} path={filePath} line={l.newLine} side="new" />
+                <DiffCommentBox
+                  org={org}
+                  repo={repo}
+                  number={number}
+                  path={filePath}
+                  line={l.newLine}
+                  side="new"
+                  existingCommentIds={lineComments.map((comment) => comment.id)}
+                />
               )}
               {lineComments.map((c) => (
                 <div key={c.id} className={`my-1.5 p-2.5 rounded text-[12px] mono border ${

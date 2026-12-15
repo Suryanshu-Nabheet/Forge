@@ -1950,7 +1950,7 @@ test.describe("Forge browser product flows", () => {
 
   test("opens a pull request, approves it as a reviewer, and merges it", async ({ page, browser }) => {
     test.setTimeout(300_000);
-    await signIn(page, owner);
+    await ensurePullRequestFixture(page);
     await pushFeatureBranch();
 
     await page.goto(`/${org}/${repo}/commits`);
@@ -3955,6 +3955,44 @@ async function seedDefaultBranch(): Promise<void> {
   await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:main"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
 }
 
+async function ensurePullRequestFixture(page: Page): Promise<void> {
+  const database = new pg.Client({ connectionString: browserDatabaseUrl() });
+  let accountExists = false;
+  let repositoryExists = false;
+  try {
+    await database.connect();
+    accountExists = (await database.query("SELECT 1 FROM users WHERE handle = $1", [owner.handle])).rowCount === 1;
+    repositoryExists = (await database.query(
+      "SELECT 1 FROM repositories r JOIN organizations o ON o.id = r.org_id WHERE o.slug = $1 AND r.name = $2",
+      [org, repo],
+    )).rowCount === 1;
+  } finally {
+    await database.end();
+  }
+
+  if (accountExists) await signIn(page, owner);
+  else await register(page, owner);
+
+  if (!repositoryExists) {
+    const response = await page.request.post(`${baseURL}/api/repos`, {
+      data: { orgSlug: org, name: repo, description: "Pull request browser fixture", visibility: "public" },
+    });
+    expect(response.ok(), `pull request fixture repository creation returned HTTP ${response.status()}`).toBe(true);
+  }
+
+  if (!ownerPat) {
+    const tokenResponse = await page.request.post(`${baseURL}/api/pats`, {
+      data: { name: "browser-pr-fixture", scopes: ["repo:read", "repo:write"] },
+    });
+    expect(tokenResponse.ok(), `pull request fixture token creation returned HTTP ${tokenResponse.status()}`).toBe(true);
+    ownerPat = ((await tokenResponse.json()) as { token: string }).token;
+  }
+
+  if (!(await exec("git", ["ls-remote", `${baseURL}/git/${org}/${repo}.git`, "refs/heads/main"])).stdout.trim()) {
+    await seedDefaultBranch();
+  }
+}
+
 async function verifyRouteErrorRecovery(page: Page, scenario: {
   table: "branches" | "organizations";
   route: string;
@@ -3991,6 +4029,10 @@ async function verifyRouteErrorRecovery(page: Page, scenario: {
 }
 
 async function pushFeatureBranch(): Promise<void> {
+  if (!workDir) {
+    workDir = await mkdtemp(path.join(tmpdir(), "forge-browser-pr-git-"));
+    await exec("git", ["clone", `${baseURL}/git/${org}/${repo}.git`, workDir]);
+  }
   await exec("git", ["-C", workDir, "checkout", "-b", "feature-browser"]);
   await writeFile(path.join(workDir, "reviewed-change.txt"), "A browser reviewer will approve this change.\n");
   await exec("git", ["-C", workDir, "add", "."]);

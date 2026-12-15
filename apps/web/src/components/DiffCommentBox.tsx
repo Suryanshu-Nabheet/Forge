@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MessageSquare } from "lucide-react";
+import { Markdown } from "./Markdown";
 
 export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
   org: string; repo: string; number: number; rootId: number; resolved: boolean;
@@ -65,10 +66,11 @@ export function ThreadResolveButton({ org, repo, number, rootId, resolved }: {
   );
 }
 
-export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo, onDone }: {
+export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo, existingCommentIds = [], onDone }: {
   org: string; repo: string; number: number;
   path?: string; line?: number; side?: "old" | "new";
   inReplyTo?: number;
+  existingCommentIds?: number[];
   onDone?: () => void;
 }) {
   const router = useRouter();
@@ -77,6 +79,7 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const [optimisticComment, setOptimisticComment] = useState<{ id: number; body: string } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const restoreTriggerFocusRef = useRef(false);
 
@@ -107,8 +110,11 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
           ...(inReplyTo !== undefined ? { inReplyTo } : {}),
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; id?: number };
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      if (path !== undefined && line !== undefined && Number.isSafeInteger(data.id)) {
+        setOptimisticComment({ id: data.id!, body: text.trim() });
+      }
       setText("");
       setOpen(false);
       setAnnouncement("Inline comment posted.");
@@ -126,6 +132,12 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
   return (
     <>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
+      {optimisticComment && !existingCommentIds.includes(optimisticComment.id) && path !== undefined && line !== undefined && (
+        <div className="my-1.5 p-2.5 rounded text-[12px] mono border border-[var(--border-strong)]" data-optimistic-inline-comment="true">
+          <div className="text-[10px] uppercase tracking-wide text-[var(--text-faint)] mb-1">human · you</div>
+          <Markdown text={optimisticComment.body} className="text-[13px] leading-relaxed" />
+        </div>
+      )}
       <button
         ref={triggerRef}
         type="button"
