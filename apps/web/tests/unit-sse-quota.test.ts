@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import Redis from "ioredis";
 import { describe, expect, it, vi } from "vitest";
-import { createSseQuotaCommands, initializeSseQuotaEpoch, sseQuotaDeploymentKeys } from "../src/server/sse-quota";
+import { createSseQuotaCommands, initializeSseQuotaEpoch, SSE_QUOTA_LEASE_MS, sseQuotaDeploymentKeys } from "../src/server/sse-quota";
 import { testDbDsn } from "./helpers/db";
 
 const configuredRedisUrl = process.env.FORGE_TEST_REDIS_URL;
@@ -129,6 +129,49 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       else process.env.DATABASE_URL = previousDatabaseUrl;
       await client.flushdb().catch(() => {});
       client.disconnect();
+    }
+  }, 15_000);
+
+  it("initializes one durable epoch when replicas start concurrently", async () => {
+    const redisUrl = new URL(configuredRedisUrl!);
+    redisUrl.pathname = "/13";
+    const firstClient = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const secondClient = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const deploymentId = `quota-concurrent-start-${randomInt(1_000_000_000)}`;
+    const keys = sseQuotaDeploymentKeys(deploymentId);
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    let database: (typeof import("@forge/db"))["db"] | undefined;
+
+    try {
+      process.env.DATABASE_URL = testDbDsn(process.env.FORGE_TEST_DB ?? "forge_test");
+      await Promise.all([firstClient.connect(), secondClient.connect()]);
+
+      const epochs = await Promise.all([
+        initializeSseQuotaEpoch(firstClient, deploymentId, SSE_QUOTA_LEASE_MS),
+        initializeSseQuotaEpoch(secondClient, deploymentId, SSE_QUOTA_LEASE_MS),
+      ]);
+
+      expect(epochs[0]).toBe(epochs[1]);
+      expect(await firstClient.get(keys.epoch)).toBe(epochs[0]);
+      expect(await firstClient.get(keys.recovery)).toBeNull();
+
+      const { db, sseRedisEpochs } = await import("@forge/db");
+      const { eq } = await import("drizzle-orm");
+      database = db;
+      const rows = await db.select({ epoch: sseRedisEpochs.epoch })
+        .from(sseRedisEpochs)
+        .where(eq(sseRedisEpochs.deploymentId, deploymentId));
+      expect(rows).toEqual([{ epoch: epochs[0] }]);
+    } finally {
+      if (database) {
+        const { sseRedisEpochs } = await import("@forge/db");
+        const { eq } = await import("drizzle-orm");
+        await database.delete(sseRedisEpochs).where(eq(sseRedisEpochs.deploymentId, deploymentId));
+      }
+      await Promise.all([firstClient.del(keys.epoch, keys.recovery), secondClient.quit()]);
+      firstClient.disconnect();
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
     }
   }, 15_000);
 });
