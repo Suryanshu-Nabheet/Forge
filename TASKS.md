@@ -53,7 +53,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Announce issue sidebar mutation failures and verify retry preserves issue edits and selected labels.
 - [x] Key issue sidebar state by repository and issue identity; verify each issue renders its own title, description, and labels after navigation.
 - [x] Add previous/next issue navigation and reset unsaved client state on same-segment issue transitions; verify both directions in Chromium.
-- [ ] Isolate the remaining browser product flows from their shared main fixture; registration and pull-request review now provision independently and pass as focused runs, and the full browser suite passes 17/17. Issue pagination, branch, and repository search flows still reuse the main fixture and need independent setup.
+- [x] Isolate branch search recovery and branch directory/API pagination from the shared product fixture; both Chromium flows now create and remove their own account, organization, and repository. Focused branch spec passed 2/2; the full Chromium suite passed 17/17; `pnpm check` passed (389 application tests, 26 recovery tests, 1 skipped); standalone `pnpm typecheck` passed; `pnpm test` passed (415 passed, 1 skipped).
+- [ ] Isolate issue-list pagination from the shared product fixture; provision its own account, organization, repository, and issue rows.
+- [ ] Isolate global and organization repository-search browser flows from the shared product fixture; provision and clean their own repositories.
 - [ ] Verify keyboard focus and the selected destination remain correct when file-finder navigation is interrupted by a rapid second selection or component unmount.
 - [ ] Verify an expired session during a pending repository mutation produces an accessible sign-in recovery path without silently applying stale optimistic state.
 - [x] Stabilize browser back navigation from a commit detail through parent commits to the commit list; the full 17-scenario Chromium suite passed the detail → parent → list Back/Forward regression flow.
