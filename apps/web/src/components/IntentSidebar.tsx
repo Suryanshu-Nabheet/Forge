@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 
 export function IntentSidebar({ org, repo, number, status, statusVersion, labels, title, description, assignees }: {
   org: string; repo: string; number: number;
@@ -14,6 +15,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [authExpired, setAuthExpired] = useState(false);
   const [optimisticStatus, setOptimisticStatus] = useState<{ number: number; status: string; baseVersion: string } | null>(null);
   const [optimisticLabels, setOptimisticLabels] = useState<{ number: number; labels: string[]; baseVersion: string } | null>(null);
   const currentStatus = optimisticStatus?.number === number && optimisticStatus.baseVersion === statusVersion
@@ -22,6 +24,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
   const currentLabels = optimisticLabels?.number === number && optimisticLabels.baseVersion === statusVersion
     ? optimisticLabels.labels
     : labels;
+  const mutationDisabled = busy !== null || authExpired;
   const [labelDraft, setLabelDraft] = useState("");
   const [assigneeDraft, setAssigneeDraft] = useState("");
   const [editing, setEditing] = useState(false);
@@ -51,6 +54,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
   }, [org, repo, number, statusVersion]);
 
   async function patch(body: Record<string, unknown>, tag: string): Promise<boolean> {
+    if (authExpired) return false;
     setBusy(tag);
     setError(null);
     try {
@@ -60,6 +64,12 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
         body: JSON.stringify(body),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.status === 401) {
+        setAuthExpired(true);
+        setOptimisticStatus(null);
+        setOptimisticLabels(null);
+        return false;
+      }
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       const nextStatus = body.status === "open" || body.status === "closed" ? body.status : null;
       if (Array.isArray(body.labels)) {
@@ -96,7 +106,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
 
   function addLabel() {
     const draft = labelDraft.trim();
-    if (!draft || busy !== null) return;
+    if (!draft || mutationDisabled) return;
     void patch({ labels: [...currentLabels, draft] }, "label-add").then((saved) => {
       if (saved) setLabelDraft((current) => current === labelDraft ? "" : current);
     });
@@ -106,18 +116,23 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
 
   return (
     <div className="space-y-4">
-      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
+      {authExpired ? (
+        <div className="text-[13px] text-[var(--red)]" role="alert">
+          <p>Your session ended. This change was not saved.</p>
+          <Link className="underline" href={`/login?next=${encodeURIComponent(`/${org}/${repo}/issues/${number}`)}`}>Sign in to continue</Link>
+        </div>
+      ) : error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
 
       <div className="card p-4 space-y-3">
         <div className="text-xs uppercase tracking-wide text-[var(--text-faint)]">Status</div>
         <div className="text-[13px]">{currentStatus.replace("_", " ")}</div>
         <div className="flex gap-2">
           {currentStatus === "closed" ? (
-            <button className="btn text-xs" disabled={busy !== null} onClick={() => void patch({ status: "open" }, "status")}>
+            <button className="btn text-xs" disabled={mutationDisabled} onClick={() => void patch({ status: "open" }, "status")}>
               Reopen
             </button>
           ) : (
-            <button className="btn text-xs" disabled={busy !== null || !closable}
+            <button className="btn text-xs" disabled={mutationDisabled || !closable}
               onClick={() => void patch({ status: "closed" }, "status")}>
               Close
             </button>
@@ -132,7 +147,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
           {currentLabels.map((l) => (
             <button key={l} title="Remove label"
               className="text-[10px] border border-[var(--border-strong)] rounded-full px-2 py-px text-[var(--text-dim)] hover:border-[var(--red)] hover:text-[var(--red)]"
-              disabled={busy !== null}
+              disabled={mutationDisabled}
               onClick={() => void patch({ labels: currentLabels.filter((x) => x !== l) }, `label-${l}`)}>
               {l} ×
             </button>
@@ -150,7 +165,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
           />
           <button
             className="btn text-xs"
-            disabled={busy !== null || !labelDraft.trim()}
+            disabled={mutationDisabled || !labelDraft.trim()}
             onClick={addLabel}
           >Add</button>
         </div>
@@ -163,7 +178,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
           {assignees.map((a) => (
             <button key={a} title="Remove assignee"
               className="text-[10px] border border-[var(--border-strong)] rounded-full px-2 py-px text-[var(--text-dim)] hover:border-[var(--red)] hover:text-[var(--red)]"
-              disabled={busy !== null}
+              disabled={mutationDisabled}
               onClick={() => void patch({ assignees: assignees.filter((x) => x !== a) }, `assignee-${a}`)}>
               {a} ×
             </button>
@@ -176,7 +191,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
             value={assigneeDraft}
             onChange={(e) => setAssigneeDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && assigneeDraft.trim()) {
+              if (e.key === "Enter" && assigneeDraft.trim() && !mutationDisabled) {
                 void patch({ assignees: [...assignees, assigneeDraft.trim().toLowerCase()] }, "assignee-add");
                 setAssigneeDraft("");
               }
@@ -184,7 +199,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
           />
           <button
             className="btn text-xs"
-            disabled={busy !== null || !assigneeDraft.trim()}
+            disabled={mutationDisabled || !assigneeDraft.trim()}
             onClick={() => {
               void patch({ assignees: [...assignees, assigneeDraft.trim().toLowerCase()] }, "assignee-add");
               setAssigneeDraft("");
@@ -204,7 +219,7 @@ export function IntentSidebar({ org, repo, number, status, statusVersion, labels
           <div className="space-y-2">
             <input className="input text-[13px]" value={titleDraft} onChange={(e) => setTitleDraft(e.target.value)} />
             <textarea className="input text-[12.5px]" rows={5} value={descDraft} onChange={(e) => setDescDraft(e.target.value)} />
-            <button className="btn btn-primary text-xs" disabled={busy !== null || !titleDraft.trim()}
+            <button className="btn btn-primary text-xs" disabled={mutationDisabled || !titleDraft.trim()}
               onClick={() => {
                 void patch({ title: titleDraft, description: descDraft }, "edit").then((saved) => {
                   if (saved) setEditing(false);
