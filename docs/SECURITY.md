@@ -32,6 +32,34 @@ fanout channels, and stream-quota leases so one installation cannot consume or
 receive another installation's Redis-backed state. If unset, the namespace is
 `default` for backwards compatibility.
 
+### SSE lease recovery
+
+Postgres stores the expected SSE lease epoch for each deployment. If Redis loses
+that epoch, Forge installs a deployment-scoped recovery guard and rejects new
+shared SSE reservations for one 60-second lease lifetime. Active streams close
+when their next Redis lease renewal observes the recovery state. Let the guard
+expire automatically whenever possible; a Redis outage or restart can also
+cause streams to close while Redis reconnects.
+
+For incident inspection, use `SCAN` with the deployment prefix rather than
+`KEYS` on a shared Redis service. The guard key is
+`forge:<URI-encoded-deployment-id>:sse:lease-recovery`; the expected epoch is
+`forge:<URI-encoded-deployment-id>:sse:lease-epoch`. Replace the placeholder
+with the encoded `FORGE_DEPLOYMENT_ID` (or `default` when unset). Do not delete
+the epoch marker: its absence triggers recovery again.
+
+Manual guard deletion is an emergency action only. Delete the guard only after
+Redis is healthy, every replica has reconnected, and at least 60 seconds have
+passed since the last lease-state loss so old streams have had time to close.
+Deleting it sooner removes the fail-closed window and can temporarily admit
+replacement streams while old connections are still draining. If an operator
+must clear it after verifying that window, remove only the deployment's guard
+key; do not flush Redis or delete per-user lease keys:
+
+```bash
+redis-cli -u "$REDIS_URL" DEL 'forge:<URI-encoded-deployment-id>:sse:lease-recovery'
+```
+
 The `/metrics` endpoint reports process-local Redis/SSE counters with fixed
 metric names and labels. It is available over loopback without a token. Remote
 scraping is denied unless `FORGE_METRICS_TOKEN` is configured and sent in the
