@@ -191,11 +191,12 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## Reliability, Performance & Test Coverage
 
-- [ ] Investigate the load-sensitive timeout in `e2e-security.test.ts` organization member owner-protection coverage; it timed out once at 120 seconds in the full `pnpm check` app suite, then passed in 78.6 seconds in `pnpm test` (415 passed, 1 skipped). Keep the timeout as-is until the cause of the variance is understood.
+- [x] Stabilize the load-sensitive organization owner-protection integration test by stopping detached server descendants after their launcher exits; it completed in 60.1 seconds in the full root test run, and the complete app suite passed without a timeout.
 - [x] Keep Redis SSE expiry-metric coverage deterministic under full-suite load; retain a live lease to keep the sorted-set key available for stale-lease observation, and verify the full quota unit file (6 passed) plus root `pnpm test` (415 passed, 1 skipped).
-- [ ] Investigate the star/fork browser navigation that exceeded its 10-second URL assertion once; the full run eventually reached the target page after the assertion timed out, while the same scenario passed in a previous 21/21 Chromium run.
+- [x] Verify star, watch, and fork navigation after the earlier intermittent route timeout; the full production Chromium suite passed 24/24, including the combined repository social-action flow.
 - [x] Run the full browser suite to green after the isolated member-session, social-action, responsive-webhook, and live-log regressions; production Chromium passed 24/24, including the delayed file-finder RSC race.
-- [ ] Isolate `e2e-git-flow.test.ts` from residual database state: the broad root test run found one pre-existing user where the Git-flow test expects an empty database, causing four dependent checks to fail or skip; the file passed 19/19 when run alone against a freshly reset database.
+- [x] Stop all detached test-server descendants even if the pnpm launcher has exited; the new process-group cleanup regression passed, and the Git-flow test file passed 19/19 with no leftover server.
+- [x] Re-run the full root integration suite after fixing detached test-server cleanup; the Git-flow database started empty, all 19 Git-flow checks passed, and the root suite passed 416 tests with 1 skipped.
 
 - [ ] Restart Redis while a signup rate-limit bucket is active and verify the documented limiter behavior does not accidentally reset the installation-wide abuse boundary.
 - [ ] Verify a server cannot admit SSE streams after its quota epoch is durable in Postgres but Redis initialization fails partway through recovery; retry startup without creating a second epoch.

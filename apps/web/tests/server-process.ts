@@ -2,13 +2,22 @@ import type { ChildProcess } from "node:child_process";
 
 /** Stop a test server and its pnpm/tsx descendants without touching other apps. */
 export async function stopTestServer(child: ChildProcess | null): Promise<void> {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (!child?.pid) return;
 
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
       process.kill(-child.pid!, signal);
     } catch {
-      child.kill(signal);
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+    }
+  };
+
+  const groupExists = () => {
+    try {
+      process.kill(-child.pid!, 0);
+      return true;
+    } catch {
+      return false;
     }
   };
 
@@ -21,9 +30,11 @@ export async function stopTestServer(child: ChildProcess | null): Promise<void> 
     });
   });
 
+  const parentAlreadyExited = child.exitCode !== null || child.signalCode !== null;
   signalGroup("SIGTERM");
-  await waitForExit(5_000);
-  if (child.exitCode === null && child.signalCode === null) {
+  if (parentAlreadyExited) await new Promise((resolve) => setTimeout(resolve, 100));
+  else await waitForExit(5_000);
+  if (groupExists()) {
     signalGroup("SIGKILL");
     await waitForExit(1_000);
   }
