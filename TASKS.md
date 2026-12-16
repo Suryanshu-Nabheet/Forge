@@ -130,7 +130,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Serialize branch-protection settings changes with the final PR merge policy check, Git ref update, and metadata commit; a deterministic receive-hook barrier verified settings waits for an in-flight merge, and `tests/e2e-enterprise.test.ts` passed 36/36. `pnpm check` passed (build, audit, 391 app tests, 26 recovery tests with 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (417 tests, 1 skipped).
 - [ ] Cover release edit and delete flows end to end, including tag consistency after deletion and duplicate-tag conflict recovery.
 - [ ] Verify release reads and mutations enforce repository visibility and write roles for anonymous users, members, and non-members.
-- [ ] Verify existing HTTP and SSH credentials immediately honor a repository visibility change across fetch and push operations.
+- [x] Verify existing HTTP and SSH credentials immediately honor a repository visibility change across fetch and push operations; the regression covers an existing PAT and SSH key before/after changing a public repository to private. `pnpm check` passed (412 app tests, 26 recovery tests, 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (438 tests, 1 skipped).
 
 - [x] Make branch deletion compare-and-swap against the branch tip shown to the user.
 - [x] Reconcile branch and pull request metadata safely when push callbacks arrive late or out of order.
@@ -210,6 +210,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [ ] Restart Redis while a signup rate-limit bucket is active and verify the documented limiter behavior does not accidentally reset the installation-wide abuse boundary.
 - [ ] Verify a server cannot admit SSE streams after its quota epoch is durable in Postgres but Redis initialization fails partway through recovery; retry startup without creating a second epoch.
+- [ ] Reduce the isolated Docker live-preview integration test runtime without weakening expiry, token isolation, egress blocking, or cleanup assertions; the full root suite currently spends about 185 seconds in that case.
 
 - [x] Keep architecture and operations docs aligned with migrations, checks, and actual runtime behavior.
 - [x] Keep global PR activity SSE ticks free of cross-repository identifiers; verify the payload stays contentless.

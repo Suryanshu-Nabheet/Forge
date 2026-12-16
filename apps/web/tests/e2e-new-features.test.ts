@@ -460,6 +460,53 @@ describe("SSH transport", () => {
       env: { ...process.env, GIT_SSH_COMMAND: ssh },
     })).rejects.toThrow();
     await rm(readWork, { recursive: true, force: true }).catch(() => {});
+
+    // Existing credentials are authorized against current repository state on
+    // every operation, not the visibility captured when the key or PAT was made.
+    await db.query(`DELETE FROM org_members WHERE org_id = (SELECT id FROM organizations WHERE slug='socorg') AND user_id = (SELECT id FROM users WHERE handle='grace')`);
+    const patResponse = await gf("/api/pats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "visibility-change", scopes: ["repo:read", "repo:write"] }),
+    });
+    expect(patResponse.ok).toBe(true);
+    const { token } = await patResponse.json() as { token: string };
+    const authorization = `Basic ${Buffer.from(`grace:${token}`).toString("base64")}`;
+    const gitRefsUrl = `${BASE}/git/socorg/widget.git/info/refs`;
+    const httpFetchBefore = await fetch(`${gitRefsUrl}?service=git-upload-pack`, { headers: { authorization } });
+    expect(httpFetchBefore.status).toBe(200);
+    const httpPushBefore = await fetch(`${gitRefsUrl}?service=git-receive-pack`, { headers: { authorization } });
+    expect(httpPushBefore.status).toBe(403);
+    await exec("git", ["ls-remote", `ssh://git@localhost:${SSH_PORT}/socorg/widget.git`], {
+      env: { ...process.env, GIT_SSH_COMMAND: ssh },
+    });
+
+    const pushWork = await mkdtemp(path.join(tmpdir(), "ssh-visibility-change-"));
+    try {
+      await exec("git", ["clone", `ssh://git@localhost:${SSH_PORT}/socorg/widget.git`, pushWork], {
+        env: { ...process.env, GIT_SSH_COMMAND: ssh },
+      });
+      await exec("git", ["-C", pushWork, "checkout", "-b", "visibility-check"]);
+      await writeFile(path.join(pushWork, "visibility.txt"), "visibility change\n");
+      await exec("git", ["-C", pushWork, "add", "."]);
+      await exec("git", ["-C", pushWork, "-c", "user.name=Grace", "-c", "user.email=grace@soc.dev", "commit", "-m", "visibility check"]);
+
+      await db.query(`UPDATE repositories SET visibility = 'private' WHERE name = 'widget' AND org_id = (SELECT id FROM organizations WHERE slug='socorg')`);
+
+      const httpFetchAfter = await fetch(`${gitRefsUrl}?service=git-upload-pack`, { headers: { authorization } });
+      expect(httpFetchAfter.status).toBe(403);
+      const httpPushAfter = await fetch(`${gitRefsUrl}?service=git-receive-pack`, { headers: { authorization } });
+      expect(httpPushAfter.status).toBe(403);
+      await expect(exec("git", ["ls-remote", `ssh://git@localhost:${SSH_PORT}/socorg/widget.git`], {
+        env: { ...process.env, GIT_SSH_COMMAND: ssh },
+      })).rejects.toThrow();
+      await expect(exec("git", ["-C", pushWork, "push", "origin", "HEAD:visibility-check"], {
+        env: { ...process.env, GIT_SSH_COMMAND: ssh },
+      })).rejects.toThrow();
+    } finally {
+      await db.query(`UPDATE repositories SET visibility = 'public' WHERE name = 'widget' AND org_id = (SELECT id FROM organizations WHERE slug='socorg')`);
+      await rm(pushWork, { recursive: true, force: true }).catch(() => {});
+    }
     await rm(gk, { recursive: true, force: true }).catch(() => {});
   });
 });
