@@ -4,9 +4,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## UI/UX & Keyboard-First Polish (`apps/web`)
 
-- [x] Restore focus to the file-finder trigger after successful route navigation when Next changes focus during the transition, including after a delayed superseded RSC response; the focused production Chromium product flow passed (1/1, 1.4 minutes). Full-suite verification for the current branch remains open below.
+- [x] Keep file-finder focus on its trigger through route navigation and late superseded RSC renders; retain the focus intent until the user interacts or navigates elsewhere. The production Chromium suite passed 24/24, including the rapid-selection delayed-response regression.
 
-- [ ] Verify keyboard-only navigation and recovery for the repository code-search form, including empty results, request errors, and changing repositories while a search is pending.
+- [x] Verify keyboard recovery for global code search: Enter submits, empty results render, a failed request keeps its query, retry clears the error, and changing the query or mode cancels stale requests. Focused and full production Chromium runs passed (24/24).
 - [ ] Verify release creation and editing controls expose clear validation, loading, and confirmation states at narrow viewport widths.
 
 - [x] Preserve issue-comment drafts and provide a return-to-issue sign-in path when posting or replying returns 401; the isolated session-expiry browser regression passed both create and reply recovery, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (406 tests; 10 skipped).
@@ -245,6 +245,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.
 - [ ] Stop a worker during an active leased job and verify the lease recovery path retries safely without duplicate user-visible side effects.
 - [ ] Exhaust the configured database pool and verify readiness degrades promptly while liveness and shutdown remain responsive.
+- [x] Replace the large-pack throttling test proxy's custom chunk slicer with a backpressure-aware stream pipeline; the former intermittently truncated Git fetches, while the Git-flow suite passed 20/20 and root `pnpm test` passed (425 tests, 1 skipped).
 - [x] Document the SSE recovery guard's 60-second drain window, deployment-scoped inspection keys, and risks of manual deletion; `pnpm check` passed (383 app tests, 25 recovery tests, 1 skipped) and root `pnpm test` passed (408 passed, 1 skipped).
 - [x] Stress bounded cleanup with more malformed job rows than one claim batch while healthy work is queued; a focused test and the full recovery suite passed (25 passed, 1 skipped), verifying all 12 malformed rows reach terminal diagnostics while valid queued work is handled.
 - [x] Validate every job payload at enqueue time as well as claim time; shared enqueue, branch deletion recovery, and semantic index rebuild producers all parse through the queue schema before writing. Contract tests cover all six payload schemas and reject malformed enqueue data before database access; `pnpm check` passed (lint, typecheck, build, audit, 60 app test files / 384 tests, and 25 recovery tests with 1 skipped).

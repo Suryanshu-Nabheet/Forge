@@ -730,7 +730,33 @@ test.describe("Forge browser product flows", () => {
     await captureResponsiveUi(page, "search");
     await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Start with a question or a phrase" })).toBeVisible();
-    await page.getByRole("button", { name: /rate limiting logic/ }).click();
+    let failKeyboardSearch = true;
+    await page.route("**/api/search", async (route) => {
+      const body = route.request().postDataJSON() as { q?: string };
+      if (body.q === "keyboard error query" && failKeyboardSearch) {
+        failKeyboardSearch = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "search service temporarily unavailable" }) });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ results: [], mode: "semantic", embeddingModel: "browser-test", scanned: 0 }),
+      });
+    });
+    const searchQuery = page.getByRole("textbox", { name: "Search code" });
+    await searchQuery.fill("keyboard empty query");
+    await searchQuery.press("Enter");
+    await expect(page.getByRole("heading", { name: "No matching code found" })).toBeVisible();
+    await searchQuery.fill("keyboard error query");
+    await searchQuery.press("Enter");
+    await expect(page.locator(".search-error")).toContainText("search service temporarily unavailable");
+    await expect(searchQuery).toHaveValue("keyboard error query");
+    await searchQuery.press("Enter");
+    await expect(page.locator(".search-error")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "No matching code found" })).toBeVisible();
+    await page.unroute("**/api/search");
+    await searchQuery.fill("rate limiting logic");
     await expect(page.getByLabel("Search code")).toHaveValue("rate limiting logic");
     await page.getByPlaceholder(/rate limiting logic/).fill(sentinel);
     await page.getByRole("button", { name: "Search", exact: true }).click();

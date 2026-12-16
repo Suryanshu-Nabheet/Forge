@@ -57,7 +57,7 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
       const pendingDestination = sessionStorage.getItem(focusKey);
       const currentDestination = `${window.location.pathname}${window.location.search}`;
       shouldRestoreFocus ||= pendingDestination === currentDestination;
-      if (pendingDestination && new URL(pendingDestination, window.location.origin).pathname !== window.location.pathname) {
+      if (pendingDestination && pendingDestination !== currentDestination) {
         sessionStorage.removeItem(focusKey);
       }
     } catch {
@@ -98,6 +98,24 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
   useEffect(() => () => {
     if (routeCloseTimer.current !== null) window.clearTimeout(routeCloseTimer.current);
   }, []);
+
+  useEffect(() => {
+    const key = fileFinderFocusKey(org, repo);
+    const clearOnUserIntent = (event: Event) => {
+      if ((event.target as HTMLElement | null)?.closest(".file-finder-dialog")) return;
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        // Focus restoration is best effort when storage is unavailable.
+      }
+    };
+    window.addEventListener("pointerdown", clearOnUserIntent);
+    window.addEventListener("keydown", clearOnUserIntent);
+    return () => {
+      window.removeEventListener("pointerdown", clearOnUserIntent);
+      window.removeEventListener("keydown", clearOnUserIntent);
+    };
+  }, [org, repo]);
 
   useEffect(() => {
     const key = fileFinderFocusKey(org, repo);

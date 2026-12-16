@@ -7,6 +7,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
+import { pipeline, Transform } from "node:stream";
 import { promisify } from "node:util";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -237,30 +238,15 @@ async function startSlowHttpProxy(): Promise<{ url: string; close(): Promise<voi
       delete headers.connection;
       delete headers["transfer-encoding"];
       outgoing.writeHead(response.statusCode ?? 502, headers);
-      response.on("data", (value: Buffer) => {
-        response.pause();
-        let offset = 0;
-        const writeNext = () => {
-          if (outgoing.destroyed) {
-            response.destroy();
-            return;
-          }
-          const end = Math.min(offset + 16 * 1024, value.length);
-          const canContinue = outgoing.write(value.subarray(offset, end));
-          offset = end;
-          if (offset < value.length) {
-            const resumeWriting = () => setTimeout(writeNext, 4);
-            if (canContinue) resumeWriting();
-            else outgoing.once("drain", resumeWriting);
-          } else if (canContinue) {
-            response.resume();
-          } else {
-            outgoing.once("drain", () => response.resume());
-          }
-        };
-        writeNext();
+      const throttler = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          setTimeout(() => callback(null, chunk), 4);
+        },
       });
-      response.on("end", () => outgoing.end());
+      response.on("aborted", () => outgoing.destroy(new Error("upstream Git response was aborted")));
+      pipeline(response, throttler, outgoing, (error) => {
+        if (error && !outgoing.destroyed) outgoing.destroy(error);
+      });
     });
     upstream.on("error", () => {
       if (outgoing.destroyed) return;

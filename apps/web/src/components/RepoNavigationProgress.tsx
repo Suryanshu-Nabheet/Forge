@@ -132,10 +132,14 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
       const current = new URL(window.location.href);
       const repoPath = `/${encodeURIComponent(org)}/${encodeURIComponent(repo)}`;
       if (current.pathname !== repoPath) return;
+      // A superseded RSC response may replace the file-finder trigger after
+      // the destination route has already rendered. Focus still belongs on
+      // the visible trigger when this navigation is pending, even if these
+      // server props describe the stale route rather than the current URL.
+      restoreFileFinderFocus(org, repo, current.pathname + current.search);
       const branch = current.searchParams.get("ref") ?? defaultBranch;
       const path = current.searchParams.get("path") ?? "";
       if (renderedContentRef.current === `${branch}\0${path}`) {
-        restoreFileFinderFocus(org, repo, current.pathname + current.search);
         if (routeRecoveryRef.current !== null) window.clearTimeout(routeRecoveryRef.current);
         routeRecoveryRef.current = null;
         routeRecoveryTargetRef.current = null;
@@ -238,14 +242,17 @@ function restoreFileFinderFocus(org: string, repo: string, destination: string):
         return;
       }
       const activeElement = document.activeElement;
-      if (activeElement === document.body || activeElement === document.documentElement || !activeElement?.isConnected) {
+      if (activeElement !== trigger) {
         trigger.focus();
       }
       if (document.activeElement === trigger) {
         // A slower, superseded RSC response can replace the route controls
         // after the current route rendered. Keep focus recovery armed briefly
         // so that replacement does not strand keyboard users on the document.
-        if (settleTimer === null) settleTimer = window.setTimeout(() => finish(true), 2_000);
+        // Stop polling after the route settles, but keep the intent until the
+        // user interacts or navigates elsewhere. A superseded RSC response
+        // can arrive after this short polling window and replace the trigger.
+        if (settleTimer === null) settleTimer = window.setTimeout(() => finish(false), 2_000);
         retryTimer = window.setTimeout(restore, 50);
         return;
       }
