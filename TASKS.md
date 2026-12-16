@@ -4,6 +4,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## UI/UX & Keyboard-First Polish (`apps/web`)
 
+- [x] Restore focus to the file-finder trigger after successful route navigation when Next changes focus during the transition; the focused mobile/rapid-selection browser flow passed, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root typecheck passed, and root `pnpm test` passed (406 tests; 10 skipped).
+
 - [x] Preserve issue-comment drafts and provide a return-to-issue sign-in path when posting or replying returns 401; the isolated session-expiry browser regression passed both create and reply recovery, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (406 tests; 10 skipped).
 - [ ] Preserve pull-request inline-comment drafts and provide sign-in recovery after 401; cover new comments, replies, and retry in Chromium.
 - [ ] Give webhook create, delete, and redelivery actions a consistent expired-session recovery path while retaining safe form state; cover each mutation in Chromium.

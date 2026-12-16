@@ -208,24 +208,39 @@ function restoreFileFinderFocus(org: string, repo: string, destination: string):
     const key = `forge:file-finder-focus:${org}/${repo}`;
     if (sessionStorage.getItem(key) !== destination) return;
     let attempts = 0;
+    let finished = false;
+    const finish = (clearDestination: boolean) => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("pointerdown", cancelRestore);
+      window.removeEventListener("keydown", cancelRestore);
+      if (clearDestination && sessionStorage.getItem(key) === destination) sessionStorage.removeItem(key);
+    };
+    const cancelRestore = () => finish(true);
     const restore = () => {
+      if (finished) return;
       if (sessionStorage.getItem(key) !== destination
-        || `${window.location.pathname}${window.location.search}` !== destination) return;
+        || `${window.location.pathname}${window.location.search}` !== destination) {
+        finish(false);
+        return;
+      }
       const trigger = [...document.querySelectorAll<HTMLButtonElement>(".code-file-search-trigger")]
         .find((button) => button.getClientRects().length > 0 && !button.closest("[hidden]"));
       if (!trigger) {
         if (attempts++ < 8) window.setTimeout(restore, 50);
+        else finish(true);
         return;
       }
-      const active = document.activeElement;
-      if (active === document.body || active === document.documentElement
-        || !(active instanceof HTMLElement) || !active.isConnected) trigger.focus();
-      if (document.activeElement === trigger || (active !== document.body && active !== document.documentElement)) {
-        sessionStorage.removeItem(key);
+      trigger.focus();
+      if (document.activeElement === trigger) {
+        finish(true);
         return;
       }
       if (attempts++ < 8) window.setTimeout(restore, 50);
+      else finish(true);
     };
+    window.addEventListener("pointerdown", cancelRestore, { once: true });
+    window.addEventListener("keydown", cancelRestore, { once: true });
     window.setTimeout(restore, 50);
   } catch {
     // Focus restoration is best effort when storage is unavailable.
