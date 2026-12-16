@@ -477,6 +477,11 @@ export async function createTag(gitDir: string, name: string, targetSha: string,
   ]);
 }
 
+/** Delete a tag ref from a bare repo. */
+export async function deleteTag(gitDir: string, name: string): Promise<void> {
+  await gitIn(gitDir, ["tag", "-d", "--", name]);
+}
+
 /** Mergeability check without touching the working tree (merge-tree). */
 export async function isMergeable(gitDir: string, baseSha: string, headSha: string): Promise<boolean> {
   try {

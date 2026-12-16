@@ -806,6 +806,66 @@ describe("release visibility and role authorization", () => {
       ],
     });
   });
+
+  it("edits release metadata, rejects duplicate tags, and deletes Git refs with releases", async () => {
+    const releasePath = (tag: string) => `${privateReleases}/${encodeURIComponent(tag)}`;
+    const json = (method: string, value: unknown) => ({
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(value),
+    });
+
+    const duplicate = await jarFetch(owner)(privateReleases, json("POST", {
+      tagName: "v1.0.0",
+      name: "Conflicting release",
+    }));
+    expect(duplicate.status).toBe(409);
+
+    const anonymousEdit = await fetch(`${BASE}${releasePath("v1.0.0")}`, json("PATCH", { name: "Unauthorized" }));
+    expect(anonymousEdit.status).toBe(401);
+    const outsiderEdit = await jarFetch(stranger)(releasePath("v1.0.0"), json("PATCH", { name: "Unauthorized" }));
+    expect(outsiderEdit.status).toBe(403);
+    const readerEdit = await jarFetch(reader)(releasePath("v1.0.0"), json("PATCH", { name: "Unauthorized" }));
+    expect(readerEdit.status).toBe(403);
+
+    const invalidEdit = await jarFetch(writer)(releasePath("v1.0.0"), json("PATCH", { name: "  " }));
+    expect(invalidEdit.status).toBe(400);
+    const immutableEdit = await jarFetch(writer)(releasePath("v1.0.0"), json("PATCH", { tagName: "v2.0.0" }));
+    expect(immutableEdit.status).toBe(400);
+    const edited = await jarFetch(writer)(releasePath("v1.0.0"), json("PATCH", {
+      name: "Updated release",
+      notes: "Updated notes",
+      prerelease: true,
+    }));
+    expect(edited.status).toBe(200);
+    const updatedList = await jarFetch(owner)(privateReleases);
+    expect(await updatedList.json()).toMatchObject({
+      releases: [
+        { tagName: "v1.1.0", name: "Writer release" },
+        { tagName: "v1.0.0", name: "Updated release", notes: "Updated notes", isPrerelease: true },
+      ],
+    });
+
+    const anonymousDelete = await fetch(`${BASE}${releasePath("v1.1.0")}`, { method: "DELETE" });
+    expect(anonymousDelete.status).toBe(401);
+    const readerDelete = await jarFetch(reader)(releasePath("v1.1.0"), { method: "DELETE" });
+    expect(readerDelete.status).toBe(403);
+    const outsiderDelete = await jarFetch(stranger)(releasePath("v1.1.0"), { method: "DELETE" });
+    expect(outsiderDelete.status).toBe(403);
+
+    const deleted = await jarFetch(writer)(releasePath("v1.1.0"), { method: "DELETE" });
+    expect(deleted.status).toBe(200);
+    const bareRepo = path.join(DATA, "repos", "releaseowner", "private-repo.git");
+    await expect(exec("git", ["--git-dir", bareRepo, "show-ref", "--verify", "--quiet", "refs/tags/v1.1.0"])).rejects.toThrow();
+    const remaining = await jarFetch(owner)(privateReleases);
+    expect(await remaining.json()).toMatchObject({ releases: [{ tagName: "v1.0.0", name: "Updated release" }] });
+
+    const ownerDelete = await jarFetch(owner)(releasePath("v1.0.0"), { method: "DELETE" });
+    expect(ownerDelete.status).toBe(200);
+    await expect(exec("git", ["--git-dir", bareRepo, "show-ref", "--verify", "--quiet", "refs/tags/v1.0.0"])).rejects.toThrow();
+    const empty = await jarFetch(owner)(privateReleases);
+    expect(await empty.json()).toMatchObject({ releases: [] });
+  });
 });
 
 describe("graceful SSH shutdown", () => {
