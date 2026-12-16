@@ -105,6 +105,37 @@ async function waitForServer(timeoutMs = 90_000): Promise<void> {
   throw new Error("server did not start in time");
 }
 
+async function startGitFlowServer(): Promise<void> {
+  server = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
+    cwd: ROOT,
+    detached: true,
+    env: {
+      ...process.env,
+      FORGE_PORT: String(PORT),
+      FORGE_SSH_PORT: "0",
+      FORGE_PREVIEW_BIND: "127.0.0.1",
+      FORGE_PREVIEW_EXTERNAL_URL: `http://localhost:${PORT}`,
+      FORGE_PREVIEW_PROTOCOL: "http",
+      DATABASE_URL: testDbDsn(TEST_DB),
+      FORGE_STORAGE_ROOT: DATA,
+      FORGE_NEXT_DIST_DIR: NEXT_DIST,
+      FORGE_HOOK_TOKEN: HOOK_TOKEN,
+      // Ensure CGI requests without a valid client header cannot inherit this.
+      HTTP_GIT_PROTOCOL: "version=2",
+      ANTHROPIC_API_KEY: "",
+      FORGE_EMBEDDINGS_URL: "",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const runningServer = server;
+  const { openSync, writeSync, closeSync } = await import("node:fs");
+  const logFd = openSync("/tmp/forge-e2e-server.log", "a");
+  runningServer.stdout?.on("data", (data) => writeSync(logFd, data));
+  runningServer.stderr?.on("data", (data) => writeSync(logFd, data));
+  runningServer.once("exit", () => closeSync(logFd));
+  await waitForServer();
+}
+
 /** Wait until at least `minDone` jobs of a queue type reached done/failed. */
 async function waitJobCount(queue: string, minDone: number, timeoutMs = 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -263,32 +294,7 @@ beforeAll(async () => {
   // break pushes with non-fast-forward on re-runs.
   await rm(DATA, { recursive: true, force: true }).catch(() => {});
   await db.connect();
-  server = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
-    cwd: ROOT,
-    detached: true,
-    env: {
-      ...process.env,
-      FORGE_PORT: String(PORT),
-      FORGE_SSH_PORT: "0",
-      FORGE_PREVIEW_BIND: "127.0.0.1",
-      FORGE_PREVIEW_EXTERNAL_URL: `http://localhost:${PORT}`,
-      FORGE_PREVIEW_PROTOCOL: "http",
-      DATABASE_URL: testDbDsn(TEST_DB),
-      FORGE_STORAGE_ROOT: DATA,
-      FORGE_NEXT_DIST_DIR: NEXT_DIST,
-      FORGE_HOOK_TOKEN: HOOK_TOKEN,
-      // Ensure CGI requests without a valid client header cannot inherit this.
-      HTTP_GIT_PROTOCOL: "version=2",
-      ANTHROPIC_API_KEY: "",
-      FORGE_EMBEDDINGS_URL: "",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const { openSync, writeSync } = await import("node:fs");
-  const logFd = openSync("/tmp/forge-e2e-server.log", "w");
-  server.stdout?.on("data", (d) => writeSync(logFd, d));
-  server.stderr?.on("data", (d) => writeSync(logFd, d));
-  await waitForServer();
+  await startGitFlowServer();
   work = await mkdtemp(path.join(tmpdir(), "forge-e2e-"));
 }, 180_000);
 
@@ -727,6 +733,115 @@ describe("git over HTTP", () => {
     expect(reviewJobsAfter.rows[0]?.count).toBe((reviewJobsBefore.rows[0]?.count ?? 0) + 1);
     expect(previewJobs.rows[0]?.count).toBe(1);
     expect(indexJobs.rows[0]?.count).toBe(1);
+  });
+
+  it("repairs a ref after the server crashes before post-receive database sync", async () => {
+    const branch = await db.query<{ commit_sha: string }>(
+      `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = (SELECT id FROM repositories WHERE name = 'fresh')`,
+    );
+    const pullRequest = await db.query<{ id: number; number: number; head_sha: string }>(
+      `SELECT id, number, head_sha FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
+    );
+    const repo = await db.query<{ id: number }>(
+      `SELECT id FROM repositories WHERE name = 'fresh' AND org_id = (SELECT id FROM organizations WHERE slug = 'acme2')`,
+    );
+    expect(branch.rows).toHaveLength(1);
+    expect(pullRequest.rows).toHaveLength(1);
+    expect(repo.rows).toHaveLength(1);
+
+    const oldSha = branch.rows[0]!.commit_sha;
+    const gitDir = path.join(DATA, "repos", "acme2", "fresh.git");
+    const tree = (await git(["--git-dir", gitDir, "rev-parse", `${oldSha}^{tree}`])).stdout.trim();
+    const newSha = (await git([
+      "--git-dir", gitDir,
+      "-c", "user.name=Crash Recovery Test",
+      "-c", "user.email=crash-recovery@corp.dev",
+      "commit-tree", tree, "-p", oldSha, "-m", "Crash before database sync",
+    ])).stdout.trim();
+    await git(["--git-dir", gitDir, "update-ref", "refs/heads/i1-health", newSha, oldSha]);
+
+    const jobsBefore = await db.query<{ reviews: number; previews: number; indexes: number }>(`
+      SELECT
+        count(*) FILTER (WHERE queue = 'pr_review' AND payload->>'prId' = $1)::int AS reviews,
+        count(*) FILTER (WHERE queue = 'preview_build' AND payload->>'commitSha' = $2)::int AS previews,
+        count(*) FILTER (WHERE queue = 'semantic_index' AND payload->>'branch' = 'i1-health' AND payload->>'commitSha' = $2)::int AS indexes
+      FROM job_queue
+    `, [String(pullRequest.rows[0]!.id), newSha]);
+
+    const crashedServer = server;
+    if (!crashedServer?.pid) throw new Error("Git-flow server was not running before crash simulation");
+    const exited = new Promise<void>((resolve) => {
+      if (crashedServer.exitCode !== null || crashedServer.signalCode !== null) resolve();
+      else crashedServer.once("exit", () => resolve());
+    });
+    process.kill(-crashedServer.pid, "SIGKILL");
+    await exited;
+    await stopTestServer(crashedServer);
+    server = null;
+
+    await startGitFlowServer();
+
+    const deadline = Date.now() + 30_000;
+    let recovered = false;
+    while (Date.now() < deadline) {
+      const [branchAfter, pullRequestAfter] = await Promise.all([
+        db.query<{ commit_sha: string }>(
+          `SELECT commit_sha FROM branches WHERE name = 'i1-health' AND repo_id = $1`, [repo.rows[0]!.id],
+        ),
+        db.query<{ head_sha: string }>(
+          `SELECT head_sha FROM pull_requests WHERE id = $1`, [pullRequest.rows[0]!.id],
+        ),
+      ]);
+      if (branchAfter.rows[0]?.commit_sha === newSha && pullRequestAfter.rows[0]?.head_sha === newSha) {
+        recovered = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    expect(recovered).toBe(true);
+
+    const importedCommit = await db.query<{ sha: string }>(
+      `SELECT sha FROM commits WHERE repo_id = $1 AND sha = $2`, [repo.rows[0]!.id, newSha],
+    );
+    expect(importedCommit.rows).toEqual([{ sha: newSha }]);
+    const jobsAfterStartup = await db.query<{ reviews: number; previews: number; indexes: number }>(`
+      SELECT
+        count(*) FILTER (WHERE queue = 'pr_review' AND payload->>'prId' = $1)::int AS reviews,
+        count(*) FILTER (WHERE queue = 'preview_build' AND payload->>'commitSha' = $2)::int AS previews,
+        count(*) FILTER (WHERE queue = 'semantic_index' AND payload->>'branch' = 'i1-health' AND payload->>'commitSha' = $2)::int AS indexes
+      FROM job_queue
+    `, [String(pullRequest.rows[0]!.id), newSha]);
+    expect(jobsAfterStartup.rows[0]).toEqual({
+      reviews: jobsBefore.rows[0]!.reviews + 1,
+      previews: 1,
+      indexes: 1,
+    });
+
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const previousStorageRoot = process.env.FORGE_STORAGE_ROOT;
+    process.env.DATABASE_URL = testDbDsn(TEST_DB);
+    process.env.FORGE_STORAGE_ROOT = DATA;
+    try {
+      const { reconcileRepositoryBranches } = await import("@forge/jobs");
+      expect(await reconcileRepositoryBranches("acme2", "fresh")).toEqual({ ok: true, handled: 0 });
+    } finally {
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+      if (previousStorageRoot === undefined) delete process.env.FORGE_STORAGE_ROOT;
+      else process.env.FORGE_STORAGE_ROOT = previousStorageRoot;
+    }
+    const jobsAfterNoopRepair = await db.query<{ reviews: number; previews: number; indexes: number }>(`
+      SELECT
+        count(*) FILTER (WHERE queue = 'pr_review' AND payload->>'prId' = $1)::int AS reviews,
+        count(*) FILTER (WHERE queue = 'preview_build' AND payload->>'commitSha' = $2)::int AS previews,
+        count(*) FILTER (WHERE queue = 'semantic_index' AND payload->>'branch' = 'i1-health' AND payload->>'commitSha' = $2)::int AS indexes
+      FROM job_queue
+    `, [String(pullRequest.rows[0]!.id), newSha]);
+    expect(jobsAfterNoopRepair.rows).toEqual(jobsAfterStartup.rows);
+    const stablePullRequest = await db.query<{ id: number; number: number; head_sha: string }>(
+      `SELECT id, number, head_sha FROM pull_requests WHERE head_branch = 'i1-health' AND status = 'open'`,
+    );
+    expect(stablePullRequest.rows).toEqual([{ ...pullRequest.rows[0]!, head_sha: newSha }]);
   });
 
   it("rebuilds missing branch rows from Git refs and removes stale rows", async () => {

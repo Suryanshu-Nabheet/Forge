@@ -6,6 +6,9 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [x] Restore focus to the file-finder trigger after successful route navigation when Next changes focus during the transition, including after a delayed superseded RSC response; the focused production Chromium product flow passed (1/1, 1.4 minutes). Full-suite verification for the current branch remains open below.
 
+- [ ] Verify keyboard-only navigation and recovery for the repository code-search form, including empty results, request errors, and changing repositories while a search is pending.
+- [ ] Verify release creation and editing controls expose clear validation, loading, and confirmation states at narrow viewport widths.
+
 - [x] Preserve issue-comment drafts and provide a return-to-issue sign-in path when posting or replying returns 401; the isolated session-expiry browser regression passed both create and reply recovery, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (406 tests; 10 skipped).
 - [x] Preserve pull-request inline-comment drafts and provide sign-in recovery after 401; the focused PR browser scenario passed 1/1, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root typecheck passed, and root `pnpm test` passed (406 tests; 10 skipped).
 - [x] Give webhook create, delete, and redelivery actions a consistent expired-session sign-in path; preserve the create URL and event selection, lock retries after expiry, and label the delivery retry button for assistive technology. The focused Chromium regression and full 20-flow suite passed; `pnpm check` passed (389 application tests, 26 recovery tests, 1 skipped), standalone `pnpm typecheck` passed, and `pnpm test` passed (415 tests, 1 skipped).
@@ -123,8 +126,11 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 
-- [ ] Crash the post-receive reconciliation between Git ref update and database sync, then verify the scheduled repair restores commit, branch, and pull-request metadata without duplicate jobs.
+- [x] Crash the post-receive reconciliation after a Git ref update and before database sync; restart the server and verify startup repair restores the commit, branch, and PR head while queuing exactly one review, preview, and semantic-index job. A repeated no-op reconciliation leaves PR identity and job counts unchanged; `tests/e2e-git-flow.test.ts` passed 20/20. `pnpm check` passed (build, audit, 391 app tests, 26 recovery tests with 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (417 tests, 1 skipped).
 - [ ] Race pull-request merge against a branch-protection update and verify the merge transaction honors the latest protection state.
+- [ ] Cover release edit and delete flows end to end, including tag consistency after deletion and duplicate-tag conflict recovery.
+- [ ] Verify release reads and mutations enforce repository visibility and write roles for anonymous users, members, and non-members.
+- [ ] Verify existing HTTP and SSH credentials immediately honor a repository visibility change across fetch and push operations.
 
 - [x] Make branch deletion compare-and-swap against the branch tip shown to the user.
 - [x] Reconcile branch and pull request metadata safely when push callbacks arrive late or out of order.
@@ -165,6 +171,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [ ] Cancel semantic-index generation during a provider batch and verify the provider gate releases its slot and staged vectors are cleaned before retry.
 - [ ] Feed truncated and structurally invalid AI plan responses through the plan route and verify they leave the issue actionable with a bounded, user-safe error.
+- [ ] Reject malformed and oversized AI review responses without persisting partial findings, and verify the PR review job exposes a bounded retryable error.
+- [ ] Supersede a pull-request preview while its build is running and verify stale preview results cannot replace the current head's preview.
 
 - [x] Validate AI-selected scaffold paths against repository symlinks before writing; cover traversal and symlink cases.
 - [x] Show actionable retry guidance when semantic indexing fails or is stale.
@@ -234,6 +242,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Validate deployment epoch initialization when two replicas start concurrently in a fresh deployment namespace; a PostgreSQL/Redis integration test confirms both starts share one durable epoch, the Redis marker matches, and no recovery quarantine is created (`pnpm check`: 383 app tests and 25 recovery tests passed, 1 skipped; root `pnpm test`: 408 passed, 1 skipped).
 - [x] Reject Redis Cluster for multi-key SSE lease scripts and document the standalone Redis requirement; topology parser tests passed (3/3), cross-replica SSE quota integration passed, `pnpm check` passed with Redis enabled, and root `pnpm test` passed (407 tests, 1 skipped).
 - [ ] Measure the startup SCAN cost for legacy SSE lease discovery on a large shared Redis database and cap or isolate its work safely.
+- [ ] Stop a worker during an active leased job and verify the lease recovery path retries safely without duplicate user-visible side effects.
+- [ ] Exhaust the configured database pool and verify readiness degrades promptly while liveness and shutdown remain responsive.
 - [x] Document the SSE recovery guard's 60-second drain window, deployment-scoped inspection keys, and risks of manual deletion; `pnpm check` passed (383 app tests, 25 recovery tests, 1 skipped) and root `pnpm test` passed (408 passed, 1 skipped).
 - [x] Stress bounded cleanup with more malformed job rows than one claim batch while healthy work is queued; a focused test and the full recovery suite passed (25 passed, 1 skipped), verifying all 12 malformed rows reach terminal diagnostics while valid queued work is handled.
 - [x] Validate every job payload at enqueue time as well as claim time; shared enqueue, branch deletion recovery, and semantic index rebuild producers all parse through the queue schema before writing. Contract tests cover all six payload schemas and reject malformed enqueue data before database access; `pnpm check` passed (lint, typecheck, build, audit, 60 app test files / 384 tests, and 25 recovery tests with 1 skipped).
