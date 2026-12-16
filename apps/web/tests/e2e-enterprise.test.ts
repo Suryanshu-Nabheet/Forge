@@ -49,6 +49,32 @@ async function waitForServer(timeoutMs = 90_000): Promise<void> {
   throw new Error("server did not start in time");
 }
 
+async function startEnterpriseServer(extraEnv: NodeJS.ProcessEnv = {}): Promise<void> {
+  server = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
+    cwd: ROOT,
+    detached: true,
+    env: {
+      ...process.env,
+      FORGE_PORT: String(PORT),
+      DATABASE_URL: testDbDsn(TEST_DB),
+      FORGE_STORAGE_ROOT: DATA,
+      FORGE_NEXT_DIST_DIR: NEXT_DIST,
+      FORGE_SSH_PORT: "0",
+      ANTHROPIC_API_KEY: "",
+      FORGE_EMBEDDINGS_URL: "",
+      // The failure-path webhook test needs to register a localhost target.
+      FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS: "1",
+      ...extraEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const { openSync, writeSync } = await import("node:fs");
+  const logFd = openSync("/tmp/forge-e2e-enterprise.log", "a");
+  server.stdout?.on("data", (d) => writeSync(logFd, d));
+  server.stderr?.on("data", (d) => writeSync(logFd, d));
+  await waitForServer();
+}
+
 async function waitJobCount(queue: string, minDone: number, timeoutMs = 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -173,28 +199,7 @@ beforeAll(async () => {
   });
   await rm(DATA, { recursive: true, force: true }).catch(() => {});
   await db.connect();
-  server = spawn("pnpm", ["exec", "tsx", "src/server/server.ts"], {
-    cwd: ROOT,
-    detached: true,
-    env: {
-      ...process.env,
-      FORGE_PORT: String(PORT),
-      DATABASE_URL: testDbDsn(TEST_DB),
-      FORGE_STORAGE_ROOT: DATA,
-      FORGE_NEXT_DIST_DIR: NEXT_DIST,
-      FORGE_SSH_PORT: "0",
-      ANTHROPIC_API_KEY: "",
-      FORGE_EMBEDDINGS_URL: "",
-      // The failure-path webhook test needs to register a localhost target.
-      FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS: "1",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const { openSync, writeSync } = await import("node:fs");
-  const logFd = openSync("/tmp/forge-e2e-enterprise.log", "w");
-  server.stdout?.on("data", (d) => writeSync(logFd, d));
-  server.stderr?.on("data", (d) => writeSync(logFd, d));
-  await waitForServer();
+  await startEnterpriseServer();
   work = await mkdtemp(path.join(tmpdir(), "forge-e2e5-"));
 }, 240_000);
 
@@ -2546,4 +2551,141 @@ describe("empty-repo first-PR flows (final-check regressions)", () => {
     const mainSha = await git(["--git-dir", path.join(DATA, "repos", "corp", "empty-base.git"), "rev-parse", "main"]);
     expect(mainSha.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
   });
+});
+
+describe("malformed AI review jobs", () => {
+  it("preserves the existing review and records a bounded retryable failure", async () => {
+    const activeJobs = await db.query<{ id: number; status: string }>(
+      "SELECT id, status FROM job_queue WHERE queue = 'pr_review' AND status IN ('queued', 'active')",
+    );
+    expect(activeJobs.rows, "prior review jobs must be idle before the provider fixture starts").toEqual([]);
+
+    let requestStarted!: () => void;
+    const providerStarted = new Promise<void>((resolve) => { requestStarted = resolve; });
+    let respond!: () => void;
+    const providerResponse = new Promise<void>((resolve) => { respond = resolve; });
+    const provider = createServer(async (req, res) => {
+      await new Promise<void>((resolve, reject) => {
+        req.once("end", resolve);
+        req.once("error", reject);
+        req.resume();
+      });
+      requestStarted();
+      await providerResponse;
+      const malformed = JSON.stringify({
+        summary: "This partial summary must never be stored.",
+        riskScore: 99,
+        findings: [{ path: "src/new.ts", line: 1, side: "new", severity: "invalid", category: "logic", title: "Bad finding", detail: "Malformed provider finding." }],
+        missingTestsFor: [],
+      });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "msg_fixture",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-5-5",
+        content: [{ type: "text", text: malformed }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }));
+    });
+    await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("provider fixture did not bind a TCP port");
+
+    await stopTestServer(server);
+    server = null;
+    try {
+      await startEnterpriseServer({
+        ANTHROPIC_API_KEY: "test-provider-key",
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
+      });
+
+      const registered = await fetch(`${BASE}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "review-check@corp.dev", name: "Review Check", handle: "reviewcheck", password: "longpassword1" }),
+      });
+      expect(registered.ok, await registered.clone().text()).toBe(true);
+      cookie = (registered.headers.get("set-cookie") ?? "").split(";")[0]!;
+      const created = await sfetch("/api/repos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orgSlug: "reviewcheck", name: "review-case", visibility: "public" }),
+      });
+      expect(created.ok, await created.clone().text()).toBe(true);
+      const patResponse = await sfetch("/api/pats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "review test", scopes: ["repo:read", "repo:write"] }),
+      });
+      const pat = await patResponse.json() as { token: string };
+      expect(patResponse.ok).toBe(true);
+      const pushUrl = `http://reviewcheck:${pat.token}@localhost:${PORT}/git/reviewcheck/review-case.git`;
+      const checkout = path.join(work, "malformed-review-checkout");
+      await git(["clone", pushUrl, checkout]);
+      await git(["-C", checkout, "config", "user.name", "Review Check"]);
+      await git(["-C", checkout, "config", "user.email", "review-check@corp.dev"]);
+      await writeFile(path.join(checkout, "README.md"), "baseline\n");
+      await git(["-C", checkout, "add", "README.md"]);
+      await git(["-C", checkout, "commit", "--quiet", "-m", "baseline"]);
+      await git(["-C", checkout, "push", "--quiet", pushUrl, "HEAD:refs/heads/main"]);
+      await git(["-C", checkout, "checkout", "--quiet", "-b", "feature-review"]);
+      await writeFile(path.join(checkout, "reviewed.ts"), "export const reviewed = true;\n");
+      await git(["-C", checkout, "add", "reviewed.ts"]);
+      await git(["-C", checkout, "commit", "--quiet", "-m", "feature change"]);
+      await git(["-C", checkout, "push", "--quiet", pushUrl, "HEAD:refs/heads/feature-review"]);
+      const pullResponse = await sfetch("/api/reviewcheck/review-case/pulls/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Feature review", head: "feature-review", base: "main" }),
+      });
+      const pull = await pullResponse.json() as { id: number; number: number };
+      expect(pullResponse.ok, JSON.stringify(pull)).toBe(true);
+      await providerStarted;
+
+      const pr = (await db.query<{ head_sha: string }>("SELECT head_sha FROM pull_requests WHERE id = $1", [pull.id])).rows[0];
+      expect(pr?.head_sha).toMatch(/^[0-9a-f]{40}$/);
+      await db.query(
+        `INSERT INTO review_comments (pr_id, commit_sha, path, line, side, body, kind, severity)
+         VALUES ($1, $2, 'README.md', 1, 'new', 'Existing review comment', 'ai_review', 'warning')`,
+        [pull.id, pr!.head_sha],
+      );
+      await db.query(
+        "UPDATE pull_requests SET risk_score = 12, risk_summary = 'Existing review summary', review_mode = 'heuristic' WHERE id = $1",
+        [pull.id],
+      );
+
+      respond();
+      let retry: { status: string; error: string | null; attempts: number } | undefined;
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        const result = await db.query<{ status: string; error: string | null; attempts: number }>(
+          "SELECT status, error, attempts FROM job_queue WHERE queue = 'pr_review' AND payload->>'prId' = $1 ORDER BY id DESC LIMIT 1",
+          [String(pull.id)],
+        );
+        retry = result.rows[0];
+        if (retry?.status === "queued" && retry.attempts > 0 && retry.error) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(retry).toMatchObject({ status: "queued", attempts: 1, error: "AI review response was malformed or exceeded limits; retry the review." });
+
+      const stored = await db.query<{ body: string; path: string }>(
+        "SELECT body, path FROM review_comments WHERE pr_id = $1 AND kind = 'ai_review' ORDER BY id",
+        [pull.id],
+      );
+      expect(stored.rows).toEqual([{ body: "Existing review comment", path: "README.md" }]);
+      const currentPr = (await db.query<{ risk_score: number; risk_summary: string; review_mode: string }>(
+        "SELECT risk_score, risk_summary, review_mode FROM pull_requests WHERE id = $1",
+        [pull.id],
+      )).rows[0];
+      expect(currentPr).toEqual({ risk_score: 12, risk_summary: "Existing review summary", review_mode: "heuristic" });
+    } finally {
+      respond();
+      await stopTestServer(server);
+      server = null;
+      await new Promise<void>((resolve) => provider.close(() => resolve()));
+    }
+  }, 240_000);
 });
