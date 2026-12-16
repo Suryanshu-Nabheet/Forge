@@ -13,6 +13,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
   const router = useRouter();
   const [busy, setBusy] = useState<"plan" | "scaffold" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [canRetryPlanStatus, setCanRetryPlanStatus] = useState(false);
   const [notice, setNotice] = useState<string | null>(() => planState === "drafting" ? "Plan drafting is in progress." : null);
   const [refreshUntil, setRefreshUntil] = useState<number | null>(
@@ -43,6 +44,13 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
           signal: AbortSignal.timeout(5_000),
         });
         const body: unknown = await response.json().catch(() => null);
+        if (response.status === 401) {
+          setSessionExpired(true);
+          setNotice(null);
+          setError("Your session ended. Sign in to check this issue's plan status.");
+          setRefreshUntil(null);
+          return;
+        }
         if (response.ok && isRecord(body)) {
           if (body.planState === "ready") {
             setNotice("The implementation plan is ready.");
@@ -97,6 +105,13 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
       });
       const body: unknown = await res.json().catch(() => null);
       const data = isRecord(body) ? body : null;
+      if (res.status === 401) {
+        setSessionExpired(true);
+        setError(action === "plan"
+          ? "Your session ended. The plan was not queued."
+          : "Your session ended. No branch scaffold was created.");
+        return;
+      }
       if (!res.ok) {
         const message = data && typeof data.error === "string" ? data.error : `request failed (${res.status})`;
         throw new Error(message);
@@ -131,6 +146,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
     : busy === "scaffold"
       ? "Creating branch scaffold…"
       : notice;
+  const actionsDisabled = busy !== null || refreshUntil !== null || sessionExpired;
 
   return (
     <div className="intent-plan-actions space-y-2">
@@ -140,7 +156,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
           className="btn btn-primary"
           aria-label={hasPlan ? "Re-draft plan" : "Draft implementation plan"}
           aria-busy={busy === "plan" || refreshUntil !== null}
-          disabled={busy !== null || refreshUntil !== null}
+          disabled={actionsDisabled}
           onClick={() => run("plan")}
         >
           {busy === "plan" ? "⟳ Drafting plan…" : hasPlan ? "Re-draft plan" : "Draft implementation plan"}
@@ -150,7 +166,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
           className="btn"
           aria-label="Create branch scaffold"
           aria-busy={busy === "scaffold"}
-          disabled={busy !== null || refreshUntil !== null}
+          disabled={actionsDisabled}
           onClick={() => run("scaffold")}
         >
           {busy === "scaffold" ? "⟳ Creating scaffold…" : "Create branch scaffold"}
@@ -160,7 +176,7 @@ export function PlanActionsClient({ org, repo, number, hasPlan, planState }: {
       {notice && <div className="text-[13px] text-[var(--green)]" aria-hidden="true">{notice}</div>}
       {error && (
         <div className="text-[13px] text-[var(--red)]" role="alert">
-          {error}
+          {error}{sessionExpired && <> <a className="underline" href={`/login?next=${encodeURIComponent(`/${org}/${repo}/issues/${number}`)}`}>Sign in to continue</a></>}
           {canRetryPlanStatus && (
             <button
               type="button"

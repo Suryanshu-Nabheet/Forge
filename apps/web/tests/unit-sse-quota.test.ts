@@ -53,8 +53,12 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       const expiringQuota = createSseQuotaCommands(firstClient, "quota-test-a", "quota-a-epoch", (count) => expiredCounts.push(count));
       const checkingQuota = createSseQuotaCommands(secondClient, "quota-test-a", "quota-a-epoch", (count) => expiredCounts.push(count));
       expect(await expiringQuota.reserve(expiryUserId, "expired-lease", 1, 50)).toBe(true);
+      // Keep the sorted-set key alive after the short lease expires so the
+      // next reserve can observe and count it instead of Redis evicting the
+      // entire key under a busy test runner.
+      expect(await checkingQuota.reserve(expiryUserId, "expiry-key-keeper", 2, 10_000)).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(await checkingQuota.reserve(expiryUserId, "replacement-lease", 1, 50)).toBe(true);
+      expect(await checkingQuota.reserve(expiryUserId, "replacement-lease", 2, 10_000)).toBe(true);
       expect(expiredCounts.reduce((total, count) => total + count, 0)).toBe(1);
       await checkingQuota.release(expiryUserId, "replacement-lease");
     } finally {
@@ -63,6 +67,7 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
         firstQuota.release(firstUserId, "replica-b-two"),
         firstQuota.release(firstUserId, "replica-a-three"),
         firstQuota.release(expiryUserId, "expired-lease"),
+        firstQuota.release(expiryUserId, "expiry-key-keeper"),
         firstQuota.release(expiryUserId, "replacement-lease"),
       ]).catch(() => {});
       firstClient.disconnect();
