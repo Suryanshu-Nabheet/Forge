@@ -2689,3 +2689,167 @@ describe("malformed AI review jobs", () => {
     }
   }, 240_000);
 });
+
+describe("malformed AI plan jobs", () => {
+  it("keeps issues open and exposes the same safe error for truncated and invalid plans", async () => {
+    const activeJobs = await db.query<{ id: number; status: string }>(
+      "SELECT id, status FROM job_queue WHERE queue = 'intent_plan' AND status IN ('queued', 'active')",
+    );
+    expect(activeJobs.rows, "prior plan jobs must be idle before the provider fixture starts").toEqual([]);
+
+    let currentGate: {
+      response: Promise<void>;
+      started: () => void;
+      release: () => void;
+      text: string;
+    } | null = null;
+    const provider = createServer(async (req, res) => {
+      await new Promise<void>((resolve, reject) => {
+        req.once("end", resolve);
+        req.once("error", reject);
+        req.resume();
+      });
+      const gate = currentGate;
+      if (!gate) {
+        res.writeHead(500).end();
+        return;
+      }
+      gate.started();
+      await gate.response;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "msg_plan_fixture",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-5-5",
+        content: [{ type: "text", text: gate.text }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }));
+    });
+    await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("provider fixture did not bind a TCP port");
+
+    await stopTestServer(server);
+    server = null;
+    try {
+      await startEnterpriseServer({
+        ANTHROPIC_API_KEY: "test-provider-key",
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
+      });
+      const registered = await fetch(`${BASE}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "plan-check@corp.dev", name: "Plan Check", handle: "plancheck", password: "longpassword1" }),
+      });
+      expect(registered.ok, await registered.clone().text()).toBe(true);
+      cookie = (registered.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+      const createdRepo = await sfetch("/api/repos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orgSlug: "plancheck", name: "plan-case", visibility: "public" }),
+      });
+      expect(createdRepo.ok, await createdRepo.clone().text()).toBe(true);
+      const repoIdRow = (await db.query<{ id: number }>(
+        "SELECT r.id FROM repositories r JOIN organizations o ON o.id = r.org_id WHERE o.slug = 'plancheck' AND r.name = 'plan-case'",
+      )).rows[0];
+      expect(repoIdRow?.id).toBeGreaterThan(0);
+      const patResponse = await sfetch("/api/pats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "plan test", scopes: ["repo:read", "repo:write"] }),
+      });
+      const pat = await patResponse.json() as { token: string };
+      expect(patResponse.ok).toBe(true);
+      const pushUrl = `http://plancheck:${pat.token}@localhost:${PORT}/git/plancheck/plan-case.git`;
+      const checkout = path.join(work, "malformed-plan-checkout");
+      await git(["clone", pushUrl, checkout]);
+      await git(["-C", checkout, "config", "user.name", "Plan Check"]);
+      await git(["-C", checkout, "config", "user.email", "plan-check@corp.dev"]);
+      await writeFile(path.join(checkout, "README.md"), "baseline\n");
+      await git(["-C", checkout, "add", "README.md"]);
+      await git(["-C", checkout, "commit", "--quiet", "-m", "baseline"]);
+      await git(["-C", checkout, "push", "--quiet", pushUrl, "HEAD:refs/heads/main"]);
+
+      const indexDeadline = Date.now() + 60_000;
+      let indexReady = false;
+      while (Date.now() < indexDeadline) {
+        const index = await db.query<{ status: string }>(
+          "SELECT status FROM embedding_indexes WHERE repo_id = $1 AND branch = 'main'",
+          [repoIdRow!.id],
+        );
+        if (index.rows[0]?.status === "ready") { indexReady = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(indexReady, "the plan fixture repository must be indexed before drafting").toBe(true);
+
+      const malformedResponses = [
+        ["truncated", '{"overview":"unfinished"'],
+        ["structurally invalid", JSON.stringify({ overview: "Incomplete", filesToCreate: [], filesToModify: [], steps: [], acceptanceCriteria: [], risks: [], branchName: "i-incomplete" })],
+      ] as const;
+      for (const [label, responseText] of malformedResponses) {
+        let markStarted!: () => void;
+        const started = new Promise<void>((resolve) => { markStarted = resolve; });
+        let release!: () => void;
+        const response = new Promise<void>((resolve) => { release = resolve; });
+        currentGate = { response, started: markStarted, release, text: responseText };
+
+        const issueResponse = await sfetch("/api/plancheck/plan-case/issues", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: `Malformed ${label} plan`, description: "Exercise safe plan failure recovery.", kind: "intent" }),
+        });
+        const issue = await issueResponse.json() as { number: number };
+        expect(issueResponse.ok, JSON.stringify(issue)).toBe(true);
+        const planResponse = await sfetch(`/api/plancheck/plan-case/issues/${issue.number}/plan`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        expect(planResponse.ok, await planResponse.clone().text()).toBe(true);
+        await started;
+
+        const intent = (await db.query<{ id: number }>(
+          "SELECT id FROM intents WHERE repo_id = $1 AND number = $2",
+          [repoIdRow!.id, issue.number],
+        )).rows[0];
+        expect(intent?.id).toBeGreaterThan(0);
+        release();
+
+        let outcome: { plan_state: string; plan_error: string | null; job_id: number; job_status: string; job_error: string | null } | undefined;
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+          const result = await db.query<{ plan_state: string; plan_error: string | null; job_id: number; job_status: string; job_error: string | null }>(
+            `SELECT i.plan_state, i.plan_error, q.id AS job_id, q.status AS job_status, q.error AS job_error
+             FROM intents i JOIN job_queue q ON q.queue = 'intent_plan' AND q.payload->>'intentId' = i.id::text
+             WHERE i.id = $1 ORDER BY q.id DESC LIMIT 1`,
+            [intent!.id],
+          );
+          outcome = result.rows[0];
+          if (outcome?.plan_state === "failed" && outcome.job_status === "queued" && outcome.job_error) break;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        expect(outcome).toMatchObject({
+          plan_state: "failed",
+          plan_error: "Plan generation failed. Retry; if it continues, check the semantic index and AI provider settings.",
+          job_status: "queued",
+          job_error: "AI implementation plan response was malformed or exceeded limits; retry the plan.",
+        });
+        await db.query("UPDATE job_queue SET run_at = now() + interval '1 hour' WHERE id = $1", [outcome!.job_id]);
+        const issueStatus = await sfetch(`/api/plancheck/plan-case/issues/${issue.number}`);
+        expect(issueStatus.ok).toBe(true);
+        expect(await issueStatus.json()).toMatchObject({ status: "open", planState: "failed", planError: outcome.plan_error });
+        expect(JSON.stringify(outcome)).not.toContain(responseText);
+        currentGate = null;
+      }
+    } finally {
+      currentGate?.release();
+      await stopTestServer(server);
+      server = null;
+      await new Promise<void>((resolve) => provider.close(() => resolve()));
+    }
+  }, 240_000);
+});

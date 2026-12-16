@@ -11,6 +11,14 @@ export interface PlanInput {
   description: string;
 }
 
+/** A provider response failed plan validation; never log or persist its raw contents. */
+export class InvalidImplementationPlanResponseError extends Error {
+  constructor() {
+    super("AI implementation plan response was malformed or exceeded limits; retry the plan.");
+    this.name = "InvalidImplementationPlanResponseError";
+  }
+}
+
 export async function generatePlan(input: PlanInput, chunks: EmbeddedChunk[], queryVector?: number[]): Promise<ImplementationPlan> {
   const query = `${input.title}\n${input.description}`;
   const vector = queryVector ?? (chunks.length > 0 ? await embedQuery(query) : []);
@@ -20,6 +28,7 @@ export async function generatePlan(input: PlanInput, chunks: EmbeddedChunk[], qu
       return await claudePlan(input, ranked, vector);
     } catch (err) {
       if (isAiProviderTimeout(err) || isAiProviderRateLimit(err)) throw err;
+      if (err instanceof InvalidImplementationPlanResponseError) throw err;
       console.warn("[ai] claude plan failed, falling back to heuristic:", err);
     }
   }
@@ -121,7 +130,15 @@ ${context}`,
 
 /** Parse + shape-validate a Claude plan response; throws on unusable output. */
 export function parseImplementationPlan(text: string, fallbackTitle: string): ImplementationPlan {
-  if (text.length > 32_000) throw new Error("claude plan output exceeded the 32 KB limit");
+  if (new TextEncoder().encode(text).byteLength > 32_000) throw new InvalidImplementationPlanResponseError();
+  try {
+    return parseImplementationPlanPayload(text, fallbackTitle);
+  } catch {
+    throw new InvalidImplementationPlanResponseError();
+  }
+}
+
+function parseImplementationPlanPayload(text: string, fallbackTitle: string): ImplementationPlan {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start === -1 || end === -1) throw new Error("no JSON in claude response");
