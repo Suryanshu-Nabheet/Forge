@@ -11,6 +11,7 @@ export function DeleteBranchButton({ org, repo, branch, commitSha }: { org: stri
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [expectedSha, setExpectedSha] = useState(commitSha);
 
   async function del() {
@@ -23,6 +24,10 @@ export function DeleteBranchButton({ org, repo, branch, commitSha }: { org: stri
         body: JSON.stringify({ action: "delete", branch, expectedSha }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; currentSha?: string };
+      if (res.status === 401) {
+        setSessionExpired(true);
+        throw new Error("Your session ended. This branch was not deleted.");
+      }
       if (res.status === 409 && data.currentSha && /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(data.currentSha)) {
         setExpectedSha(data.currentSha);
         router.refresh();
@@ -47,17 +52,21 @@ export function DeleteBranchButton({ org, repo, branch, commitSha }: { org: stri
 
   return (
     <span className="inline-flex items-center gap-1.5">
-      {error && <span className="text-[11px] text-[var(--red)]" role="alert">{error}</span>}
+      {error && (
+        <span className="text-[11px] text-[var(--red)]" role="alert">
+          {error}{sessionExpired && <> <a className="underline" href={`/login?next=${encodeURIComponent(`/${org}/${repo}/branches`)}`}>Sign in to continue</a></>}
+        </span>
+      )}
       {confirming ? (
         <>
-          <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
-          <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy}
+          <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy || sessionExpired} onClick={() => setConfirming(false)}>Cancel</button>
+          <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy || sessionExpired}
             style={{ borderColor: "var(--red)", color: "var(--red)" }} onClick={() => void del()}>
             {busy ? "Deleting…" : "Confirm delete"}
           </button>
         </>
       ) : (
-        <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy}
+        <button type="button" className="btn px-2 py-0.5 text-xs" disabled={busy || sessionExpired}
           style={{ borderColor: "var(--red)", color: "var(--red)" }}
           onClick={() => { setError(null); setConfirming(true); }}>Delete</button>
       )}

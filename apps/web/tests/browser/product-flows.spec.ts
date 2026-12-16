@@ -2643,6 +2643,64 @@ test.describe("Forge browser product flows", () => {
     expect(deleteRequests[1]).toEqual({ action: "delete", branch: "feature-browser", expectedSha: movedTip });
     await expect(page.locator(".branch-list-row").filter({ hasText: "feature-browser" })).toHaveCount(0);
 
+    // Recreate the branch and expire the session on the confirmed mutation.
+    // After signing in, the browser must make the owner review and confirm the
+    // destructive action again instead of replaying it automatically.
+    await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:feature-browser"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    const branchesPath = `/${org}/${repo}/branches`;
+    const expiredBranchRow = page.locator('.branch-list-row[data-branch-name="feature-browser"]');
+    await page.goto(branchesPath);
+    await expect(expiredBranchRow).toBeVisible();
+    const expiredBranchEndpoint = `**/api/${org}/${repo}/branches`;
+    let expiredDeleteAttempts = 0;
+    const rejectExpiredBranchDelete = async (route: Route) => {
+      if (route.request().method() === "POST") {
+        expiredDeleteAttempts++;
+        await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session expired" }) });
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route(expiredBranchEndpoint, rejectExpiredBranchDelete);
+    await expiredBranchRow.getByRole("button", { name: "Delete", exact: true }).click();
+    const expiredDeleteResponsePromise = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/branches`),
+    );
+    await expiredBranchRow.getByRole("button", { name: "Confirm delete" }).click();
+    expect((await expiredDeleteResponsePromise).status()).toBe(401);
+    const expiredDeleteAlert = expiredBranchRow.getByRole("alert");
+    await expect(expiredDeleteAlert).toContainText("Your session ended. This branch was not deleted.");
+    const branchSignInLink = expiredDeleteAlert.getByRole("link", { name: "Sign in to continue" });
+    await expect(branchSignInLink).toHaveAttribute("href", `/login?next=${encodeURIComponent(branchesPath)}`);
+    await expect(expiredBranchRow).toBeVisible();
+    await expect(expiredBranchRow.getByRole("button", { name: "Confirm delete" })).toHaveCount(0);
+    await expect(expiredBranchRow.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+    expect(expiredDeleteAttempts).toBe(1);
+
+    await page.context().clearCookies();
+    await branchSignInLink.click();
+    await expect(page).toHaveURL(new RegExp(`/login\\?next=${encodeURIComponent(branchesPath)}`));
+    await page.getByLabel("Email").fill(owner.email);
+    await page.getByLabel("Password", { exact: true }).fill(owner.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(new RegExp(`${branchesPath}$`));
+    const reauthenticatedBranchRow = page.locator('.branch-list-row[data-branch-name="feature-browser"]');
+    await expect(reauthenticatedBranchRow).toBeVisible();
+    await expect(reauthenticatedBranchRow.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+    await expect(reauthenticatedBranchRow.getByRole("button", { name: "Confirm delete" })).toHaveCount(0);
+    await page.unroute(expiredBranchEndpoint, rejectExpiredBranchDelete);
+
+    await reauthenticatedBranchRow.getByRole("button", { name: "Delete", exact: true }).click();
+    const reauthenticatedDeleteResponsePromise = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/branches`),
+    );
+    await reauthenticatedBranchRow.getByRole("button", { name: "Confirm delete" }).click();
+    expect((await reauthenticatedDeleteResponsePromise).ok()).toBe(true);
+    expect(expiredDeleteAttempts).toBe(1);
+    expect(deleteRequests[2]).toMatchObject({ action: "delete", branch: "feature-browser", expectedSha: movedTip });
+    expect(deleteRequests[3]).toEqual(deleteRequests[2]);
+    await expect(reauthenticatedBranchRow).toHaveCount(0);
+
     await page.goto(`/${org}/${repo}/releases/new`);
     const releaseEndpoint = `**/api/${org}/${repo}/releases`;
     let releaseCreateAttempts = 0;
