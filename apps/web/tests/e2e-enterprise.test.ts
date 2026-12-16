@@ -112,6 +112,46 @@ async function installBaseAdvanceRace(gitDir: string, oldSha: string, newSha: st
   return markerPath;
 }
 
+async function installProtectedPushBarrier(gitDir: string): Promise<{
+  startedPath: string;
+  releasePath: string;
+  restore(): Promise<void>;
+}> {
+  const hookPath = path.join(gitDir, "hooks", "pre-receive");
+  const originalHookPath = path.join(gitDir, "hooks", "pre-receive-protection-original");
+  const startedPath = path.join(gitDir, "hooks", "protection-push-started");
+  const releasePath = path.join(gitDir, "hooks", "protection-push-release");
+  await copyFile(hookPath, originalHookPath);
+  await writeFile(hookPath, [
+    "#!/bin/sh",
+    'updates="$(mktemp)"',
+    'cat > "$updates"',
+    `${shellQuote(originalHookPath)} < "$updates"`,
+    "hook_status=$?",
+    'if [ "$hook_status" -ne 0 ]; then rm -f "$updates"; exit "$hook_status"; fi',
+    'while read old new ref; do',
+    '  if [ "$ref" = "refs/heads/main" ]; then',
+    `    : > ${shellQuote(startedPath)}`,
+    `    while [ ! -f ${shellQuote(releasePath)} ]; do sleep 0.02; done`,
+    "  fi",
+    'done < "$updates"',
+    'rm -f "$updates"',
+    "exit 0",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return {
+    startedPath,
+    releasePath,
+    async restore() {
+      await writeFile(releasePath, "release\n");
+      await copyFile(originalHookPath, hookPath);
+      await rm(originalHookPath, { force: true });
+      await rm(startedPath, { force: true });
+      await rm(releasePath, { force: true });
+    },
+  };
+}
+
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
@@ -377,6 +417,62 @@ describe("rebase merge strategy", () => {
         AND type = 'pr_merged' AND data->>'number' = $1
     `, [String(prBody.number)]);
     expect(mergeActivities.rows[0]?.count).toBe(1);
+
+    // Once Git has built the merge and is pushing it, a protection update
+    // must wait. This makes the merge's final policy check and ref update
+    // atomic with respect to changes made in repository settings.
+    await git(["-C", work, "checkout", "--quiet", "-b", "feature-protection-race", "main"]);
+    await git(["-C", work, "commit", "--allow-empty", "--quiet", "-m", "protection race change"]);
+    await git(["-C", work, "push", "--quiet", pushUrl, "HEAD:refs/heads/feature-protection-race"]);
+    const protectionPrResponse = await sfetch("/api/corp/widget/pulls/new", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Protection race", head: "feature-protection-race", base: "main" }),
+    });
+    expect(protectionPrResponse.ok, await protectionPrResponse.clone().text()).toBe(true);
+    const protectionPr = await protectionPrResponse.json() as { number: number };
+    const protectionApproval = await fetch(`${BASE}/api/corp/widget/pulls/${protectionPr.number}/approvals`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: samCookie },
+      body: JSON.stringify({ state: "approved" }),
+    });
+    expect(protectionApproval.ok).toBe(true);
+
+    const protectionBarrier = await installProtectedPushBarrier(gitDir);
+    try {
+      const mergePromise = sfetch(`/corp/widget/pulls/${protectionPr.number}/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ strategy: "rebase" }),
+      });
+      const pushDeadline = Date.now() + 15_000;
+      let pushStarted = false;
+      while (Date.now() < pushDeadline) {
+        try {
+          await access(protectionBarrier.startedPath);
+          pushStarted = true;
+          break;
+        } catch { await new Promise((resolve) => setTimeout(resolve, 25)); }
+      }
+      expect(pushStarted).toBe(true);
+
+      let settingsSettled = false;
+      const settingsPromise = sfetch("/api/corp/widget/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ protectedBranches: [] }),
+      }).finally(() => { settingsSettled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(settingsSettled).toBe(false);
+
+      await writeFile(protectionBarrier.releasePath, "continue\n");
+      const [protectionMerge, settingsUpdate] = await Promise.all([mergePromise, settingsPromise]);
+      expect(protectionMerge.status).toBe(200);
+      expect(settingsUpdate.status).toBe(200);
+      expect(await settingsUpdate.json()).toMatchObject({ protectedBranches: [] });
+    } finally {
+      await protectionBarrier.restore();
+    }
   }, 300_000);
 });
 

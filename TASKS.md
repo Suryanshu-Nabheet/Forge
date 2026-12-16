@@ -127,7 +127,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 ## Core Git, PRs & Issue Workflows (`packages/git`, `packages/jobs`, `packages/db`)
 
 - [x] Crash the post-receive reconciliation after a Git ref update and before database sync; restart the server and verify startup repair restores the commit, branch, and PR head while queuing exactly one review, preview, and semantic-index job. A repeated no-op reconciliation leaves PR identity and job counts unchanged; `tests/e2e-git-flow.test.ts` passed 20/20. `pnpm check` passed (build, audit, 391 app tests, 26 recovery tests with 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (417 tests, 1 skipped).
-- [ ] Race pull-request merge against a branch-protection update and verify the merge transaction honors the latest protection state.
+- [x] Serialize branch-protection settings changes with the final PR merge policy check, Git ref update, and metadata commit; a deterministic receive-hook barrier verified settings waits for an in-flight merge, and `tests/e2e-enterprise.test.ts` passed 36/36. `pnpm check` passed (build, audit, 391 app tests, 26 recovery tests with 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (417 tests, 1 skipped).
 - [ ] Cover release edit and delete flows end to end, including tag consistency after deletion and duplicate-tag conflict recovery.
 - [ ] Verify release reads and mutations enforce repository visibility and write roles for anonymous users, members, and non-members.
 - [ ] Verify existing HTTP and SSH credentials immediately honor a repository visibility change across fetch and push operations.

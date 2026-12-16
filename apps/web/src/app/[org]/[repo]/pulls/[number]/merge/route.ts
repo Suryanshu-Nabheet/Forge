@@ -66,24 +66,8 @@ async function mergePullRequest({
   const r = gate.repo;
   const user = gate.user;
 
-  // Approval gate: merging INTO a protected branch requires ≥1 approval
-  // (from someone other than the PR author) and no outstanding
-  // changes_requested reviews.
-  const protectedRows = (await database.select({ protectedBranches: repositories.protectedBranches })
-    .from(repositories).where(eq(repositories.id, r.repoId)).limit(1))[0];
-  const isProtected = (protectedRows?.protectedBranches ?? ["main"]).includes(pr.baseBranch);
-  if (isProtected) {
-    const reviews = await database.select({ state: prApprovals.state, userId: prApprovals.userId })
-      .from(prApprovals).where(eq(prApprovals.prId, pr.id));
-    const blocking = reviews.some((v) => v.state === "changes_requested");
-    const approvals = reviews.filter((v) => v.state === "approved" && v.userId !== pr.authorId);
-    if (blocking) {
-      return NextResponse.json({ error: "changes were requested on this pull request" }, { status: 403 });
-    }
-    if (approvals.length === 0) {
-      return NextResponse.json({ error: "merging into a protected branch requires at least one approving review" }, { status: 403 });
-    }
-  }
+  const protectionDenied = await checkBranchProtection(database, r.repoId, pr);
+  if (protectionDenied) return protectionDenied;
 
   const gitDir = repoGitDir(org, repo);
 
@@ -125,38 +109,45 @@ async function mergePullRequest({
       await exec("git", ["-C", work, ...author, "merge", "--no-ff", "-m", `Merge pull request #${pr.number}: ${pr.title}`, `refs/heads/${pr.headBranch}`]);
     }
     mergeSha = (await exec("git", ["-C", work, "rev-parse", "HEAD"])).stdout.trim();
-    await exec("git", ["-C", work, "push", "--quiet", gitDir, `HEAD:refs/heads/${pr.baseBranch}`], {
-      env: { ...process.env, FORGE_ALLOW_PROTECTED_BRANCH_PUSH: "1" },
-    });
+    // Protection settings may change while Git prepares the merge. Recheck
+    // under the same lock used by settings updates, and hold it through the
+    // ref push and metadata commit so policy changes have a clear ordering.
+    return await withAdvisoryLock(r.repoId, "branch-protection-config", async (policyDatabase) => {
+      const latestProtectionDenied = await checkBranchProtection(policyDatabase, r.repoId, pr);
+      if (latestProtectionDenied) return latestProtectionDenied;
 
-    const mergedAt = new Date(Math.max(Date.now(), pr.updatedAt.getTime() + 1));
-    const [mergedPr] = await database.update(pullRequests).set({
-      status: "merged",
-      mergedCommitSha: mergeSha,
-      mergedAt,
-      updatedAt: mergedAt,
-    }).where(eq(pullRequests.id, pr.id))
-      .returning({ status: pullRequests.status, updatedAt: pullRequests.updatedAt });
-    if (!mergedPr) return NextResponse.json({ error: "pull request disappeared during merge" }, { status: 409 });
-    await stopPullRequestPreviews(pr.id, database);
+      await exec("git", ["-C", work, "push", "--quiet", gitDir, `HEAD:refs/heads/${pr.baseBranch}`], {
+        env: { ...process.env, FORGE_ALLOW_PROTECTED_BRANCH_PUSH: "1" },
+      });
 
-    const baseSha = await revParse(gitDir, pr.baseBranch);
-    if (baseSha) {
-      await database.update(branches)
+      const mergedAt = new Date(Math.max(Date.now(), pr.updatedAt.getTime() + 1));
+      const [mergedPr] = await policyDatabase.update(pullRequests).set({
+        status: "merged",
+        mergedCommitSha: mergeSha,
+        mergedAt,
+        updatedAt: mergedAt,
+      }).where(eq(pullRequests.id, pr.id))
+        .returning({ status: pullRequests.status, updatedAt: pullRequests.updatedAt });
+      if (!mergedPr) return NextResponse.json({ error: "pull request disappeared during merge" }, { status: 409 });
+      await stopPullRequestPreviews(pr.id, policyDatabase);
+
+      const baseSha = await revParse(gitDir, pr.baseBranch);
+      if (baseSha) {
+        await policyDatabase.update(branches)
         .set({ commitSha: baseSha, updatedAt: new Date() })
         .where(and(eq(branches.repoId, r.repoId), eq(branches.name, pr.baseBranch)));
-    }
+      }
 
-    await database.insert(activities).values({
-      repoId: r.repoId,
-      userId: user.id,
-      type: "pr_merged",
-      data: { title: pr.title, number: pr.number, strategy },
-    });
+      await policyDatabase.insert(activities).values({
+        repoId: r.repoId,
+        userId: user.id,
+        type: "pr_merged",
+        data: { title: pr.title, number: pr.number, strategy },
+      });
 
     // Close the loop: merged PR → its intent is done.
     if (pr.intentId) {
-      await database.update(intents).set({ status: "done", updatedAt: new Date() }).where(eq(intents.id, pr.intentId));
+      await policyDatabase.update(intents).set({ status: "done", updatedAt: new Date() }).where(eq(intents.id, pr.intentId));
     }
 
     // "Fixes #n" auto-close: GitHub-style closing keywords in the PR
@@ -169,7 +160,7 @@ async function mergePullRequest({
     for (const m of closingText.matchAll(closingKeywords)) {
       const num = Number(m[1]);
       if (num === pr.number || closedNumbers.has(num)) continue;
-      const target = (await database
+      const target = (await policyDatabase
         .select({ id: intents.id })
         .from(intents)
         .where(and(
@@ -179,8 +170,8 @@ async function mergePullRequest({
         ))
         .limit(1))[0];
       if (target) {
-        await database.update(intents).set({ status: "done", updatedAt: new Date(), closedAt: new Date() }).where(eq(intents.id, target.id));
-        await database.insert(activities).values({
+        await policyDatabase.update(intents).set({ status: "done", updatedAt: new Date(), closedAt: new Date() }).where(eq(intents.id, target.id));
+        await policyDatabase.insert(activities).values({
           repoId: r.repoId,
           userId: user.id,
           type: "intent_closed",
@@ -198,13 +189,14 @@ async function mergePullRequest({
       pullRequest: { number: pr.number, title: pr.title, base: pr.baseBranch, head: pr.headBranch, status: "merged" },
     }).catch(() => {});
 
-    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "pr.merge", targetType: "pr", targetId: `${org}/${repo}#${pr.number}`, data: { strategy } }, database);
-    return NextResponse.json({
-      ok: true,
-      merged: mergeSha,
-      strategy,
-      status: mergedPr.status,
-      statusVersion: mergedPr.updatedAt.toISOString(),
+      await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "pr.merge", targetType: "pr", targetId: `${org}/${repo}#${pr.number}`, data: { strategy } }, policyDatabase);
+      return NextResponse.json({
+        ok: true,
+        merged: mergeSha,
+        strategy,
+        status: mergedPr.status,
+        statusVersion: mergedPr.updatedAt.toISOString(),
+      });
     });
   } catch (err) {
     if (isBaseBranchPushConflict(err)) {
@@ -216,6 +208,24 @@ async function mergePullRequest({
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+async function checkBranchProtection(database: DbSession, repoId: number, pr: PullRequest): Promise<NextResponse | null> {
+  const protectedRows = (await database.select({ protectedBranches: repositories.protectedBranches })
+    .from(repositories).where(eq(repositories.id, repoId)).limit(1))[0];
+  if (!(protectedRows?.protectedBranches ?? ["main"]).includes(pr.baseBranch)) return null;
+
+  const reviews = await database.select({ state: prApprovals.state, userId: prApprovals.userId })
+    .from(prApprovals).where(eq(prApprovals.prId, pr.id));
+  const blocking = reviews.some((review) => review.state === "changes_requested");
+  const approvals = reviews.filter((review) => review.state === "approved" && review.userId !== pr.authorId);
+  if (blocking) {
+    return NextResponse.json({ error: "changes were requested on this pull request" }, { status: 403 });
+  }
+  if (approvals.length === 0) {
+    return NextResponse.json({ error: "merging into a protected branch requires at least one approving review" }, { status: 403 });
+  }
+  return null;
 }
 
 function isBaseBranchPushConflict(error: unknown): boolean {
