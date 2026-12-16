@@ -16,10 +16,18 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
   const [events, setEvents] = useState<string[]>(["push"]);
   const [newSecret, setNewSecret] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const settingsPath = `/${org}/${repo}/settings`;
+
+  function expiredSessionMessage(res: Response, action: string): string | null {
+    if (res.status !== 401) return null;
+    setSessionExpired(true);
+    return `Your session ended. This ${action} was not saved.`;
+  }
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -61,6 +69,8 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
         body: JSON.stringify({ url: url.trim(), events }),
       });
       const data = (await res.json()) as { secret?: string; error?: string };
+      const expiredMessage = expiredSessionMessage(res, "webhook");
+      if (expiredMessage) throw new Error(expiredMessage);
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       setNewSecret(data.secret ?? null);
       setUrl("");
@@ -80,6 +90,8 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }),
       });
+      const expiredMessage = expiredSessionMessage(res, "webhook deletion");
+      if (expiredMessage) throw new Error(expiredMessage);
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error ?? `failed (${res.status})`);
@@ -100,6 +112,8 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "redeliver", deliveryId }),
       });
+      const expiredMessage = expiredSessionMessage(res, "delivery retry");
+      if (expiredMessage) throw new Error(expiredMessage);
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error ?? `failed (${res.status})`);
@@ -126,7 +140,11 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
 
   return (
     <div className="space-y-4">
-      {error && <div className="text-[13px] text-[var(--red)]" role="alert">{error}</div>}
+      {error && (
+        <div className="text-[13px] text-[var(--red)]" role="alert">
+          {error}{sessionExpired && <> <a className="underline" href={`/login?next=${encodeURIComponent(settingsPath)}`}>Sign in to continue</a></>}
+        </div>
+      )}
 
       {newSecret && (
         <div className="card p-3 border-[var(--accent)]">
@@ -151,8 +169,9 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
             placeholder="https://ci.example.com/hooks/forge"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
+            disabled={sessionExpired}
           />
-          <button className="btn btn-primary text-xs" disabled={busy || !url.trim()} onClick={() => void create()}>
+          <button className="btn btn-primary text-xs" disabled={busy || sessionExpired || !url.trim()} onClick={() => void create()}>
             {busy ? "Adding…" : "Add webhook"}
           </button>
         </div>
@@ -164,6 +183,7 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
                 type="checkbox"
                 checked={events.includes(e)}
                 onChange={() => toggleEvent(e)}
+                disabled={sessionExpired}
                 className="accent-[var(--accent)]"
               />
               <span className="mono text-xs">{e}</span>
@@ -186,7 +206,7 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
                 <button
                   className="btn text-xs"
                   style={{ borderColor: "var(--red)", color: "var(--red)" }}
-                  disabled={busy}
+                  disabled={busy || sessionExpired}
                   onClick={() => void remove(h.id)}
                 >
                   Delete
@@ -211,7 +231,8 @@ export function WebhooksPanel({ org, repo }: { org: string; repo: string }) {
                         <span className="flex-1" />
                         <button
                           className="btn px-1.5 py-0.5 text-[10px]"
-                          disabled={busy}
+                          disabled={busy || sessionExpired}
+                          aria-label="Retry this delivery"
                           title="Retry this delivery"
                           onClick={() => void redeliver(d.id)}
                         >
