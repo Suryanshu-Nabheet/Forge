@@ -2206,6 +2206,52 @@ test.describe("Forge browser product flows", () => {
     await page.reload();
     await expect(page.getByText("Inline comment preserved for retry.", { exact: true })).toBeVisible();
 
+    let expiredInlineCommentAttempts = 0;
+    await page.route(commentEndpoint, async (route) => {
+      if (route.request().method() === "POST") {
+        expiredInlineCommentAttempts++;
+        await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session expired" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await inlineTrigger.click();
+    const expiredInlineDraft = "Keep this inline comment after session expiry.";
+    await inlineField.fill(expiredInlineDraft);
+    await inlineComposer.getByRole("button", { name: "Comment", exact: true }).click();
+    const expiredInlineAlert = inlineComposer.getByRole("alert");
+    await expect(expiredInlineAlert).toContainText("Your session ended. This comment was not saved.");
+    await expect(expiredInlineAlert.getByRole("link", { name: "Sign in to continue" }))
+      .toHaveAttribute("href", `/login?next=${encodeURIComponent(`/${org}/${repo}/pulls/1`)}`);
+    await expect(inlineField).toHaveValue(expiredInlineDraft);
+    await expect(inlineComposer.getByRole("button", { name: "Comment", exact: true })).toBeDisabled();
+    expect(expiredInlineCommentAttempts).toBe(1);
+
+    await page.unroute(commentEndpoint);
+    await page.reload();
+    const replyTrigger = page.getByRole("button", { name: "Reply to inline comment" }).first();
+    await replyTrigger.click();
+    const replyField = page.getByRole("textbox", { name: "Write an inline reply" }).first();
+    const replyComposer = page.locator(".diff-comment-composer").filter({ has: replyField });
+    const expiredReplyDraft = "Keep this inline reply after session expiry.";
+    await replyField.fill(expiredReplyDraft);
+    await page.route(commentEndpoint, async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session expired" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await replyComposer.getByRole("button", { name: "Comment", exact: true }).click();
+    const expiredReplyAlert = replyComposer.getByRole("alert");
+    await expect(expiredReplyAlert).toContainText("Your session ended. This comment was not saved.");
+    await expect(expiredReplyAlert.getByRole("link", { name: "Sign in to continue" }))
+      .toHaveAttribute("href", `/login?next=${encodeURIComponent(`/${org}/${repo}/pulls/1`)}`);
+    await expect(replyField).toHaveValue(expiredReplyDraft);
+    await expect(replyComposer.getByRole("button", { name: "Comment", exact: true })).toBeDisabled();
+    await page.unroute(commentEndpoint);
+    await page.reload();
+
     const threadEndpoint = `**/api/${org}/${repo}/pulls/1/threads`;
     let threadResolutionAttempts = 0;
     await page.route(threadEndpoint, async (route) => {

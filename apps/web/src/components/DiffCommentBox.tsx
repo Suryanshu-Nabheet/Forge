@@ -76,6 +76,7 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
   const router = useRouter();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -94,7 +95,7 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
   }
 
   async function submit() {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || sessionExpired) return;
     setBusy(true);
     setError(null);
     setAnnouncement("Posting inline comment…");
@@ -111,6 +112,12 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; id?: number };
+      if (res.status === 401) {
+        setSessionExpired(true);
+        setError("Your session ended. This comment was not saved.");
+        setAnnouncement("");
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
       if (path !== undefined && line !== undefined && Number.isSafeInteger(data.id)) {
         setOptimisticComment({ id: data.id!, body: text.trim() });
@@ -171,7 +178,9 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
               }
             }}
           />
-          {error && <div className="text-[11px] text-[var(--red)] mt-1" role="alert">{error}</div>}
+          {error && <div className="text-[11px] text-[var(--red)] mt-1" role="alert">
+            {error}{sessionExpired && <> <a href={`/login?next=${encodeURIComponent(`/${org}/${repo}/pulls/${number}`)}`}>Sign in to continue</a>.</>}
+          </div>}
           <div className="flex justify-end gap-2 mt-1.5">
             <button className="btn px-2 py-0.5 text-xs" disabled={busy} onClick={() => {
               setOpen(false);
@@ -180,7 +189,7 @@ export function DiffCommentBox({ org, repo, number, path, line, side, inReplyTo,
               setAnnouncement("");
               restoreTriggerFocus();
             }}>Cancel</button>
-            <button className="btn btn-primary px-2 py-0.5 text-xs" disabled={busy || !text.trim()} onClick={() => void submit()}>
+            <button className="btn btn-primary px-2 py-0.5 text-xs" disabled={busy || sessionExpired || !text.trim()} onClick={() => void submit()}>
               {busy ? "Posting…" : "Comment"}
             </button>
           </div>
