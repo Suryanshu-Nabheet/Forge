@@ -27,6 +27,16 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
   const [state, setState] = useState(social);
   const [busy, setBusy] = useState<"" | "star" | "watch" | "fork">("");
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const signInHref = `/login?next=${encodeURIComponent(`/${org}/${repo}`)}`;
+
+  function expiredSessionMessage(res: Response, action: "star" | "watch" | "fork"): string | null {
+    if (res.status !== 401) return null;
+    setSessionExpired(true);
+    if (action === "star") return "Your session ended. The repository was not starred.";
+    if (action === "watch") return "Your session ended. The repository was not added to your watch list.";
+    return "Your session ended. No fork was created.";
+  }
 
   async function toggle(kind: "star" | "watch") {
     if (!signedIn) {
@@ -37,14 +47,16 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
     setError(null);
     try {
       const res = await fetch(`/api/${org}/${repo}/${kind}`, { method: "POST" });
-      const data = (await res.json()) as { starred?: boolean; watching?: boolean; stars?: number; watchers?: number; error?: string };
-      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      const data = (await res.json().catch(() => null)) as { starred?: boolean; watching?: boolean; stars?: number; watchers?: number; error?: string } | null;
+      const expiredMessage = expiredSessionMessage(res, kind);
+      if (expiredMessage) throw new Error(expiredMessage);
+      if (!res.ok) throw new Error(data?.error ?? `failed (${res.status})`);
       setState((s) => ({
         ...s,
-        starred: data.starred ?? s.starred,
-        watching: data.watching ?? s.watching,
-        stars: data.stars ?? s.stars,
-        watchers: data.watchers ?? s.watchers,
+        starred: data?.starred ?? s.starred,
+        watching: data?.watching ?? s.watching,
+        stars: data?.stars ?? s.stars,
+        watchers: data?.watchers ?? s.watchers,
       }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -62,9 +74,11 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
     setError(null);
     try {
       const res = await fetch(`/api/${org}/${repo}/fork`, { method: "POST" });
-      const data = (await res.json()) as { orgSlug?: string; name?: string; error?: string };
-      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
-      window.location.href = `/${data.orgSlug ?? org}/${data.name ?? repo}`;
+      const data = (await res.json().catch(() => null)) as { orgSlug?: string; name?: string; error?: string } | null;
+      const expiredMessage = expiredSessionMessage(res, "fork");
+      if (expiredMessage) throw new Error(expiredMessage);
+      if (!res.ok) throw new Error(data?.error ?? `failed (${res.status})`);
+      window.location.href = `/${data?.orgSlug ?? org}/${data?.name ?? repo}`;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy("");
@@ -73,10 +87,14 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
 
   return (
     <div className="repo-social">
-      {error && <span className="text-xs text-[var(--red)]" role="alert" aria-atomic="true">{error}</span>}
+      {error && (
+        <span className="text-xs text-[var(--red)]" role="alert" aria-atomic="true">
+          {error}{sessionExpired && <> <a className="underline" href={signInHref}>Sign in to continue</a></>}
+        </span>
+      )}
       <button
         className="btn text-xs flex items-center gap-1.5"
-        disabled={busy !== ""}
+        disabled={busy !== "" || sessionExpired}
         onClick={() => void toggle("star")}
         title={state.starred ? "Unstar" : "Star"}
       >
@@ -88,7 +106,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
       </button>
       <button
         className="btn text-xs flex items-center gap-1.5"
-        disabled={busy !== ""}
+        disabled={busy !== "" || sessionExpired}
         onClick={() => void toggle("watch")}
         title={state.watching ? "Unwatch" : "Watch"}
       >
@@ -100,7 +118,7 @@ export function RepoSocialButtons({ org, repo, social, signedIn, forkedFrom }: {
       </button>
       <button
         className="btn text-xs flex items-center gap-1.5"
-        disabled={busy !== "" || forkedFrom !== null}
+        disabled={busy !== "" || sessionExpired || forkedFrom !== null}
         onClick={() => void fork()}
         title={forkedFrom ? "This repo is a fork" : "Fork this repository"}
       >
