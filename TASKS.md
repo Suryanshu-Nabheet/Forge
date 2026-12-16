@@ -4,7 +4,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## UI/UX & Keyboard-First Polish (`apps/web`)
 
-- [x] Restore focus to the file-finder trigger after successful route navigation when Next changes focus during the transition; the focused mobile/rapid-selection browser flow passed, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root typecheck passed, and root `pnpm test` passed (406 tests; 10 skipped).
+- [x] Restore focus to the file-finder trigger after successful route navigation when Next changes focus during the transition, including after a delayed superseded RSC response; the focused production Chromium product flow passed (1/1, 1.4 minutes). Full-suite verification for the current branch remains open below.
 
 - [x] Preserve issue-comment drafts and provide a return-to-issue sign-in path when posting or replying returns 401; the isolated session-expiry browser regression passed both create and reply recovery, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (406 tests; 10 skipped).
 - [x] Preserve pull-request inline-comment drafts and provide sign-in recovery after 401; the focused PR browser scenario passed 1/1, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root typecheck passed, and root `pnpm test` passed (406 tests; 10 skipped).
@@ -194,7 +194,8 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [ ] Investigate the load-sensitive timeout in `e2e-security.test.ts` organization member owner-protection coverage; it timed out once at 120 seconds in the full `pnpm check` app suite, then passed in 78.6 seconds in `pnpm test` (415 passed, 1 skipped). Keep the timeout as-is until the cause of the variance is understood.
 - [x] Keep Redis SSE expiry-metric coverage deterministic under full-suite load; retain a live lease to keep the sorted-set key available for stale-lease observation, and verify the full quota unit file (6 passed) plus root `pnpm test` (415 passed, 1 skipped).
 - [ ] Investigate the star/fork browser navigation that exceeded its 10-second URL assertion once; the full run eventually reached the target page after the assertion timed out, while the same scenario passed in a previous 21/21 Chromium run.
-- [ ] Run the full browser suite to green after the isolated member-session and live-log regressions; recent full runs stopped on intermittent repository creation and star/fork navigation timeouts, while each focused regression passed independently.
+- [x] Run the full browser suite to green after the isolated member-session, social-action, responsive-webhook, and live-log regressions; production Chromium passed 24/24, including the delayed file-finder RSC race.
+- [ ] Isolate `e2e-git-flow.test.ts` from residual database state: the broad root test run found one pre-existing user where the Git-flow test expects an empty database, causing four dependent checks to fail or skip; the file passed 19/19 when run alone against a freshly reset database.
 
 - [ ] Restart Redis while a signup rate-limit bucket is active and verify the documented limiter behavior does not accidentally reset the installation-wide abuse boundary.
 - [ ] Verify a server cannot admit SSE streams after its quota epoch is durable in Postgres but Redis initialization fails partway through recovery; retry startup without creating a second epoch.

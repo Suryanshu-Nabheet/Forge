@@ -209,9 +209,15 @@ function restoreFileFinderFocus(org: string, repo: string, destination: string):
     if (sessionStorage.getItem(key) !== destination) return;
     let attempts = 0;
     let finished = false;
+    let settleTimer: number | null = null;
+    let retryTimer: number | null = null;
+    let observer: MutationObserver | null = null;
     const finish = (clearDestination: boolean) => {
       if (finished) return;
       finished = true;
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      observer?.disconnect();
       window.removeEventListener("pointerdown", cancelRestore);
       window.removeEventListener("keydown", cancelRestore);
       if (clearDestination && sessionStorage.getItem(key) === destination) sessionStorage.removeItem(key);
@@ -227,21 +233,32 @@ function restoreFileFinderFocus(org: string, repo: string, destination: string):
       const trigger = [...document.querySelectorAll<HTMLButtonElement>(".code-file-search-trigger")]
         .find((button) => button.getClientRects().length > 0 && !button.closest("[hidden]"));
       if (!trigger) {
-        if (attempts++ < 8) window.setTimeout(restore, 50);
+        if (attempts++ < 40) retryTimer = window.setTimeout(restore, 50);
         else finish(true);
         return;
       }
-      trigger.focus();
+      const activeElement = document.activeElement;
+      if (activeElement === document.body || activeElement === document.documentElement || !activeElement?.isConnected) {
+        trigger.focus();
+      }
       if (document.activeElement === trigger) {
-        finish(true);
+        // A slower, superseded RSC response can replace the route controls
+        // after the current route rendered. Keep focus recovery armed briefly
+        // so that replacement does not strand keyboard users on the document.
+        if (settleTimer === null) settleTimer = window.setTimeout(() => finish(true), 2_000);
+        retryTimer = window.setTimeout(restore, 50);
         return;
       }
-      if (attempts++ < 8) window.setTimeout(restore, 50);
+      if (attempts++ < 40) retryTimer = window.setTimeout(restore, 50);
       else finish(true);
     };
     window.addEventListener("pointerdown", cancelRestore, { once: true });
     window.addEventListener("keydown", cancelRestore, { once: true });
-    window.setTimeout(restore, 50);
+    observer = new MutationObserver(() => {
+      if (document.activeElement === document.body || !document.activeElement?.isConnected) restore();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    retryTimer = window.setTimeout(restore, 50);
   } catch {
     // Focus restoration is best effort when storage is unavailable.
   }
