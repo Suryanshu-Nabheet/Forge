@@ -22,12 +22,19 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const signInHref = `/login?next=${encodeURIComponent(`/${org}`)}`;
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch(`/api/orgs/${org}/members`);
       const data = (await res.json().catch(() => null)) as { members?: unknown; error?: string } | null;
+      if (res.status === 401) {
+        setSessionExpired(true);
+        setLoadError("Your session ended. Sign in to reload organization members.");
+        return;
+      }
       if (!res.ok) throw new Error(data?.error ?? `Could not load members (${res.status}).`);
       if (!data || !Array.isArray(data.members)) throw new Error("Could not load the organization member list.");
       setMembers(data.members as Member[]);
@@ -48,8 +55,13 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ handle, role: newRole }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (res.status === 401) {
+        setSessionExpired(true);
+        setError("Your session ended. The member was not added.");
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error ?? `failed (${res.status})`);
       setHandle("");
       await load();
     } catch (e) {
@@ -65,8 +77,13 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, role }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (res.status === 401) {
+        setSessionExpired(true);
+        setError("Your session ended. The member role was not changed.");
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error ?? `failed (${res.status})`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -82,8 +99,13 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error ?? `failed (${res.status})`);
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (res.status === 401) {
+        setSessionExpired(true);
+        setError("Your session ended. The member was not removed.");
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error ?? `failed (${res.status})`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -102,8 +124,10 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
         <div className="card p-4 text-[13px] text-[var(--text-dim)]" role="status">Loading organization members…</div>
       ) : loadError ? (
         <div className="card p-4 flex items-center justify-between gap-3 flex-wrap">
-          <p className="text-[13px] text-[var(--red)]" role="alert">{loadError}</p>
-          <button className="btn text-xs" disabled={busy} onClick={() => void load()}>Retry loading members</button>
+          <p className="text-[13px] text-[var(--red)]" role="alert">
+            {loadError}{sessionExpired && <> <a className="underline" href={signInHref}>Sign in to continue</a></>}
+          </p>
+          {!sessionExpired && <button className="btn text-xs" disabled={busy} onClick={() => void load()}>Retry loading members</button>}
         </div>
       ) : members.length === 0 ? (
         <div className="card p-4 text-[13px] text-[var(--text-dim)]">No organization members yet.</div>
@@ -124,14 +148,14 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
                     id={`member-role-${m.userId}`}
                     className="input !w-auto !py-1 text-xs"
                     value={m.role}
-                    disabled={busy}
+                    disabled={busy || sessionExpired}
                     onChange={(e) => void changeRole(m.userId, e.target.value as OrgMemberRole)}
                   >
                     <option value="read">Read</option>
                     <option value="write">Write</option>
                     <option value="admin">Admin</option>
                   </select>
-                  <button className="btn text-xs" disabled={busy} onClick={() => void remove(m.userId, m.handle)}>Remove</button>
+                  <button className="btn text-xs" disabled={busy || sessionExpired} onClick={() => void remove(m.userId, m.handle)}>Remove</button>
                 </>
               )}
             </div>
@@ -146,6 +170,7 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
             className="input"
             placeholder="Add member by handle (e.g. grace)"
             value={handle}
+            disabled={sessionExpired}
             onChange={(e) => setHandle(e.target.value)}
           />
           <label className="sr-only" htmlFor="new-member-role">New member role</label>
@@ -153,19 +178,23 @@ export function OrgMembers({ org, you }: { org: string; you: string }) {
             id="new-member-role"
             className="input !w-auto text-xs"
             value={newRole}
-            disabled={busy}
+            disabled={busy || sessionExpired}
             onChange={(e) => setNewRole(e.target.value as OrgMemberRole)}
           >
             <option value="read">Read</option>
             <option value="write">Write</option>
             <option value="admin">Admin</option>
           </select>
-          <button className="btn btn-primary text-xs" disabled={busy || !handle.trim()} onClick={() => void add()}>
+          <button className="btn btn-primary text-xs" disabled={busy || sessionExpired || !handle.trim()} onClick={() => void add()}>
             {busy ? "…" : "Add member"}
           </button>
         </div>
       )}
-      {error && <div className="text-[13px] text-[var(--red)] mt-2" role="alert">{error}</div>}
+      {error && (
+        <div className="text-[13px] text-[var(--red)] mt-2" role="alert">
+          {error}{sessionExpired && <> <a className="underline" href={signInHref}>Sign in to continue</a></>}
+        </div>
+      )}
     </section>
   );
 }
