@@ -689,6 +689,125 @@ describe("webhooks", () => {
   });
 });
 
+describe("release visibility and role authorization", () => {
+  const owner = { cookie: "" };
+  const reader = { cookie: "" };
+  const writer = { cookie: "" };
+  const stranger = { cookie: "" };
+  const privateReleases = "/api/releaseowner/private-repo/releases";
+
+  beforeAll(async () => {
+    for (const account of [
+      { jar: owner, email: "release-owner@soc.dev", name: "Release Owner", handle: "releaseowner" },
+      { jar: reader, email: "release-reader@soc.dev", name: "Release Reader", handle: "releasereader" },
+      { jar: writer, email: "release-writer@soc.dev", name: "Release Writer", handle: "releasewriter" },
+      { jar: stranger, email: "release-stranger@soc.dev", name: "Release Stranger", handle: "releasestranger" },
+    ]) {
+      const response = await jarFetch(account.jar)("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: account.email, name: account.name, handle: account.handle, password: "longpassword1" }),
+      });
+      expect(response.status).toBe(200);
+    }
+
+    const createPrivate = await jarFetch(owner)("/api/repos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgSlug: "releaseowner", name: "private-repo", visibility: "private" }),
+    });
+    expect(createPrivate.status).toBe(200);
+    const createPublic = await jarFetch(owner)("/api/repos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgSlug: "releaseowner", name: "public-repo", visibility: "public" }),
+    });
+    expect(createPublic.status).toBe(200);
+
+    await db.query(`
+      INSERT INTO org_members (org_id, user_id, role)
+      SELECT org.id, users.id, account.role
+      FROM organizations org
+      JOIN (VALUES ('releasereader', 'read'), ('releasewriter', 'write')) AS account(handle, role)
+        ON true
+      JOIN users ON users.handle = account.handle
+      WHERE org.slug = 'releaseowner'
+      ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role
+    `);
+
+    const work = await mkdtemp(path.join(tmpdir(), "release-seed-"));
+    try {
+      await exec("git", ["init", "--quiet", work]);
+      await exec("git", ["-C", work, "config", "user.name", "Release Owner"]);
+      await exec("git", ["-C", work, "config", "user.email", "releaseowner@soc.dev"]);
+      await writeFile(path.join(work, "README.md"), "release target\n");
+      await exec("git", ["-C", work, "add", "."]);
+      await exec("git", ["-C", work, "commit", "--quiet", "-m", "seed release target"]);
+      await exec("git", ["--git-dir", path.join(DATA, "repos", "releaseowner", "private-repo.git"), "fetch", "--quiet", work, "HEAD:refs/heads/main"]);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
+
+  it("limits private release reads and writes to the right repository roles", async () => {
+    const publicAnonymous = await fetch(`${BASE}/api/releaseowner/public-repo/releases`);
+    expect(publicAnonymous.status).toBe(200);
+    expect(await publicAnonymous.json()).toMatchObject({ releases: [] });
+
+    const anonymousPrivate = await fetch(`${BASE}${privateReleases}`);
+    expect(anonymousPrivate.status).toBe(404);
+    const strangerPrivate = await jarFetch(stranger)(privateReleases);
+    expect(strangerPrivate.status).toBe(404);
+
+    const published = await jarFetch(owner)(privateReleases, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName: "v1.0.0", name: "Initial release" }),
+    });
+    expect(published.status).toBe(200);
+
+    for (const member of [reader, writer]) {
+      const list = await jarFetch(member)(privateReleases);
+      expect(list.status).toBe(200);
+      expect(await list.json()).toMatchObject({ releases: [{ tagName: "v1.0.0", name: "Initial release" }] });
+    }
+
+    const anonymousMutation = await fetch(`${BASE}${privateReleases}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName: "v1.1.0" }),
+    });
+    expect(anonymousMutation.status).toBe(401);
+    const strangerMutation = await jarFetch(stranger)(privateReleases, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName: "v1.1.0" }),
+    });
+    expect(strangerMutation.status).toBe(403);
+    const readMutation = await jarFetch(reader)(privateReleases, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName: "v1.1.0" }),
+    });
+    expect(readMutation.status).toBe(403);
+
+    const writeMutation = await jarFetch(writer)(privateReleases, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName: "v1.1.0", name: "Writer release" }),
+    });
+    expect(writeMutation.status).toBe(200);
+    const finalList = await jarFetch(owner)(privateReleases);
+    expect(finalList.status).toBe(200);
+    expect(await finalList.json()).toMatchObject({
+      releases: [
+        { tagName: "v1.1.0", name: "Writer release" },
+        { tagName: "v1.0.0", name: "Initial release" },
+      ],
+    });
+  });
+});
+
 describe("graceful SSH shutdown", () => {
   it("stops new SSH sessions and exits an active Git transfer within the deadline", async () => {
     const work = await mkdtemp(path.join(tmpdir(), "ssh-shutdown-seed-"));
