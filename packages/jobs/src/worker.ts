@@ -50,6 +50,7 @@ let ssePublish: SsePublishFn = () => {};
 
 // Track in-flight job completions so shutdown can drain them.
 const inFlightJobs = new Set<Promise<void>>();
+const semanticIndexAbortControllers = new Map<number, AbortController>();
 
 export async function startWorker(publish?: SsePublishFn): Promise<void> {
   if (running) return;
@@ -61,12 +62,13 @@ export async function startWorker(publish?: SsePublishFn): Promise<void> {
 }
 
 /**
- * Stop claiming and wait for in-flight jobs to finish (bounded by timeoutMs).
- * Jobs still running after the timeout are left 'active' — the reaper
- * requeues them for another worker once the grace period passes.
+ * Stop claiming, cancel in-flight semantic indexes, and drain jobs (bounded by timeoutMs).
+ * Cancelled indexes clean their staging and return to the queue when cancellation
+ * completes. Jobs still running after the timeout remain 'active' for lease recovery.
  */
 export async function stopWorker(timeoutMs = 30_000): Promise<void> {
   running = false; // poll loop exits; no new claims
+  for (const controller of semanticIndexAbortControllers.values()) controller.abort();
   if (inFlightJobs.size === 0) return;
   console.log(`[worker:${WORKER_ID}] draining ${inFlightJobs.size} in-flight job(s)…`);
   const drained = Promise.allSettled([...inFlightJobs]);
@@ -463,6 +465,11 @@ async function runJob(job: Job): Promise<void> {
   if (!run) throw new Error("job run insert failed");
   const runId = run.id;
 
+  const semanticIndexController = queue === "semantic_index" ? new AbortController() : undefined;
+  if (semanticIndexController) {
+    semanticIndexAbortControllers.set(id, semanticIndexController);
+    if (!running) semanticIndexController.abort();
+  }
   const startedAt = Date.now();
   try {
     if (validationError) {
@@ -470,7 +477,7 @@ async function runJob(job: Job): Promise<void> {
       throw validationError;
     }
     if (!queuedJob) throw new InvalidQueuedJobError("queue payload validation did not produce a job");
-    const result = await dispatch(queuedJob, runId, id);
+    const result = await dispatch(queuedJob, runId, id, semanticIndexController?.signal);
     if (result?.deferred === true) {
       await db.transaction(async (tx) => {
         const deferred = await tx.update(jobQueue).set({
@@ -529,6 +536,8 @@ async function runJob(job: Job): Promise<void> {
       ));
       await tx.update(jobRuns).set({ status: "failed", error: message, finishedAt: new Date() }).where(eq(jobRuns.id, runId));
     });
+  } finally {
+    if (semanticIndexController) semanticIndexAbortControllers.delete(id);
   }
 }
 
@@ -540,12 +549,12 @@ type Job = ClaimedJob;
 
 interface JobResult { [k: string]: unknown }
 
-async function dispatch(job: QueuedJob, runId: number, jobId: number): Promise<JobResult | null> {
+async function dispatch(job: QueuedJob, runId: number, jobId: number, signal?: AbortSignal): Promise<JobResult | null> {
   switch (job.queue) {
     case "pr_review":
       return runPrReview(job.payload, runId);
     case "semantic_index":
-      return runSemanticIndex(job.payload, runId, jobId);
+      return runSemanticIndex(job.payload, runId, jobId, signal);
     case "qa_answer":
       return runQaAnswer(job.payload, runId);
     case "intent_plan":
@@ -672,7 +681,7 @@ async function runPrReviewInner(payload: { repoId: number; prId: number }, runId
   return { findings: analysis.findings.length, riskScore: analysis.riskScore, mode: analysis.mode };
 }
 
-async function runSemanticIndex(payload: { repoId: number; branch: string; commitSha: string }, runId: number, jobId: number): Promise<JobResult> {
+async function runSemanticIndex(payload: { repoId: number; branch: string; commitSha: string }, runId: number, jobId: number, signal?: AbortSignal): Promise<JobResult> {
   const repoRows = await db
     .select({ name: repositories.name, slug: organizations.slug })
     .from(repositories)
@@ -761,6 +770,7 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
     let dimension: number | null = null;
     const indexingStartedAt = performance.now();
     const assertRuntimeBudget = () => {
+      signal?.throwIfAborted();
       if (performance.now() - indexingStartedAt >= MAX_SEMANTIC_INDEX_RUNTIME_MS) {
         throw new SemanticIndexBudgetExceededError(
           `Semantic index runtime budget exceeded (${MAX_SEMANTIC_INDEX_RUNTIME_MS} ms). Raise FORGE_SEMANTIC_INDEX_MAX_RUNTIME_MS or split the repository before retrying.`,
@@ -821,7 +831,7 @@ async function runSemanticIndex(payload: { repoId: number; branch: string; commi
         assertRuntimeBudget();
         const batch = chunks.slice(offset, offset + EMBEDDING_CHUNK_BATCH_SIZE);
         assertChunkBudget(batch.length);
-        const embedded = await withAiProviderSlot(() => embedChunks(batch));
+        const embedded = await withAiProviderSlot(() => embedChunks(batch, { signal }), { signal });
         assertRuntimeBudget();
         assertChunkBudget(embedded.length);
         for (const chunk of embedded) {

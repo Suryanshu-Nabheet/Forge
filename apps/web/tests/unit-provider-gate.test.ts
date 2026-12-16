@@ -36,6 +36,28 @@ describe("AI provider concurrency gate", () => {
     await expect(runWithLimit(async () => "available")).resolves.toBe("available");
   });
 
+  it("cancels active and queued work without leaking a provider slot", async () => {
+    const runWithLimit = createConcurrencyGate(1);
+    const activeController = new AbortController();
+    const queuedController = new AbortController();
+    const calls: string[] = [];
+    const active = runWithLimit(() => new Promise<never>((_resolve, reject) => {
+      activeController.signal.addEventListener("abort", () => reject(activeController.signal.reason), { once: true });
+    }), { signal: activeController.signal });
+    const queued = runWithLimit(async () => {
+      calls.push("queued");
+    }, { signal: queuedController.signal });
+
+    queuedController.abort();
+    await expect(queued).rejects.toMatchObject({ name: "AbortError" });
+    activeController.abort();
+    await expect(active).rejects.toMatchObject({ name: "AbortError" });
+    await expect(runWithLimit(async () => {
+      calls.push("retry");
+    })).resolves.toBeUndefined();
+    expect(calls).toEqual(["retry"]);
+  });
+
   it("rejects invalid concurrency limits", () => {
     expect(() => createConcurrencyGate(0)).toThrow(RangeError);
     expect(() => createConcurrencyGate(1.5)).toThrow(RangeError);

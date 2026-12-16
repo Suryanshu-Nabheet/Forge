@@ -1188,6 +1188,102 @@ describe("production recovery paths", () => {
     }
   }, 60_000);
 
+  it("cancels an in-flight semantic-index batch on shutdown and retries after staging cleanup", async () => {
+    const storageRoot = path.join(tempRoot, "worker-storage-index-cancel");
+    const repoName = "index-cancel";
+    const markdown = Array.from({ length: 205 }, (_, index) => `# Section ${index}\nIndexed section ${index}`).join("\n");
+    const repoId = await createIndexRaceRepository(storageRoot, repoName, { "README.md": markdown });
+    const { port, requestCount, releaseThirdRequest, close } = await startStagingEmbeddingFixture();
+    const endpoint = `http://127.0.0.1:${port}/embeddings`;
+    const providerKey = testEmbeddingProviderKey(endpoint, "batch-model", "2");
+    const queued = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('semantic_index', $1, 3) RETURNING id
+    `, [{ repoId: repoId.id, branch: "main", commitSha: repoId.commitSha }]);
+    const jobId = queued.rows[0]!.id;
+    await workerDb.query(`
+      INSERT INTO embedding_indexes (repo_id, branch, commit_sha, provider_key, model, dimension, status, job_id)
+      VALUES ($1, 'main', $2, $3, 'batch-model', NULL, 'queued', $4)
+    `, [repoId.id, repoId.commitSha, providerKey, jobId]);
+    await workerDb.query(`
+      INSERT INTO embeddings (repo_id, branch, path, line_start, line_end, symbol, kind, content, embedding)
+      VALUES ($1, 'main', 'previous.ts', 1, 1, 'previous', 'symbol', 'previous branch index', ARRAY[0, 1]::real[])
+    `, [repoId.id]);
+
+    let worker: ManagedWorker | undefined;
+    let retryWorker: ManagedWorker | undefined;
+    try {
+      worker = startWorker(30_000, {
+        FORGE_STORAGE_ROOT: storageRoot,
+        FORGE_EMBEDDINGS_URL: endpoint,
+        FORGE_EMBEDDINGS_MODEL: "batch-model",
+        FORGE_EMBEDDINGS_DIM: "2",
+        FORGE_AI_PROVIDER_CONCURRENCY: "1",
+        FORGE_AI_TIMEOUT_MS: "120000",
+      });
+      await waitForOutput(worker, "[worker:");
+      await waitFor(async () => requestCount(), (count) => count >= 3, "third embedding batch to pause", 30_000);
+      const beforeCancel = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main' AND job_id = $2
+      `, [repoId.id, jobId]);
+      expect(beforeCancel.rows[0]?.count).toBe(64);
+
+      await stopWorker(worker);
+      worker = undefined;
+      const cancelled = await workerDb.query<{ status: string; attempts: number }>(
+        "SELECT status, attempts FROM job_queue WHERE id = $1",
+        [jobId],
+      );
+      const failedIndex = await workerDb.query<{ status: string }>(
+        "SELECT status FROM embedding_indexes WHERE repo_id = $1 AND branch = 'main'",
+        [repoId.id],
+      );
+      const cleanedStaging = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging
+        WHERE repo_id = $1 AND branch = 'main' AND job_id = $2
+      `, [repoId.id, jobId]);
+      const retainedPublicIndex = await workerDb.query<{ content: string }>(`
+        SELECT content FROM embeddings WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      expect(cancelled.rows[0]).toMatchObject({ status: "queued", attempts: 1 });
+      expect(failedIndex.rows[0]?.status).toBe("failed");
+      expect(cleanedStaging.rows[0]?.count).toBe(0);
+      expect(retainedPublicIndex.rows).toEqual([{ content: "previous branch index" }]);
+
+      releaseThirdRequest();
+      retryWorker = startWorker(30_000, {
+        FORGE_STORAGE_ROOT: storageRoot,
+        FORGE_EMBEDDINGS_URL: endpoint,
+        FORGE_EMBEDDINGS_MODEL: "batch-model",
+        FORGE_EMBEDDINGS_DIM: "2",
+        FORGE_AI_PROVIDER_CONCURRENCY: "1",
+      });
+      await waitFor(async () => {
+        const result = await workerDb.query<{ status: string }>("SELECT status FROM job_queue WHERE id = $1", [jobId]);
+        return result.rows[0]?.status;
+      }, (status) => status === "done", "cancelled semantic index to retry and finish", 60_000);
+      const completedIndex = await workerDb.query<{ status: string }>(
+        "SELECT status FROM embedding_indexes WHERE repo_id = $1 AND branch = 'main'",
+        [repoId.id],
+      );
+      const finalStaging = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embedding_index_staging WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      const promotedVectors = await workerDb.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM embeddings WHERE repo_id = $1 AND branch = 'main'
+      `, [repoId.id]);
+      expect(completedIndex.rows[0]?.status).toBe("ready");
+      expect(finalStaging.rows[0]?.count).toBe(0);
+      expect(promotedVectors.rows[0]?.count).toBeGreaterThan(200);
+    } finally {
+      releaseThirdRequest();
+      if (worker) await stopWorker(worker);
+      if (retryWorker) await stopWorker(retryWorker);
+      await close();
+    }
+  }, 90_000);
+
   it("keeps the prior index and only reaps its own staging after the branch tip moves", async () => {
     const storageRoot = path.join(tempRoot, "worker-storage-branch-tip-race");
     const repoName = "index-branch-tip-race";
