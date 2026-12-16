@@ -217,7 +217,7 @@ export default async function IntentPage({ params }: { params: Promise<{ org: st
           number={intent.number}
           initial={intentComments}
           canComment={canEdit}
-          signInHref={!user ? `/login?next=${encodeURIComponent(`/${org}/${repo}/issues/${num}`)}` : undefined}
+          signInHref={`/login?next=${encodeURIComponent(`/${org}/${repo}/issues/${num}`)}`}
         />
       </div>
       {canEdit && (

@@ -43,6 +43,10 @@ test("shows sign-in recovery when an issue mutation loses its session", async ({
     });
     expect(issue.ok(), `issue setup returned HTTP ${issue.status()}`).toBe(true);
     expect(await issue.json()).toMatchObject({ number: 1 });
+    const seedComment = await page.request.post(`${baseURL}/api/${account.handle}/${repo}/issues/1/comments`, {
+      data: { body: "Existing discussion thread." },
+    });
+    expect(seedComment.ok(), `comment setup returned HTTP ${seedComment.status()}`).toBe(true);
 
     await page.goto(issuePath);
     await expect(page.getByRole("heading", { name: "Session expiry fixture" })).toBeVisible();
@@ -92,6 +96,40 @@ test("shows sign-in recovery when an issue mutation loses its session", async ({
     await page.reload();
     await expect(page.getByRole("heading", { name: "Session expiry fixture" })).toBeVisible();
     await expect(page.locator(".intent-status-pill")).toHaveText("Open");
+
+    const commentsPath = `/api/${account.handle}/${repo}/issues/1/comments`;
+    await page.route(commentsPath, (route) => route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "session expired" }),
+    }));
+    const commentDraft = "Keep this new comment as a draft.";
+    await page.getByLabel("Write a comment").fill(commentDraft);
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    const commentAlert = page.getByRole("alert").filter({ hasText: "Your session ended" });
+    await expect(commentAlert).toContainText("This comment was not saved.");
+    await expect(commentAlert.getByRole("link", { name: "Sign in to continue" }))
+      .toHaveAttribute("href", `/login?next=${encodeURIComponent(issuePath)}`);
+    await expect(page.getByLabel("Write a comment")).toHaveValue(commentDraft);
+    await expect(page.getByRole("button", { name: "Comment", exact: true })).toBeDisabled();
+
+    await page.unroute(commentsPath);
+    await page.reload();
+    await page.getByRole("article").filter({ hasText: "Existing discussion thread." }).getByRole("button", { name: "Reply" }).click();
+    const replyDraft = "Keep this reply as a draft too.";
+    await page.getByLabel("Write a reply").fill(replyDraft);
+    await page.route(commentsPath, (route) => route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "session expired" }),
+    }));
+    await page.getByRole("button", { name: "Post reply" }).click();
+    const replyAlert = page.getByRole("alert").filter({ hasText: "Your session ended" });
+    await expect(replyAlert.getByRole("link", { name: "Sign in to continue" }))
+      .toHaveAttribute("href", `/login?next=${encodeURIComponent(issuePath)}`);
+    await expect(page.getByLabel("Write a reply")).toHaveValue(replyDraft);
+    await expect(page.getByRole("button", { name: "Post reply" })).toBeDisabled();
+    await page.unroute(commentsPath);
   } finally {
     if (organizationCreated) await database.query("DELETE FROM organizations WHERE slug = $1", [account.handle]);
     await database.end();

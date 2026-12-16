@@ -58,13 +58,13 @@ export function IntentDiscussion({ org, repo, number, initial, canComment, signI
                   ))}
                 </div>
               )}
-              {canComment && <IntentCommentComposer org={org} repo={repo} number={number} inReplyTo={comment.id} onPosted={onPosted} />}
+              {canComment && <IntentCommentComposer org={org} repo={repo} number={number} inReplyTo={comment.id} onPosted={onPosted} signInHref={signInHref} />}
             </article>
           ))}
         </div>
       )}
 
-      {canComment ? <IntentCommentComposer org={org} repo={repo} number={number} onPosted={onPosted} /> : (
+      {canComment ? <IntentCommentComposer org={org} repo={repo} number={number} onPosted={onPosted} signInHref={signInHref} /> : (
         <div className="intent-discussion-permission">
           <MessageCircle size={15} aria-hidden="true" />
           <p>You need repository write access to join this discussion.</p>
@@ -93,12 +93,13 @@ function CommentHeader({ comment, isReply = false }: { comment: IntentComment; i
   );
 }
 
-function IntentCommentComposer({ org, repo, number, inReplyTo, onPosted }: {
-  org: string; repo: string; number: number; inReplyTo?: number; onPosted: (comment: IntentComment) => void;
+function IntentCommentComposer({ org, repo, number, inReplyTo, onPosted, signInHref }: {
+  org: string; repo: string; number: number; inReplyTo?: number; onPosted: (comment: IntentComment) => void; signInHref?: string;
 }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(inReplyTo === undefined);
   const reply = inReplyTo !== undefined;
@@ -107,7 +108,7 @@ function IntentCommentComposer({ org, repo, number, inReplyTo, onPosted }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || sessionExpired) return;
     setBusy(true);
     setError(null);
     try {
@@ -117,6 +118,11 @@ function IntentCommentComposer({ org, repo, number, inReplyTo, onPosted }: {
         body: JSON.stringify({ body: text.trim(), ...(reply ? { inReplyTo } : {}) }),
       });
       const data = await res.json().catch(() => ({})) as { error?: string; comment?: IntentComment };
+      if (res.status === 401) {
+        setSessionExpired(true);
+        setError("Your session ended. This comment was not saved.");
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? `Could not post comment (${res.status}).`);
       if (!data.comment) throw new Error("The comment was saved, but the server did not return it. Refresh the page to see it.");
       onPosted(data.comment);
@@ -147,12 +153,14 @@ function IntentCommentComposer({ org, repo, number, inReplyTo, onPosted }: {
         maxLength={20000}
         required
       />
-      {error && <div className="intent-comment-error" role="alert">{error}</div>}
+      {error && <div className="intent-comment-error" role="alert">
+        {error}{sessionExpired && signInHref && <> <a href={signInHref}>Sign in to continue</a>.</>}
+      </div>}
       <div className="intent-comment-composer-footer">
         <span>Markdown supported · {text.length}/20,000</span>
         <div>
           {reply && <button className="btn" type="button" disabled={busy} onClick={() => { setOpen(false); setText(""); setError(null); }}>Cancel</button>}
-          <button className="btn btn-primary" type="submit" disabled={busy || !text.trim()}>
+          <button className="btn btn-primary" type="submit" disabled={busy || sessionExpired || !text.trim()}>
             <Send size={13} aria-hidden="true" />{busy ? "Posting…" : reply ? "Post reply" : "Comment"}
           </button>
         </div>

@@ -4,6 +4,16 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 ## UI/UX & Keyboard-First Polish (`apps/web`)
 
+- [x] Preserve issue-comment drafts and provide a return-to-issue sign-in path when posting or replying returns 401; the isolated session-expiry browser regression passed both create and reply recovery, all 19 Chromium flows passed, `pnpm check` passed (380 application tests, 26 recovery tests; 9 + 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (406 tests; 10 skipped).
+- [ ] Preserve pull-request inline-comment drafts and provide sign-in recovery after 401; cover new comments, replies, and retry in Chromium.
+- [ ] Give webhook create, delete, and redelivery actions a consistent expired-session recovery path while retaining safe form state; cover each mutation in Chromium.
+- [ ] Give branch deletion an expired-session sign-in path that keeps the branch and requires a fresh confirmation after reauthentication; cover in Chromium.
+- [ ] Give issue planning and scaffold actions an expired-session recovery path and verify the issue remains actionable after login; cover in Chromium.
+- [ ] Cancel older live-log pagination requests when the panel unmounts or changes pull requests; prove a late response cannot update the next pull request's logs.
+- [ ] Reconcile organization member role/removal controls after 401 responses and expose sign-in recovery; cover owner protections and stale roster state in Chromium.
+- [ ] Add keyboard and narrow viewport coverage for webhook settings loading, empty, and recoverable error states.
+- [ ] Verify repository social-action counts and controls recover consistently when a request expires mid-session, including no stale optimistic count after reload.
+
 - [x] Make command-palette arrow navigation wrap and support Home/End, with browser coverage.
 - [x] Add repository-route loading feedback that preserves client-side navigation; cover folder, issue, and pull-request transitions in the browser suite.
 - [x] Announce stale branch-deletion failures accessibly and require reconfirmation with the latest branch tip.
