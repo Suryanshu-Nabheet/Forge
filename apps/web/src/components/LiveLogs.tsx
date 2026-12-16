@@ -54,31 +54,46 @@ export function LiveLogs({ org, repo, prNumber, initial, initialBefore, initialH
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState(false);
   const hasLoadedOlderRef = useRef(false);
+  const olderRequestRef = useRef<AbortController | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
   const loadOlder = async () => {
-    if (olderCursor === null || loadingOlder || events.length >= MAX_VISIBLE_LOG_EVENTS) return;
+    if (olderCursor === null || loadingOlder || olderRequestRef.current || events.length >= MAX_VISIBLE_LOG_EVENTS) return;
+    const controller = new AbortController();
+    olderRequestRef.current = controller;
     setLoadingOlder(true);
     setOlderError(false);
     try {
-      const response = await fetch(`/api/${org}/${repo}/pulls/${prNumber}/logs?before=${olderCursor}`, { cache: "no-store" });
+      const response = await fetch(`/api/${org}/${repo}/pulls/${prNumber}/logs?before=${olderCursor}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       if (!response.ok) throw new Error("older log request failed");
       const payload: unknown = await response.json();
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("invalid older log response");
       const page = payload as Record<string, unknown>;
       if (!Array.isArray(page.events) || typeof page.hasOlder !== "boolean") throw new Error("invalid older log response");
+      if (controller.signal.aborted || olderRequestRef.current !== controller) return;
       const older = page.events.filter(isLogEvent);
       setEvents((previous) => mergeLogEvents(previous, older));
       setHasOlder(page.hasOlder);
       setOlderCursor(typeof page.before === "number" && Number.isSafeInteger(page.before) && page.before > 0 ? page.before : null);
       hasLoadedOlderRef.current = true;
     } catch {
-      setOlderError(true);
+      if (!controller.signal.aborted && olderRequestRef.current === controller) setOlderError(true);
     } finally {
-      setLoadingOlder(false);
+      if (olderRequestRef.current === controller) {
+        olderRequestRef.current = null;
+        if (!controller.signal.aborted) setLoadingOlder(false);
+      }
     }
   };
+
+  useEffect(() => () => {
+    olderRequestRef.current?.abort();
+    olderRequestRef.current = null;
+  }, [org, repo, prNumber]);
 
   useEffect(() => {
     setEvents((previous) => mergeLogEvents(previous, initial));

@@ -2456,7 +2456,7 @@ test.describe("Forge browser product flows", () => {
       await logFixtureDb.query(
         `INSERT INTO job_events (job_run_id, level, message)
          SELECT $1, 'info', 'Paging fixture ' || lpad(event_number::text, 3, '0')
-         FROM generate_series(1, 205) AS event_number`,
+         FROM generate_series(1, 405) AS event_number`,
         [logFixtureRunId],
       );
 
@@ -2535,9 +2535,9 @@ test.describe("Forge browser product flows", () => {
         hasOlder: boolean;
         before: number | null;
       };
-      expect(olderLogs.events.some((event) => event.message === "Paging fixture 001")).toBe(true);
+      expect(olderLogs.events.some((event) => event.message === "Paging fixture 205")).toBe(true);
       expect(olderLogs.before).toBeGreaterThan(0);
-      await expect(buildLogs.getByText("Paging fixture 001", { exact: true })).toBeVisible();
+      await expect(buildLogs.getByText("Paging fixture 205", { exact: true })).toBeVisible();
       await expect(buildLogs.getByText("Live reconnect fixture", { exact: true })).toBeVisible();
       await page.evaluate((id) => {
         const sources = (window as Window & { __forgeLogEventSources?: Array<{
@@ -2547,6 +2547,86 @@ test.describe("Forge browser product flows", () => {
       }, recoveredLogId);
       await expect(buildLogs.getByText("Recovered reconnect fixture", { exact: true })).toHaveCount(1);
       await expect(buildLogs.getByText("Live reconnect fixture", { exact: true })).toHaveCount(1);
+
+      const lateOlderMessage = "Late page-one history must not appear in PR two.";
+      let releaseLateOlderResponse: () => void = () => {};
+      let resolveOlderRequestStarted: () => void = () => {};
+      const lateOlderResponseReleased = new Promise<void>((resolve) => { releaseLateOlderResponse = resolve; });
+      const olderRequestStarted = new Promise<void>((resolve) => { resolveOlderRequestStarted = resolve; });
+      await page.route(`**${replayPath}?before=*`, async (route) => {
+        resolveOlderRequestStarted();
+        await lateOlderResponseReleased;
+        try {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              events: [{ id: 1, level: "error", message: lateOlderMessage }],
+              hasOlder: false,
+              before: null,
+            }),
+          });
+        } catch { /* the PR change should abort this request before the late response */ }
+      });
+      const olderRequestFailed = page.waitForEvent("requestfailed", (request) => {
+        const requestUrl = new URL(request.url());
+        return requestUrl.pathname === replayPath && requestUrl.searchParams.has("before");
+      });
+      await buildLogs.getByRole("button", { name: "Load older logs" }).click();
+      await olderRequestStarted;
+      await expect(buildLogs.getByRole("button", { name: "Loading older logs…" })).toBeDisabled();
+
+      await exec("git", ["-C", workDir, "checkout", "main"]);
+      await exec("git", ["-C", workDir, "checkout", "-b", "feature-pagination-second"]);
+      await writeFile(path.join(workDir, "second-pr-log-fixture.txt"), "A second PR owns a separate log stream.\n");
+      await exec("git", ["-C", workDir, "add", "second-pr-log-fixture.txt"]);
+      await exec("git", ["-C", workDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Add second PR log fixture"]);
+      await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:feature-pagination-second"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+      await exec("git", ["-C", workDir, "checkout", "feature-browser"]);
+      const secondPrResponse = await page.context().request.post(`${baseURL}/api/${org}/${repo}/pulls/new`, {
+        data: { head: "feature-pagination-second", base: "main", title: "Second log fixture PR" },
+      });
+      expect(secondPrResponse.ok(), `second pull request setup returned HTTP ${secondPrResponse.status()}`).toBe(true);
+      expect(await secondPrResponse.json()).toMatchObject({ number: 2 });
+      const secondPrResult = await logFixtureDb.query(
+        "SELECT id FROM pull_requests WHERE repo_id = $1 AND number = 2",
+        [repositoryId],
+      );
+      expect(secondPrResult.rows).toHaveLength(1);
+      await logFixtureDb.query("UPDATE pull_requests SET status = 'closed' WHERE repo_id = $1 AND number = 2", [repositoryId]);
+      const secondRunResult = await logFixtureDb.query(
+        `INSERT INTO job_runs (type, repo_id, pr_id, status, payload, started_at)
+         VALUES ('pr_review', $1, $2, 'running', '{}'::jsonb, now())
+         RETURNING id`,
+        [repositoryId, secondPrResult.rows[0]!.id],
+      );
+      await logFixtureDb.query(
+        "INSERT INTO job_events (job_run_id, level, message) VALUES ($1, 'info', 'Current PR two log')",
+        [secondRunResult.rows[0]!.id],
+      );
+
+      const repositoryNavigation = page.getByRole("navigation", { name: "Repository navigation" });
+      await repositoryNavigation.getByRole("link", { name: /^Pull requests/ }).click();
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
+      await page.getByRole("navigation", { name: "Pull request filters" }).getByRole("link", { name: /Closed/ }).click();
+      await expect(page).toHaveURL(/state=closed/);
+      await page.locator(".pull-list-row").filter({ hasText: "Second log fixture PR" }).click();
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/2$`));
+      const secondBuildLogs = page.locator("details.live-logs");
+      if (!(await secondBuildLogs.evaluate((element) => (element as HTMLDetailsElement).open))) {
+        await secondBuildLogs.locator("summary").click();
+      }
+      await expect(secondBuildLogs.getByText("Current PR two log", { exact: true })).toBeVisible();
+      await olderRequestFailed;
+      releaseLateOlderResponse();
+      await expect(page.getByText(lateOlderMessage, { exact: true })).toHaveCount(0);
+      await page.unroute(`**${replayPath}?before=*`);
+
+      await page.getByRole("navigation", { name: "Repository navigation" })
+        .getByRole("link", { name: "Pull requests 1 open", exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
+      await page.locator(".pull-list-row").filter({ hasText: "Browser pull request" }).click();
+      await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
     } finally {
       try {
         if (logFixtureRunId !== undefined) {
