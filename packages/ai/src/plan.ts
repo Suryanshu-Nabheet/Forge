@@ -121,11 +121,15 @@ ${context}`,
 
 /** Parse + shape-validate a Claude plan response; throws on unusable output. */
 export function parseImplementationPlan(text: string, fallbackTitle: string): ImplementationPlan {
+  if (text.length > 32_000) throw new Error("claude plan output exceeded the 32 KB limit");
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start === -1 || end === -1) throw new Error("no JSON in claude response");
   const raw: unknown = JSON.parse(text.slice(start, end + 1));
-  const obj = (raw && typeof raw === "object") ? raw as Record<string, unknown> : {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("claude plan output must be an object");
+  const obj = raw as Record<string, unknown>;
+  const requiredLists = [obj.filesToCreate, obj.filesToModify, obj.steps, obj.acceptanceCriteria, obj.risks];
+  if (!requiredLists.every(Array.isArray)) throw new Error("claude plan output is missing required lists");
   const overview = typeof obj.overview === "string" ? obj.overview : "";
   const branchName = typeof obj.branchName === "string" && obj.branchName.trim()
     ? obj.branchName
@@ -133,24 +137,42 @@ export function parseImplementationPlan(text: string, fallbackTitle: string): Im
   const parseFileList = (v: unknown): Array<{ path: string; purpose: string }> =>
     Array.isArray(v)
       ? v.flatMap((e) => {
-          if (!e || typeof e !== "object") return [];
+          if (!e || typeof e !== "object" || Array.isArray(e)) return [];
           const r = e as Record<string, unknown>;
-          if (typeof r.path !== "string" || !r.path) return [];
-          return [{ path: r.path, purpose: typeof r.purpose === "string" ? r.purpose : "" }];
+          if (typeof r.path !== "string" || !r.path || typeof r.purpose !== "string") return [];
+          return [{ path: r.path, purpose: r.purpose }];
         })
       : [];
   const parseStringList = (v: unknown): string[] =>
     Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
-  if (!overview && parseFileList(obj.filesToCreate).length === 0 && parseStringList(obj.steps).length === 0) {
+  const filesToCreate = parseFileList(obj.filesToCreate);
+  const filesToModify = parseFileList(obj.filesToModify);
+  const fileListsAreValid = [obj.filesToCreate, obj.filesToModify].every((items) =>
+    Array.isArray(items) && items.length === parseFileList(items).length);
+  const steps = parseStringList(obj.steps);
+  const acceptanceCriteria = parseStringList(obj.acceptanceCriteria);
+  const risks = parseStringList(obj.risks);
+  const stringListsAreValid = [obj.steps, obj.acceptanceCriteria, obj.risks].every((items) =>
+    Array.isArray(items) && items.length === parseStringList(items).length);
+  const lists = [filesToCreate, filesToModify, steps, acceptanceCriteria, risks];
+  if (!overview.trim() || overview.length > 4_000 || !steps.length
+    || !fileListsAreValid || !stringListsAreValid
+    || lists.some((items) => items.length > 30)
+    || [...steps, ...acceptanceCriteria, ...risks].some((item) => !item.trim() || item.length > 1_000)
+    || [...filesToCreate, ...filesToModify].some(({ path, purpose }) =>
+      path.length > 240 || purpose.length > 500 || /[\r\n\0]/.test(path) || path.startsWith("/")
+      || path.split(/[\\/]/).includes("..") || !purpose.trim())
+    || branchName.length > 80 || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branchName)
+    || branchName.split("/").some((part) => !part || part === ".." || part.startsWith("."))) {
     throw new Error("claude plan output missing required fields");
   }
   return {
     overview,
-    filesToCreate: parseFileList(obj.filesToCreate),
-    filesToModify: parseFileList(obj.filesToModify),
-    steps: parseStringList(obj.steps),
-    acceptanceCriteria: parseStringList(obj.acceptanceCriteria),
-    risks: parseStringList(obj.risks),
+    filesToCreate,
+    filesToModify,
+    steps,
+    acceptanceCriteria,
+    risks,
     branchName,
   };
 }

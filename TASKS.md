@@ -171,6 +171,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 
 - [ ] Cancel semantic-index generation during a provider batch and verify the provider gate releases its slot and staged vectors are cleaned before retry.
 - [ ] Feed truncated and structurally invalid AI plan responses through the plan route and verify they leave the issue actionable with a bounded, user-safe error.
+- [x] Reject oversized and incomplete AI plan responses, unsafe generated paths, invalid branch names, and oversized list entries before a plan can be returned as ready; focused parser tests passed 8/8, `pnpm check` passed (lint, typecheck, build, audit, 399 app tests, 26 recovery tests with 1 skipped), root `pnpm typecheck` passed, and `pnpm test` passed (425 tests, 1 skipped). End-to-end worker failure-state coverage remains tracked above.
 - [ ] Reject malformed and oversized AI review responses without persisting partial findings, and verify the PR review job exposes a bounded retryable error.
 - [ ] Supersede a pull-request preview while its build is running and verify stale preview results cannot replace the current head's preview.
 
