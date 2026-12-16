@@ -11,7 +11,10 @@ import { mkdtemp, rm, access, copyFile, writeFile, mkdir } from "node:fs/promise
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { schema } from "@forge/db";
 import { adminDsn, testDbDsn } from "./helpers/db";
+import { finalizePreviewBuild } from "../../../packages/jobs/src/preview-completion";
 import { freePort } from "./free-port";
 import { stopTestServer } from "./server-process";
 
@@ -291,6 +294,46 @@ describe("stale preview jobs", () => {
 
     const previewRows = await db.query<{ count: number }>(`SELECT count(*)::int AS count FROM previews WHERE pr_id = $1`, [prId]);
     expect(previewRows.rows[0]?.count).toBe(0);
+
+    // Model a build completing while post-receive advances the PR head. The
+    // completion must wait for the PR row lock, observe the new SHA, and never
+    // publish its old result or live URL.
+    const oldSha = "a".repeat(40);
+    const newSha = "b".repeat(40);
+    await db.query(`UPDATE pull_requests SET status = 'open', head_sha = $1 WHERE id = $2`, [oldSha, prId]);
+    const building = await db.query<{ id: number }>(`
+      INSERT INTO previews (repo_id, pr_id, branch, commit_sha, status)
+      VALUES ($1, $2, 'feature', $3, 'building') RETURNING id
+    `, [repoId, prId, oldSha]);
+    const previewId = building.rows[0]!.id;
+    const previewPool = new pg.Pool({ connectionString: testDbDsn(TEST_DB) });
+    const previewDb = drizzle(previewPool, { schema });
+    const headWriter = new pg.Client({ connectionString: testDbDsn(TEST_DB) });
+    await headWriter.connect();
+    try {
+      await headWriter.query("BEGIN");
+      await headWriter.query(`SELECT id FROM pull_requests WHERE id = $1 FOR UPDATE`, [prId]);
+      await headWriter.query(`UPDATE pull_requests SET head_sha = $1 WHERE id = $2`, [newSha, prId]);
+      const completion = finalizePreviewBuild({
+        previewId,
+        prId,
+        commitSha: oldSha,
+        status: "running",
+        adapter: "docker",
+        url: "https://preview.example.test/?access=old-head-token",
+        expiresAt: new Date(Date.now() + 60_000),
+      }, previewDb);
+      await headWriter.query("COMMIT");
+      expect(await completion).toBe(false);
+    } finally {
+      await headWriter.query("ROLLBACK").catch(() => {});
+      await headWriter.end();
+      await previewPool.end();
+    }
+    const superseded = await db.query<{ status: string; url: string | null; expires_at: Date | null }>(`
+      SELECT status, url, expires_at FROM previews WHERE id = $1
+    `, [previewId]);
+    expect(superseded.rows[0]).toMatchObject({ status: "exited", url: null, expires_at: null });
   }, 240_000);
 });
 

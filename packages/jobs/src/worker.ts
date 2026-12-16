@@ -16,6 +16,7 @@ import { createPublicActivitySignal } from "./activity-event";
 import { configureWebhookEgress } from "./webhook-config";
 import { createConcurrencyGate } from "./provider-gate";
 import { workerMetrics, type MalformedJobStage } from "./metrics";
+import { finalizePreviewBuild } from "./preview-completion";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -1112,16 +1113,19 @@ async function runPreviewBuild(payload: { repoId: number; prId: number; commitSh
   const repo = repoRows[0];
   if (!repo) throw new Error(`repo ${payload.repoId} not found`);
   const prRows = await db
-    .select({ id: pullRequests.id, number: pullRequests.number, status: pullRequests.status })
+    .select({ id: pullRequests.id, number: pullRequests.number, status: pullRequests.status, headSha: pullRequests.headSha })
     .from(pullRequests)
     .where(eq(pullRequests.id, payload.prId))
     .limit(1);
   const prBase = prRows[0];
   if (!prBase) throw new Error(`pr ${payload.prId} not found`);
   const prRef = { id: prBase.id, number: prBase.number, org: repo.slug, repo: repo.name };
-  if (prBase.status !== "open") {
-    await logEvent(runId, "info", `Skipped preview build for ${prBase.status} pull request #${prBase.number}.`, prRef);
-    return { skipped: true, reason: `pull_request_${prBase.status}` };
+  if (prBase.status !== "open" || prBase.headSha !== payload.commitSha) {
+    const reason = prBase.status !== "open" ? `pull_request_${prBase.status}` : "pull_request_head_superseded";
+    await logEvent(runId, "info", prBase.status !== "open"
+      ? `Skipped preview build for ${prBase.status} pull request #${prBase.number}.`
+      : `Skipped preview build for pull request #${prBase.number}; commit ${payload.commitSha.slice(0, 7)} is no longer the head.`, prRef);
+    return { skipped: true, reason };
   }
 
   const gitDir = repoGitDir(repo.slug, repo.name);
@@ -1163,30 +1167,39 @@ async function runPreviewBuild(payload: { repoId: number; prId: number; commitSh
       : await runSandboxBuild(buildSpec);
   } catch (err) {
     await logWrites;
-    await db.update(previews).set({ status: "failed", url: null, expiresAt: null, finishedAt: new Date() })
-      .where(eq(previews.id, preview.id));
+    const current = await finalizePreviewBuild({ previewId: preview.id, prId: prBase.id, commitSha: payload.commitSha, status: "failed" });
+    if (!current) {
+      const { stopDockerPreview } = await import("@forge/sandbox");
+      await stopDockerPreview(preview.id);
+      await logEvent(runId, "info", `Discarded superseded preview build for pull request #${prBase.number}.`, prRef);
+      ssePublish(`${prRef.org}/${prRef.repo}/pr-${prRef.number}`, "preview", { previewId: preview.id, status: "exited" });
+      return { skipped: true, reason: "pull_request_head_superseded" };
+    }
     throw err;
   }
   await logWrites;
   const liveUrl = "url" in result ? result.url ?? null : null;
   const expiresAt = "expiresAt" in result ? result.expiresAt ?? null : null;
-  const currentPr = (await db.select({ status: pullRequests.status }).from(pullRequests)
-    .where(eq(pullRequests.id, prBase.id)).limit(1))[0];
-  if (liveUrl && currentPr?.status !== "open") {
-    const { stopDockerPreview } = await import("@forge/sandbox");
-    await stopDockerPreview(preview.id);
-  }
-  const closedDuringBuild = Boolean(liveUrl && currentPr?.status !== "open");
-  const status = closedDuringBuild ? "exited" : result.ok ? (liveUrl ? "running" : "succeeded") : "failed";
-  await db.update(previews).set({
+  const status = result.ok ? (liveUrl ? "running" : "succeeded") : "failed";
+  const current = await finalizePreviewBuild({
+    previewId: preview.id,
+    prId: prBase.id,
+    commitSha: payload.commitSha,
     status,
     exitCode: result.exitCode ?? null,
     durationMs: result.durationMs,
-    finishedAt: new Date(),
     adapter: result.adapter,
-    url: closedDuringBuild ? null : liveUrl,
-    expiresAt: closedDuringBuild ? null : expiresAt,
-  }).where(eq(previews.id, preview.id));
-  ssePublish(`${prRef.org}/${prRef.repo}/pr-${prRef.number}`, "preview", { previewId: preview.id, status });
-  return { ok: result.ok, exitCode: result.exitCode, adapter: result.adapter, status, live: Boolean(liveUrl) };
+    url: liveUrl,
+    expiresAt,
+  });
+  if (!current) {
+    const { stopDockerPreview } = await import("@forge/sandbox");
+    await stopDockerPreview(preview.id);
+    await logEvent(runId, "info", `Discarded superseded preview build for pull request #${prBase.number}.`, prRef);
+  }
+  const finalStatus = current ? status : "exited";
+  ssePublish(`${prRef.org}/${prRef.repo}/pr-${prRef.number}`, "preview", { previewId: preview.id, status: finalStatus });
+  return current
+    ? { ok: result.ok, exitCode: result.exitCode, adapter: result.adapter, status, live: Boolean(liveUrl) }
+    : { skipped: true, reason: "pull_request_head_superseded" };
 }
