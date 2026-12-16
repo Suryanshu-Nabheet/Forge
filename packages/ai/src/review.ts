@@ -12,6 +12,7 @@ export async function analyzeDiffForReview(diff: DiffFile[], options: { signal?:
       return await claudeReview(diff, options.signal);
     } catch (err) {
       if (options.signal?.aborted) throw err;
+      if (err instanceof InvalidReviewResponseError) throw err;
       console.warn("[ai] claude review failed, falling back to heuristic:", err);
       return heuristicReview(diff);
     }
@@ -227,6 +228,21 @@ ${diffText}`,
 
 const SEVERITIES = new Set(["info", "warning", "critical"]);
 const CATEGORIES = new Set(["security", "logic", "tests", "style", "performance"]);
+const MAX_REVIEW_RESPONSE_BYTES = 64_000;
+const MAX_REVIEW_FINDINGS = 200;
+const MAX_REVIEW_TEXT = 8_000;
+
+/** A provider response failed validation; the worker may safely retry this bounded error. */
+export class InvalidReviewResponseError extends Error {
+  constructor() {
+    super("AI review response was malformed or exceeded limits; retry the review.");
+    this.name = "InvalidReviewResponseError";
+  }
+}
+
+function invalidReviewResponse(): never {
+  throw new InvalidReviewResponseError();
+}
 
 /** Extract the outermost JSON object from a model response. */
 function extractJson(text: string): string {
@@ -236,31 +252,52 @@ function extractJson(text: string): string {
   return text.slice(start, end + 1);
 }
 
-/** Parse + shape-validate a Claude review response; falls back to a safe default on garbage. */
+/** Parse and strictly validate bounded Claude review output. */
 export function parseReviewAnalysis(text: string): ReviewAnalysis {
-  const raw: unknown = JSON.parse(extractJson(text));
-  const obj = (raw && typeof raw === "object") ? raw as Record<string, unknown> : {};
-  const summary = typeof obj.summary === "string" ? obj.summary : "Review completed, but the analysis output was malformed.";
-  const riskScore = typeof obj.riskScore === "number" && Number.isFinite(obj.riskScore)
-    ? Math.max(0, Math.min(100, Math.round(obj.riskScore)))
-    : 0;
-  const findings: ReviewFinding[] = Array.isArray(obj.findings)
-    ? obj.findings.flatMap((f): ReviewFinding[] => {
-        if (!f || typeof f !== "object") return [];
-        const r = f as Record<string, unknown>;
-        if (typeof r.path !== "string" || typeof r.title !== "string" || typeof r.detail !== "string") return [];
-        const severity = SEVERITIES.has(r.severity as string) ? (r.severity as ReviewFinding["severity"]) : "warning";
-        const category = CATEGORIES.has(r.category as string) ? (r.category as ReviewFinding["category"]) : "logic";
-        const side: "old" | "new" = r.side === "old" ? "old" : "new";
-        const line = typeof r.line === "number" && Number.isInteger(r.line) && r.line >= 0 ? r.line : null;
-        const suggestion = typeof r.suggestion === "string" ? r.suggestion : undefined;
-        return [{ path: r.path, line, side, severity, category, title: r.title, detail: r.detail, suggestion }];
-      })
-    : [];
-  const missingTestsFor = Array.isArray(obj.missingTestsFor)
-    ? obj.missingTestsFor.filter((p): p is string => typeof p === "string")
-    : [];
-  return { summary, riskScore, findings, missingTestsFor, mode: "claude" };
+  if (Buffer.byteLength(text, "utf8") > MAX_REVIEW_RESPONSE_BYTES) invalidReviewResponse();
+  let raw: unknown;
+  try {
+    raw = JSON.parse(extractJson(text));
+  } catch {
+    return invalidReviewResponse();
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalidReviewResponse();
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.summary !== "string" || obj.summary.trim().length === 0 || obj.summary.length > MAX_REVIEW_TEXT ||
+    typeof obj.riskScore !== "number" || !Number.isFinite(obj.riskScore) || obj.riskScore < 0 || obj.riskScore > 100 ||
+    !Array.isArray(obj.findings) || obj.findings.length > MAX_REVIEW_FINDINGS ||
+    !Array.isArray(obj.missingTestsFor) || obj.missingTestsFor.length > MAX_REVIEW_FINDINGS
+  ) invalidReviewResponse();
+
+  const findings: ReviewFinding[] = obj.findings.map((value): ReviewFinding => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return invalidReviewResponse();
+    const finding = value as Record<string, unknown>;
+    if (
+      typeof finding.path !== "string" || finding.path.length === 0 || finding.path.length > 1_024 ||
+      typeof finding.title !== "string" || finding.title.trim().length === 0 || finding.title.length > 500 ||
+      typeof finding.detail !== "string" || finding.detail.trim().length === 0 || finding.detail.length > MAX_REVIEW_TEXT ||
+      !SEVERITIES.has(finding.severity as string) || !CATEGORIES.has(finding.category as string) ||
+      (finding.side !== "old" && finding.side !== "new") ||
+      !(finding.line === null || (typeof finding.line === "number" && Number.isSafeInteger(finding.line) && finding.line >= 0)) ||
+      (finding.suggestion !== undefined && (typeof finding.suggestion !== "string" || finding.suggestion.length > MAX_REVIEW_TEXT))
+    ) return invalidReviewResponse();
+    return {
+      path: finding.path,
+      line: finding.line as number | null,
+      side: finding.side,
+      severity: finding.severity as ReviewFinding["severity"],
+      category: finding.category as ReviewFinding["category"],
+      title: finding.title,
+      detail: finding.detail,
+      suggestion: finding.suggestion as string | undefined,
+    };
+  });
+  const missingTestsFor = obj.missingTestsFor.map((file): string => {
+    if (typeof file !== "string" || file.length === 0 || file.length > 1_024) return invalidReviewResponse();
+    return file;
+  });
+  return { summary: obj.summary, riskScore: Math.round(obj.riskScore), findings, missingTestsFor, mode: "claude" };
 }
 
 function renderDiffForPrompt(diff: DiffFile[]): string {
