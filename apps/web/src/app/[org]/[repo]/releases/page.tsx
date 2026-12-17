@@ -5,6 +5,9 @@ import { db, releases } from "@forge/db";
 import { desc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { Markdown } from "@/components/Markdown";
+import { ReleaseActions } from "@/components/ReleaseActions";
+import { currentUser } from "@/server/session";
+import { canWriteRepo } from "@/server/authz";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +15,8 @@ export default async function ReleasesPage({ params }: { params: Promise<{ org: 
   const { org, repo } = await params;
   const info = await findVisibleRepo(org, repo);
   if (!info) return <div className="text-[var(--text-dim)]">not found</div>;
+  const user = await currentUser();
+  const canManageReleases = Boolean(user && await canWriteRepo(info.orgId, user.id));
 
   const rows = await db
     .select()
@@ -34,7 +39,7 @@ export default async function ReleasesPage({ params }: { params: Promise<{ org: 
       ) : (
         <div className="space-y-4">
           {rows.map((r) => (
-            <div key={r.id} className="card p-4">
+            <article key={r.id} className="card p-4" data-release-tag={r.tagName}>
               <div className="flex items-baseline gap-3 flex-wrap">
                 <span className="font-semibold">{r.name}</span>
                 <span className="mono text-xs text-[var(--accent)]">{r.tagName}</span>
@@ -51,7 +56,8 @@ export default async function ReleasesPage({ params }: { params: Promise<{ org: 
                   <Markdown text={r.notes} />
                 </div>
               )}
-            </div>
+              {canManageReleases && <ReleaseActions org={org} repo={repo} tagName={r.tagName} name={r.name} notes={r.notes} prerelease={r.isPrerelease} />}
+            </article>
           ))}
         </div>
       )}

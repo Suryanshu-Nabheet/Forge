@@ -57,8 +57,8 @@ export default function NewReleasePage() {
   return (
     <div className="max-w-xl">
       <h1 className="text-lg font-semibold mb-4">New release</h1>
-      <form className="card p-5 space-y-4" onSubmit={(event) => void submit(event)}>
-        <div className="flex gap-3">
+      <form className="card min-w-0 p-5 space-y-4" onSubmit={(event) => void submit(event)} aria-busy={busy}>
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="flex-1">
             <div className="text-xs text-[var(--text-dim)] mb-1">Tag</div>
             <input className="input mono" value={tagName} onChange={(e) => { setTagName(e.target.value); setError(null); }}

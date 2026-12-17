@@ -57,9 +57,9 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
       const pendingDestination = sessionStorage.getItem(focusKey);
       const currentDestination = `${window.location.pathname}${window.location.search}`;
       shouldRestoreFocus ||= pendingDestination === currentDestination;
-      if (pendingDestination && pendingDestination !== currentDestination) {
-        sessionStorage.removeItem(focusKey);
-      }
+      // Next can update usePathname/useSearchParams before the address bar.
+      // Keep the intent until the destination commits; the progress listener
+      // restores focus once it sees that URL, while user input elsewhere clears it.
     } catch {
       // Focus restoration is best effort when storage is unavailable.
     }
@@ -75,8 +75,8 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
       setActiveIndex(0);
       try {
         const pendingDestination = sessionStorage.getItem(focusKey);
-        const currentDestination = `${window.location.pathname}${window.location.search}`;
-        if (pendingDestination && pendingDestination !== currentDestination) return;
+        // RepoNavigationProgress owns focus restoration after the browser URL
+        // commits and keeps the intent armed for late, superseded RSC renders.
         if (pendingDestination) return;
         if (!focusFinderTrigger(triggerRef.current)) return;
       } catch {
@@ -109,11 +109,11 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
         // Focus restoration is best effort when storage is unavailable.
       }
     };
-    window.addEventListener("pointerdown", clearOnUserIntent);
-    window.addEventListener("keydown", clearOnUserIntent);
+    window.addEventListener("pointerdown", clearOnUserIntent, true);
+    window.addEventListener("keydown", clearOnUserIntent, true);
     return () => {
-      window.removeEventListener("pointerdown", clearOnUserIntent);
-      window.removeEventListener("keydown", clearOnUserIntent);
+      window.removeEventListener("pointerdown", clearOnUserIntent, true);
+      window.removeEventListener("keydown", clearOnUserIntent, true);
     };
   }, [org, repo]);
 
@@ -150,11 +150,7 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
   const selectPath = (path: string) => {
     if (!entries.some((entry) => entry.path === path)) return;
     const destination = `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`;
-    try {
-      sessionStorage.setItem(fileFinderFocusKey(org, repo), destination);
-    } catch {
-      // Route navigation still works when session storage is unavailable.
-    }
+    rememberFinderDestination(org, repo, destination);
     router.push(destination);
     window.dispatchEvent(new CustomEvent("forge:repo-navigation-started", { detail: { org, repo, href: destination } }));
   };
@@ -301,6 +297,7 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
                     aria-selected={index === activeIndex}
                     aria-label={`${entry.type === "tree" ? "Folder" : "File"} ${entry.path}`}
                     tabIndex={-1}
+                    onClick={() => rememberFinderDestination(org, repo, `/${org}/${repo}?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(entry.path)}`)}
                     onMouseEnter={() => setActiveIndex(index)}
                   >
                     {entry.type === "tree" ? <Folder size={16} aria-hidden="true" className="tree-icon is-folder" /> : iconForPath(entry.path)}
@@ -320,6 +317,14 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
 
 function fileFinderFocusKey(org: string, repo: string): string {
   return `forge:file-finder-focus:${org}/${repo}`;
+}
+
+function rememberFinderDestination(org: string, repo: string, destination: string): void {
+  try {
+    sessionStorage.setItem(fileFinderFocusKey(org, repo), destination);
+  } catch {
+    // Route navigation still works when session storage is unavailable.
+  }
 }
 
 function focusFinderTrigger(trigger: HTMLButtonElement | null): boolean {

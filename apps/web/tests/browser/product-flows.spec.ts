@@ -343,7 +343,12 @@ test.describe("Forge browser product flows", () => {
     );
     await expect(fileFinderDialog).toHaveCount(0);
     const fileFinderTrigger = page.getByRole("button", { name: "Find file" });
-    await expect(fileFinderTrigger).toBeFocused();
+    const finderFocusState = await page.evaluate(() => ({
+      url: `${window.location.pathname}${window.location.search}`,
+      intent: sessionStorage.getItem(`forge:file-finder-focus:${location.pathname.split("/")[1]}/${location.pathname.split("/")[2]}`),
+      activeElement: document.activeElement?.outerHTML.slice(0, 160) ?? null,
+    }));
+    await expect(fileFinderTrigger, JSON.stringify(finderFocusState)).toBeFocused();
 
     const failFileSearch = async (route: Route) => {
       const url = new URL(route.request().url());
@@ -824,6 +829,135 @@ test.describe("Forge browser product flows", () => {
     await captureResponsiveUi(page, "repository");
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Sign in to view your inbox" })).toBeVisible();
+  });
+
+  test("manages releases with responsive validation and recoverable edit/delete actions", async ({ page }) => {
+    await signIn(page, owner);
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(`/${org}/${repo}/releases/new`);
+    const releaseForm = page.locator("form");
+    const tagInput = page.getByLabel("Tag");
+    const targetInput = page.getByLabel("Target (branch or sha, default: main)");
+    const tagBox = await tagInput.boundingBox();
+    const targetBox = await targetInput.boundingBox();
+    expect(tagBox).not.toBeNull();
+    expect(targetBox).not.toBeNull();
+    expect(targetBox!.y).toBeGreaterThan(tagBox!.y);
+    const formWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(formWidth.document, `release form overflows at ${formWidth.viewport}px`).toBeLessThanOrEqual(formWidth.viewport + 1);
+
+    await tagInput.fill("v0.1.0");
+    await targetInput.fill("main");
+    await page.getByLabel("Release title").fill("Browser-managed release");
+    await page.getByLabel("Notes (Markdown)").fill("Initial browser release notes.");
+    await page.getByRole("checkbox", { name: "pre-release" }).check();
+    const releaseEndpoint = `**/api/${org}/${repo}/releases`;
+    let duplicateConflictShown = false;
+    let publishStarted = () => {};
+    let resumePublish = () => {};
+    const publishStartedPromise = new Promise<void>((resolve) => { publishStarted = resolve; });
+    const publishHeld = new Promise<void>((resolve) => { resumePublish = resolve; });
+    await page.route(releaseEndpoint, async (route) => {
+      if (route.request().method() === "POST" && !duplicateConflictShown) {
+        duplicateConflictShown = true;
+        await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "release already exists for this tag" }) });
+      } else if (route.request().method() === "POST") {
+        publishStarted();
+        await publishHeld;
+        await route.continue();
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Publish release" }).click();
+    await expect(releaseForm.getByRole("alert")).toHaveText("release already exists for this tag");
+    await expect(tagInput).toHaveValue("v0.1.0");
+    await expect(page.getByLabel("Release title")).toHaveValue("Browser-managed release");
+    await tagInput.fill("v0.2.0");
+    await expect(releaseForm.getByRole("alert")).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const publishResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/releases`),
+    );
+    await page.getByRole("button", { name: "Publish release" }).click();
+    await publishStartedPromise;
+    await expect(page.getByRole("button", { name: "Publishing…" })).toBeDisabled();
+    await expect(releaseForm).toHaveAttribute("aria-busy", "true");
+    resumePublish();
+    expect((await publishResponse).ok()).toBe(true);
+    await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/releases$`));
+    await page.unroute(releaseEndpoint);
+
+    const release = page.locator('[data-release-tag="v0.2.0"]');
+    await expect(release.getByText("Browser-managed release", { exact: true })).toBeVisible();
+    await release.getByRole("button", { name: "Edit release v0.2.0" }).click();
+    await release.getByLabel("Release title").fill("Edited browser release");
+    await release.getByLabel("Release notes").fill("Updated browser release notes.");
+    await release.getByLabel("Pre-release").uncheck();
+    const editEndpoint = `**/api/${org}/${repo}/releases/v0.2.0`;
+    let failEdit = true;
+    let editStarted = () => {};
+    let resumeEdit = () => {};
+    const editStartedPromise = new Promise<void>((resolve) => { editStarted = resolve; });
+    const editHeld = new Promise<void>((resolve) => { resumeEdit = resolve; });
+    await page.route(editEndpoint, async (route) => {
+      if (route.request().method() === "PATCH" && failEdit) {
+        failEdit = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Release update temporarily failed." }) });
+      } else if (route.request().method() === "PATCH") {
+        editStarted();
+        await editHeld;
+        await route.continue();
+      } else {
+        await route.continue();
+      }
+    });
+    await release.getByRole("button", { name: "Save release" }).click();
+    await expect(release.getByRole("alert")).toHaveText("Release update temporarily failed.");
+    await expect(release.getByLabel("Release title")).toHaveValue("Edited browser release");
+    await expect(release.getByLabel("Release notes")).toHaveValue("Updated browser release notes.");
+    const editResponse = page.waitForResponse((response) =>
+      response.request().method() === "PATCH" && response.url().endsWith(`/api/${org}/${repo}/releases/v0.2.0`),
+    );
+    await release.getByRole("button", { name: "Save release" }).click();
+    await editStartedPromise;
+    await expect(release.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await expect(release.locator("form")).toHaveAttribute("aria-busy", "true");
+    resumeEdit();
+    expect((await editResponse).ok()).toBe(true);
+    await page.unroute(editEndpoint);
+    await expect(release.getByText("Edited browser release", { exact: true })).toBeVisible();
+    await expect(release.getByText("Updated browser release notes.", { exact: true })).toBeVisible();
+    await expect(release.getByText("pre-release", { exact: true })).toHaveCount(0);
+
+    await release.getByRole("button", { name: "Delete release v0.2.0" }).click();
+    await expect(release.getByRole("group", { name: "Confirm deletion of v0.2.0" })).toContainText("and its Git tag?");
+    await release.getByRole("button", { name: "Cancel delete" }).click();
+    await expect(release).toBeVisible();
+    await release.getByRole("button", { name: "Delete release v0.2.0" }).click();
+    let deleteStarted = () => {};
+    let resumeDelete = () => {};
+    const deleteStartedPromise = new Promise<void>((resolve) => { deleteStarted = resolve; });
+    const deleteHeld = new Promise<void>((resolve) => { resumeDelete = resolve; });
+    await page.route(editEndpoint, async (route) => {
+      if (route.request().method() === "DELETE") {
+        deleteStarted();
+        await deleteHeld;
+        await route.continue();
+      } else {
+        await route.continue();
+      }
+    });
+    const deleteResponse = page.waitForResponse((response) =>
+      response.request().method() === "DELETE" && response.url().endsWith(`/api/${org}/${repo}/releases/v0.2.0`),
+    );
+    await release.getByRole("button", { name: "Confirm delete release" }).click();
+    await deleteStartedPromise;
+    await expect(release.getByRole("button", { name: "Deleting…" })).toBeDisabled();
+    await expect(release.getByRole("group", { name: "Confirm deletion of v0.2.0" })).toHaveAttribute("aria-busy", "true");
+    resumeDelete();
+    expect((await deleteResponse).ok()).toBe(true);
+    await expect(release).toHaveCount(0);
   });
 
   test("aborts repository settings reads when navigating to another repository", async ({ page }) => {
