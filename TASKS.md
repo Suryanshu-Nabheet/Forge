@@ -218,7 +218,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Re-run the full root integration suite after fixing detached test-server cleanup; the Git-flow database started empty, all 19 Git-flow checks passed, and the root suite passed 416 tests with 1 skipped.
 
 - [ ] Restart Redis while a signup rate-limit bucket is active and verify the documented limiter behavior does not accidentally reset the installation-wide abuse boundary.
-- [ ] Verify a server cannot admit SSE streams after its quota epoch is durable in Postgres but Redis initialization fails partway through recovery; retry startup without creating a second epoch.
+- [x] Verify a server cannot admit SSE streams after its quota epoch is durable in Postgres but Redis initialization fails partway through recovery; retry startup without creating a second epoch. The real Postgres/Redis fault-injection regression confirms the recovery guard stays active, startup reuses the sole durable epoch, and reservations remain denied. `pnpm check` passed (419 application tests, 27 recovery tests, 1 skipped; lint, typecheck, build, and audit green), standalone `pnpm typecheck` passed, and `pnpm test` passed (446 passed, 1 skipped).
 - [ ] Reduce the isolated Docker live-preview integration test runtime without weakening expiry, token isolation, egress blocking, or cleanup assertions; the full root suite currently spends about 185 seconds in that case.
 
 - [x] Keep architecture and operations docs aligned with migrations, checks, and actual runtime behavior.

@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import Redis from "ioredis";
 import { describe, expect, it, vi } from "vitest";
-import { createSseQuotaCommands, hasLegacySseQuotaLeases, initializeSseQuotaEpoch, MAX_SSE_QUOTA_LEGACY_SCAN_PAGES, SSE_QUOTA_LEASE_MS, sseQuotaDeploymentKeys } from "../src/server/sse-quota";
+import { createSseQuotaCommands, hasLegacySseQuotaLeases, initializeSseQuotaEpoch, MAX_SSE_QUOTA_LEGACY_SCAN_PAGES, SSE_QUOTA_LEASE_MS, sseQuotaDeploymentKeys, type SseQuotaEpochRedisClient } from "../src/server/sse-quota";
 import { createSseFanout, type SseFanoutPublisher } from "../src/server/sse-fanout";
 import { testDbDsn } from "./helpers/db";
 
@@ -209,6 +209,74 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       expect(await quota.reserve(74, "after-restart", 1, 5_000)).toBe(true);
       await quota.release(74, "after-restart");
     } finally {
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+      await client.flushdb().catch(() => {});
+      client.disconnect();
+    }
+  }, 15_000);
+
+  it("keeps admission closed and reuses the durable epoch after a partial Redis recovery failure", async () => {
+    const redisUrl = new URL(configuredRedisUrl!);
+    redisUrl.pathname = "/15";
+    const client = new Redis(redisUrl.toString(), { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const deploymentId = `quota-partial-recovery-${randomInt(1_000_000_000)}`;
+    const keys = sseQuotaDeploymentKeys(deploymentId);
+    const recoveryGraceMs = 5_000;
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    let database: (typeof import("@forge/db"))["db"] | undefined;
+
+    try {
+      process.env.DATABASE_URL = testDbDsn(process.env.FORGE_TEST_DB ?? "forge_test");
+      await client.connect();
+      const epoch = await initializeSseQuotaEpoch(client, deploymentId, recoveryGraceMs);
+      await client.flushdb();
+
+      let failEpochWrite = true;
+      const partialRedis: SseQuotaEpochRedisClient = {
+        eval: (script, numberOfKeys, ...args) => client.eval(script, numberOfKeys, ...args),
+        get: (key) => client.get(key),
+        scan: (cursor, matchToken, pattern, countToken, count) => client.scan(cursor, matchToken, pattern, countToken, count),
+        set: async (key, value, expirationMode?, milliseconds?, condition?) => {
+          if (key === keys.epoch && failEpochWrite) {
+            failEpochWrite = false;
+            throw new Error("injected Redis epoch write failure");
+          }
+          if (expirationMode) return client.set(key, value, expirationMode, milliseconds!, condition!);
+          return client.set(key, value);
+        },
+      };
+
+      await expect(initializeSseQuotaEpoch(partialRedis, deploymentId, recoveryGraceMs))
+        .rejects.toThrow("injected Redis epoch write failure");
+      expect(await client.get(keys.recovery)).toBe("1");
+      expect(await client.get(keys.epoch)).toBeNull();
+
+      const { db, sseRedisEpochs } = await import("@forge/db");
+      const { eq } = await import("drizzle-orm");
+      database = db;
+      const rowsAfterFailure = await db.select({ epoch: sseRedisEpochs.epoch })
+        .from(sseRedisEpochs)
+        .where(eq(sseRedisEpochs.deploymentId, deploymentId));
+      expect(rowsAfterFailure).toEqual([{ epoch }]);
+
+      await expect(initializeSseQuotaEpoch(client, deploymentId, recoveryGraceMs)).resolves.toBe(epoch);
+      expect(await client.get(keys.epoch)).toBe(epoch);
+      expect(await client.get(keys.recovery)).toBe("1");
+      const rowsAfterRetry = await db.select({ epoch: sseRedisEpochs.epoch })
+        .from(sseRedisEpochs)
+        .where(eq(sseRedisEpochs.deploymentId, deploymentId));
+      expect(rowsAfterRetry).toEqual([{ epoch }]);
+
+      const quota = createSseQuotaCommands(client, deploymentId, epoch, () => {}, recoveryGraceMs);
+      await expect(quota.reserve(76, "after-partial-recovery", 1, 5_000))
+        .rejects.toThrow("SSE quota is recovering after Redis lease state loss");
+    } finally {
+      if (database) {
+        const { sseRedisEpochs } = await import("@forge/db");
+        const { eq } = await import("drizzle-orm");
+        await database.delete(sseRedisEpochs).where(eq(sseRedisEpochs.deploymentId, deploymentId));
+      }
       if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previousDatabaseUrl;
       await client.flushdb().catch(() => {});
