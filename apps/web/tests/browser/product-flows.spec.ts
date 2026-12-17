@@ -3352,6 +3352,7 @@ test.describe("Forge browser product flows", () => {
     await palette.press("Enter");
     await expect(page).toHaveURL(`${baseURL}/settings`);
     await expect(page.getByRole("heading", { name: "Two-factor authentication" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open command palette" })).toBeFocused();
     const accountWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(accountWidth.document, `account settings overflow at ${accountWidth.viewport}px`).toBeLessThanOrEqual(accountWidth.viewport + 1);
 

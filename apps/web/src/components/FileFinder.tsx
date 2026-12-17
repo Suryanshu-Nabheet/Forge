@@ -119,9 +119,16 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
 
   useEffect(() => {
     const key = fileFinderFocusKey(org, repo);
+    const recoveryKey = `${key}:document-recovery`;
     const clearOnPageHide = () => {
       try {
-        sessionStorage.removeItem(key);
+        const destination = sessionStorage.getItem(key);
+        // Preserve focus only when RepoNavigationProgress explicitly starts a
+        // full-document recovery for this exact finder destination.
+        if (!destination || sessionStorage.getItem(recoveryKey) !== destination) {
+          sessionStorage.removeItem(key);
+        }
+        sessionStorage.removeItem(recoveryKey);
       } catch {
         // Focus restoration is best effort when storage is unavailable.
       }
@@ -130,6 +137,7 @@ export function FileFinder({ org, repo, branch, path }: FileFinderProps) {
     return () => {
       window.removeEventListener("pagehide", clearOnPageHide);
       try {
+        sessionStorage.removeItem(recoveryKey);
         const destination = sessionStorage.getItem(key);
         if (destination && new URL(destination, window.location.origin).pathname !== window.location.pathname) {
           sessionStorage.removeItem(key);

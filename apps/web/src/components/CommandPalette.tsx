@@ -91,7 +91,16 @@ export function CommandPalette({ repos }: { repos: RepositoryChoice[] }) {
       const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0);
       return () => window.clearTimeout(focusTimer);
     }
-    if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus();
+    const previousFocus = previousFocusRef.current;
+    if (previousFocus
+      && previousFocus !== document.body
+      && previousFocus !== document.documentElement
+      && previousFocus.isConnected
+      && previousFocus.getClientRects().length > 0) {
+      previousFocus.focus();
+    } else {
+      document.querySelector<HTMLElement>('[aria-label="Open command palette"]')?.focus();
+    }
     previousFocusRef.current = null;
   }, [open]);
 

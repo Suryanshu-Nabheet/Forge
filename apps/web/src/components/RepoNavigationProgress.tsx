@@ -86,6 +86,14 @@ export function RepoNavigationProgress({ org, repo, defaultBranch }: { org: stri
         if (shouldFallbackToDocument) {
           const reason = currentRoute === destinationRoute ? "content_not_rendered" : "route_not_committed";
           reportFallback(reason);
+          try {
+            const focusKey = `forge:file-finder-focus:${org}/${repo}`;
+            if (sessionStorage.getItem(focusKey) === destinationRoute) {
+              sessionStorage.setItem(`${focusKey}:document-recovery`, destinationRoute);
+            }
+          } catch {
+            // File-finder focus restoration is best effort without storage.
+          }
           // The address bar may already have committed this App Router entry
           // while the matching tree did not render. Replace that stale entry
           // when reloading it; assigning the same URL would add a duplicate
