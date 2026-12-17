@@ -1009,8 +1009,8 @@ describe("git over HTTP", () => {
     await waitForPrJob("pr_review", manualPr.rows[0]!.id);
     await waitForPrJob("preview_build", manualPr.rows[0]!.id, 190_000);
 
-    const previews = await db.query<{ id: number; status: string; url: string | null; expires_at: Date | null }>(
-      `SELECT id, status, url, expires_at FROM previews WHERE pr_id = $1 ORDER BY id DESC LIMIT 1`,
+    const previews = await db.query<{ id: number; status: string; url: string | null; expires_at: Date | null; build_log: unknown }>(
+      `SELECT id, status, url, expires_at, build_log FROM previews WHERE pr_id = $1 ORDER BY id DESC LIMIT 1`,
       [manualPr.rows[0]!.id],
     );
     expect(previews.rows).toHaveLength(1);
@@ -1023,7 +1023,7 @@ describe("git over HTTP", () => {
     }
 
     try {
-      expect(preview.status).toBe("running");
+      expect(preview.status, JSON.stringify(preview.build_log)).toBe("running");
       expect(preview.url !== null).toBe(true);
       expect(preview.expires_at !== null && preview.expires_at.getTime() > Date.now()).toBe(true);
       const previewUrl = new URL(preview.url!);

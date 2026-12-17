@@ -320,7 +320,10 @@ export async function runDockerBuild(spec: BuildSpec): Promise<BuildResult> {
         ], DOCKER_CONTAINER_CREATE_TIMEOUT_MS);
         containerRun.disableTimeout();
         containerRun.detach();
-        await dockerControl(["rm", "-f", containerName], 5_000);
+        // Detached builders can take several seconds to stop after package
+        // installation and build I/O; don't fail a ready workspace solely
+        // because a busy Docker daemon exceeds the ordinary cleanup timeout.
+        await dockerControl(["rm", "-f", containerName], 20_000);
         containerStarted = false;
         keepWorkspace = true;
         return {
