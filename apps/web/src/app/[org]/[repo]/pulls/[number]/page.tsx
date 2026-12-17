@@ -11,6 +11,7 @@ import { Markdown } from "@/components/Markdown";
 import { LiveLogs } from "@/components/LiveLogs";
 import { DiffCommentBox, ThreadResolveButton } from "@/components/DiffCommentBox";
 import { DiffLimitNotice } from "@/components/DiffLimitNotice";
+import { PreviewCheck } from "@/components/PreviewCheck";
 
 export const dynamic = "force-dynamic";
 
@@ -113,39 +114,15 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
             </div>
           )}
           {latestPreview && (
-            <div className="pr-check-row">
-              <span className={`pr-check-build-icon is-${latestPreview.status}`} aria-hidden="true">
-                {latestPreview.status === "succeeded" || latestPreview.status === "running" ? "✓" : latestPreview.status === "failed" ? "×" : "·"}
-              </span>
-              <div className="pr-check-copy">
-                <div className="pr-check-heading">
-                  <strong>{latestPreview.url ? "Live preview" : latestPreview.status === "building" ? "Preview build" : "Build check"}</strong>
-                  <PreviewStatus status={latestPreview.status} adapter={latestPreview.adapter} />
-                  <span className="pr-check-metadata">{latestPreview.commitSha.slice(0, 7)}</span>
-                  {latestPreview.durationMs !== null && (
-                    <span className="pr-check-metadata">{(latestPreview.durationMs / 1000).toFixed(1)}s</span>
-                  )}
-                </div>
-                {latestPreview.url ? (
-                  <p className="pr-check-description">
-                    <a href={latestPreview.url} target="_blank" rel="noreferrer">Open live preview</a>
-                    {latestPreview.expiresAt && <span> · Expires {new Date(latestPreview.expiresAt).toLocaleTimeString()}</span>}
-                  </p>
-                ) : latestPreview.status === "exited" && latestPreview.expiresAt ? (
-                  <p className="pr-check-description">This live preview has expired.</p>
-                ) : latestPreview.status === "exited" && pr.status !== "open" ? (
-                  <p className="pr-check-description">The live preview stopped when this pull request closed.</p>
-                ) : latestPreview.status === "exited" ? (
-                  <p className="pr-check-description">This live preview is no longer running.</p>
-                ) : latestPreview.status === "building" ? (
-                  <p className="pr-check-description">The build is running in an isolated preview environment.</p>
-                ) : latestPreview.status === "failed" ? (
-                  <p className="pr-check-description">The build or app startup failed. See the logs below.</p>
-                ) : (
-                  <p className="pr-check-description">This commit has a build check but no live start script.</p>
-                )}
-              </div>
-            </div>
+            <PreviewCheck
+              status={latestPreview.status}
+              adapter={latestPreview.adapter}
+              commitSha={latestPreview.commitSha}
+              durationMs={latestPreview.durationMs}
+              url={latestPreview.url}
+              expiresAt={latestPreview.expiresAt?.toISOString() ?? null}
+              pullRequestStatus={pr.status}
+            />
           )}
         </section>
       )}
@@ -193,22 +170,6 @@ export default async function PrPage({ params }: { params: Promise<{ org: string
         {aiComments.length} AI finding{aiComments.length === 1 ? "" : "s"} · {humanComments.length} human comment{humanComments.length === 1 ? "" : "s"}
       </div>
     </div>
-  );
-}
-
-function PreviewStatus({ status, adapter }: { status: string; adapter: string }) {
-  const map: Record<string, string> = {
-    queued: "text-[var(--text-faint)]",
-    building: "text-[var(--yellow)]",
-    running: "text-[var(--green)]",
-    succeeded: "text-[var(--green)]",
-    failed: "text-[var(--red)]",
-    exited: "text-[var(--text-faint)]",
-  };
-  return (
-    <span className={`text-xs ${map[status] ?? ""}`}>
-      {status === "building" ? "⟳" : status === "running" ? "●" : status === "succeeded" ? "✓" : status === "failed" ? "✕" : "○"} {status} ({adapter})
-    </span>
   );
 }
 

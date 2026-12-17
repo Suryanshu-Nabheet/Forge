@@ -190,7 +190,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Expose each branch index's indexed commit, provider, safe failure guidance, and retry state to repository readers.
 - [x] Prevent an index worker with an outdated embedding provider/model from overwriting a newer ready index; test a two-worker race.
 - [x] Show oversized pull-request guidance with exact local Git diff commands when shared limits prevent an autonomous review.
-- [ ] Verify preview status and access behavior when a build expires while its pull-request page remains open; stale links should not expose an expired preview.
+- [x] Remove live preview links from an already-open PR page at expiry, recheck after a backgrounded tab returns, and show the expired state; the browser regression passed within the full 26/26 Chromium suite, and the isolated Docker proxy test confirmed expired URLs still return HTTP 410. `pnpm check` passed (411 app tests, 28 recovery tests; 10 + 1 skipped), standalone typecheck/build passed, and root `pnpm test` passed (439 passed, 11 skipped).
 
 - [x] Verify semantic-index concurrency across two independent worker processes; correct the current single-worker fairness test name and prove other queues progress at the global cap (CI runs 234–235 passed).
 - [x] Exercise Redis pull-request log fanout across two server processes; verify single local/remote delivery, client reconnect replay and duplicate-ID suppression, subscriber initialization retry, and repository authorization (cross-process Redis test, 298 application tests, 20 recovery tests, and all 9 browser tests passed).

@@ -283,6 +283,7 @@ Routes:
 - `/[org]/[repo]/commits` and `/commits/[sha]` — branch commit history (with tags) and per-commit diff pages
 - `/[org]/[repo]/compare` — branch × branch compare: commit list + full diff + "open PR"
 - `/[org]/[repo]/pulls` and `/pulls/[number]` — diff viewer, inline comments (human + AI), merge strategies (merge/rebase/squash), preview card + live build logs, risk card
+- Live preview links disappear from an already-open PR page when their expiry time passes; returning to a backgrounded tab rechecks expiry, and the preview proxy independently rejects expired requests with HTTP 410.
 - Human inline comments persist their diff path, line, and side; a rejected submission keeps its draft for retry, while a successful response refreshes the PR thread. Browser coverage waits for the successful RSC refresh before asserting the comment is rendered, then reloads the page to verify persistence.
 - `/[org]/[repo]/issues` and `/issues/[number]` — intent board, keyboard nav, statuses, AI plan
 - `/[org]/[repo]/ask` — semantic codebase Q&A

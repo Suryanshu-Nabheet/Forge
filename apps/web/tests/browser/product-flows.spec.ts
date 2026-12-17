@@ -2738,6 +2738,7 @@ test.describe("Forge browser product flows", () => {
     const logFixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
     await logFixtureDb.connect();
     let logFixtureRunId: number | undefined;
+    let expiringPreviewId: number | undefined;
     try {
       const pullRequestResult = await logFixtureDb.query(
         `SELECT pr.id, pr.repo_id
@@ -2931,8 +2932,28 @@ test.describe("Forge browser product flows", () => {
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls$`));
       await page.locator(".pull-list-row").filter({ hasText: "Browser pull request" }).click();
       await expect(page).toHaveURL(new RegExp(`/${org}/${repo}/pulls/1$`));
+
+      const expiringPreview = await logFixtureDb.query(
+        `INSERT INTO previews (repo_id, pr_id, branch, commit_sha, status, adapter, url, expires_at)
+         SELECT $1, $2, head_branch, head_sha, 'running', 'docker', $3, $4
+         FROM pull_requests WHERE id = $2
+         RETURNING id`,
+        [repositoryId, pullRequestId, "http://preview-expiry.invalid/?access=temporary-test-token", new Date(Date.now() + 5_000)],
+      );
+      expiringPreviewId = expiringPreview.rows[0]!.id as number;
+      await page.goto(`/${org}/${repo}/pulls/1`);
+      const livePreviewLink = page.getByRole("link", { name: "Open live preview" });
+      await expect(livePreviewLink).toHaveAttribute("href", "http://preview-expiry.invalid/?access=temporary-test-token");
+      await expect(page.locator(".pr-check-heading").last()).toContainText("running (docker)");
+      await expect(page.getByText("This live preview has expired.")).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole("link", { name: "Open live preview" })).toHaveCount(0);
+      await expect(page.locator(".pr-check-heading").last()).toContainText("exited (docker)");
+      await expect(page.locator(".pr-check-heading").last().locator("[aria-live='polite']")).toContainText("exited (docker)");
     } finally {
       try {
+        if (expiringPreviewId !== undefined) {
+          await logFixtureDb.query("DELETE FROM previews WHERE id = $1", [expiringPreviewId]);
+        }
         if (logFixtureRunId !== undefined) {
           await logFixtureDb.query("DELETE FROM job_runs WHERE id = $1", [logFixtureRunId]);
         }
