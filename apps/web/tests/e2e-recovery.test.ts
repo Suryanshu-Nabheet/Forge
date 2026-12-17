@@ -400,6 +400,116 @@ describe("production recovery paths", () => {
     await stopWorker(workerB);
   }, 90_000);
 
+  it("recovers a killed review after comments were saved without duplicating the visible review", async () => {
+    const storageRoot = path.join(tempRoot, "worker-storage");
+    const repo = await createIndexRaceRepository(storageRoot, "review-recovery", {
+      "src/auth.ts": 'export const apiKey = "committed-secret-value";\n',
+    });
+    const pull = await workerDb.query<{ id: number }>(`
+      INSERT INTO pull_requests (repo_id, number, title, base_branch, head_branch, head_sha)
+      VALUES ($1, 1, 'Review recovery', 'missing-base', 'main', $2)
+      RETURNING id
+    `, [repo.id, repo.commitSha]);
+    const prId = pull.rows[0]!.id;
+    const queued = await workerDb.query<{ id: number }>(`
+      INSERT INTO job_queue (queue, payload, max_attempts)
+      VALUES ('pr_review', $1, 2) RETURNING id
+    `, [{ repoId: repo.id, prId }]);
+    const jobId = queued.rows[0]!.id;
+    await workerDb.query(
+      "UPDATE job_queue SET status = 'failed', locked_at = NULL, locked_by = NULL WHERE status = 'queued' AND id <> $1",
+      [jobId],
+    );
+    const leaseMs = 3_000;
+    const reviewLock = new pg.Client({ connectionString: workerDbUrl });
+    await reviewLock.connect();
+    await reviewLock.query("BEGIN");
+    // KEY SHARE locks required by job_runs' foreign keys must proceed; block
+    // the worker only at its final, non-key pull-request update.
+    await reviewLock.query("SELECT id FROM pull_requests WHERE id = $1 FOR NO KEY UPDATE", [prId]);
+    heldLock = reviewLock;
+
+    const firstWorker = startWorker(leaseMs, { ANTHROPIC_API_KEY: "" });
+    try {
+      await waitFor(async () => {
+        const comments = await workerDb.query<{ id: number; body: string }>(`
+          SELECT id, body FROM review_comments WHERE pr_id = $1 AND kind = 'ai_review' ORDER BY id
+        `, [prId]);
+        const job = await workerDb.query<{ status: string; error: string | null }>(
+          "SELECT status, error FROM job_queue WHERE id = $1", [jobId],
+        );
+        const runs = await workerDb.query<{ status: string; error: string | null }>(
+          "SELECT status, error FROM job_runs WHERE job_queue_id = $1 ORDER BY id", [jobId],
+        );
+        const update = await workerDb.query<{ blocked: boolean }>(`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE application_name = 'forge' AND datname = current_database()
+              AND wait_event_type = 'Lock' AND query ILIKE 'update %pull_requests%'
+          ) AS blocked
+        `);
+        return {
+          comments: comments.rows,
+          blocked: update.rows[0]?.blocked ?? false,
+          job: job.rows[0],
+          runs: runs.rows,
+          workerOutput: firstWorker.output.join("").slice(-3_000),
+        };
+      }, (state) => state.comments.length > 0 && state.blocked,
+      "review comments committed while the worker waits to update its pull request", 30_000);
+
+      const beforeCrash = await workerDb.query<{ body: string; path: string; line: number | null }>(`
+        SELECT body, path, line FROM review_comments WHERE pr_id = $1 AND kind = 'ai_review' ORDER BY id
+      `, [prId]);
+      expect(beforeCrash.rows.some((comment) => comment.body.includes("Hard-coded secret"))).toBe(true);
+      expect(new Set(beforeCrash.rows.map((comment) => `${comment.path}:${comment.line}:${comment.body}`)).size)
+        .toBe(beforeCrash.rows.length);
+
+      firstWorker.child.kill("SIGKILL");
+      const firstExit = await firstWorker.exit;
+      expect(firstExit.signal).toBe("SIGKILL");
+      workers.delete(firstWorker);
+      await reviewLock.query("ROLLBACK");
+      await reviewLock.end();
+      heldLock = null;
+
+      const replacement = startWorker(leaseMs, { ANTHROPIC_API_KEY: "" });
+      try {
+        await waitFor(async () => {
+          const result = await workerDb.query<{ status: string; attempts: number }>(
+            "SELECT status, attempts FROM job_queue WHERE id = $1", [jobId],
+          );
+          return result.rows[0];
+        }, (row) => row?.status === "done", "replacement worker to finish the recovered review", 30_000);
+
+        const afterRetry = await workerDb.query<{ body: string; path: string; line: number | null }>(`
+          SELECT body, path, line FROM review_comments WHERE pr_id = $1 AND kind = 'ai_review' ORDER BY id
+        `, [prId]);
+        expect(afterRetry.rows).toHaveLength(beforeCrash.rows.length);
+        expect(afterRetry.rows).toEqual(expect.arrayContaining(beforeCrash.rows));
+        expect(new Set(afterRetry.rows.map((comment) => `${comment.path}:${comment.line}:${comment.body}`)).size)
+          .toBe(afterRetry.rows.length);
+        const runs = await workerDb.query<{ total: number; failed: number; done: number; running: number }>(`
+          SELECT count(*)::int AS total,
+                 count(*) FILTER (WHERE status = 'failed')::int AS failed,
+                 count(*) FILTER (WHERE status = 'done')::int AS done,
+                 count(*) FILTER (WHERE status = 'running')::int AS running
+          FROM job_runs WHERE job_queue_id = $1
+        `, [jobId]);
+        expect(runs.rows[0]).toEqual({ total: 2, failed: 1, done: 1, running: 0 });
+      } finally {
+        await stopWorker(replacement);
+      }
+    } finally {
+      await reviewLock.query("ROLLBACK").catch(() => {});
+      await reviewLock.end().catch(() => {});
+      heldLock = null;
+      if (firstWorker.child.exitCode === null && firstWorker.child.signalCode === null) {
+        await stopWorker(firstWorker);
+      }
+    }
+  }, 60_000);
+
   it("fails malformed and unknown persisted jobs once with observable diagnostics", async () => {
     const invalidQueue = await workerDb.query<{ id: number }>(`
       INSERT INTO job_queue (queue, payload, max_attempts)
