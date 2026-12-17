@@ -66,6 +66,58 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, recoveryCodes: codes });
   }
 
+  if (action === "rotate-recovery-codes") {
+    const code = String(body.code ?? "").trim();
+    if (!/^\d{6}$/.test(code)) return NextResponse.json({ error: "6-digit code required" }, { status: 400 });
+    const row = (await db.select({
+      totpSecret: users.totpSecret,
+      totpEnabledAt: users.totpEnabledAt,
+      totpLastCounter: users.totpLastCounter,
+      recoveryCodes: users.recoveryCodes,
+    }).from(users).where(eq(users.id, user.id)).limit(1))[0];
+    if (!row?.totpSecret || !row.totpEnabledAt) {
+      return NextResponse.json({ error: "2FA is not enabled" }, { status: 400 });
+    }
+
+    const limitKey = `twofa-recovery-rotate:${clientIpFromRequest(req) ?? "unknown"}`;
+    const attempt = await reserveLoginAttemptAsync(user.email, limitKey);
+    if (!attempt.allowed) {
+      return NextResponse.json(
+        { error: "too many attempts — wait a minute and try again" },
+        { status: 429, headers: { "Retry-After": String(attempt.retryAfterSeconds || 60) } },
+      );
+    }
+
+    const { decryptSecret } = await import("@forge/db");
+    let secret: string;
+    try {
+      secret = decryptSecret(row.totpSecret);
+    } catch {
+      await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
+      return NextResponse.json({ error: "two-factor settings changed; try again" }, { status: 409 });
+    }
+    const counter = verifyTotpAt(secret, code);
+    if (counter === null || (row.totpLastCounter !== null && counter <= row.totpLastCounter)) {
+      await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
+      await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "auth.totp_failed", targetType: "account", targetId: user.handle });
+      return NextResponse.json({ error: "invalid code" }, { status: 400 });
+    }
+
+    const { codes, stored } = generateRecoveryCodes();
+    const conditions = [eq(users.id, user.id), eq(users.totpSecret, row.totpSecret)];
+    conditions.push(row.recoveryCodes === null ? isNull(users.recoveryCodes) : eq(users.recoveryCodes, row.recoveryCodes));
+    conditions.push(row.totpLastCounter === null ? isNull(users.totpLastCounter) : eq(users.totpLastCounter, row.totpLastCounter));
+    const rotated = await db.update(users).set({ recoveryCodes: stored, totpLastCounter: counter })
+      .where(and(...conditions)).returning({ id: users.id });
+    if (rotated.length === 0) {
+      await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, false);
+      return NextResponse.json({ error: "two-factor settings changed; try again" }, { status: 409 });
+    }
+    await completeLoginAttemptAsync(user.email, limitKey, attempt.reservationId, true);
+    await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "2fa.recovery_codes.rotate", targetType: "account", targetId: user.handle });
+    return NextResponse.json({ ok: true, recoveryCodes: codes });
+  }
+
   if (action === "disable") {
     const code = String(body.code ?? "").trim();
     const recoveryCode = String(body.recoveryCode ?? "").trim();

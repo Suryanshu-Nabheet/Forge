@@ -278,11 +278,12 @@ export default function AccountSettingsPanel() {
 }
 
 function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; onChanged: () => void; onAuthExpired: () => void }) {
-  const [stage, setStage] = useState<"idle" | "enrolling" | "recovery">("idle");
+  const [stage, setStage] = useState<"idle" | "enrolling" | "rotating" | "recovery">("idle");
   const [secret, setSecret] = useState("");
   const [otpauthUrl, setOtpauthUrl] = useState("");
   const [code, setCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [recoveryRotated, setRecoveryRotated] = useState(false);
   const [disableCode, setDisableCode] = useState("");
   const [disableWithRecovery, setDisableWithRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -316,6 +317,19 @@ function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; o
     try {
       const data = await post({ action: "confirm", code, secret });
       setRecoveryCodes((data.recoveryCodes as string[]) ?? []);
+      setRecoveryRotated(false);
+      setStage("recovery");
+      setCode("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function rotateRecoveryCodes() {
+    setBusy(true); setError(null);
+    try {
+      const data = await post({ action: "rotate-recovery-codes", code });
+      setRecoveryCodes((data.recoveryCodes as string[]) ?? []);
+      setRecoveryRotated(true);
       setStage("recovery");
       setCode("");
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -380,6 +394,10 @@ function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; o
                 onClick={() => { setDisableWithRecovery((value) => !value); setDisableCode(""); setError(null); }}
               >{disableWithRecovery ? "Use an authenticator code instead" : "Lost access? Use a recovery code"}</button>
             </div>
+            <div className="account-settings-twofa-controls">
+              <p><strong>Recovery codes</strong><span>Replace all unused codes if your saved codes may have been exposed.</span></p>
+              <button className="btn" type="button" onClick={() => { setCode(""); setError(null); setStage("rotating"); }}>Regenerate recovery codes</button>
+            </div>
           </div>
         )}
 
@@ -406,10 +424,24 @@ function TwoFaPanel({ enabled, onChanged, onAuthExpired }: { enabled: boolean; o
           </div>
         )}
 
+        {stage === "rotating" && (
+          <div className="account-settings-twofa-setup">
+            <div><strong>Regenerate recovery codes</strong><p>This replaces every existing recovery code. Enter a current authenticator code to confirm.</p></div>
+            <form className="account-settings-confirm" onSubmit={(event) => { event.preventDefault(); void rotateRecoveryCodes(); }}>
+              <label htmlFor="twofa-rotate-code"><strong>Authenticator code</strong><span>Use the current 6-digit code from your authenticator app.</span></label>
+              <div className="account-settings-inline-form">
+                <input id="twofa-rotate-code" aria-label="Authenticator code to regenerate recovery codes" className="input mono" placeholder="6-digit code" value={code} onChange={(event) => setCode(event.target.value)} autoComplete="one-time-code" inputMode="numeric" maxLength={6} required />
+                <button className="btn btn-primary" disabled={busy || !/^\d{6}$/.test(code)} type="submit">{busy ? "Regenerating…" : "Regenerate codes"}</button>
+                <button className="btn" disabled={busy} type="button" onClick={() => { setStage("idle"); setCode(""); setError(null); }}>Cancel</button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {stage === "recovery" && (
           <div className="account-settings-recovery">
-            <div className="account-settings-success"><ShieldCheck size={17} aria-hidden="true" /><strong>Two-factor authentication is now enabled.</strong></div>
-            <div><strong>Save your recovery codes</strong><p>Each code works once if you lose access to your authenticator. They will not be shown again.</p></div>
+            <div className="account-settings-success"><ShieldCheck size={17} aria-hidden="true" /><strong>{recoveryRotated ? "Recovery codes were regenerated." : "Two-factor authentication is now enabled."}</strong></div>
+            <div><strong>Save your recovery codes</strong><p>{recoveryRotated ? "All previous codes are invalid. These codes are shown once; save them somewhere safe." : "Each code works once if you lose access to your authenticator. They will not be shown again."}</p></div>
             <div className="account-settings-recovery-codes">{recoveryCodes.map((recoveryCode) => <code key={recoveryCode}>{recoveryCode}</code>)}</div>
             <div className="account-settings-recovery-actions"><CopyButton value={recoveryCodes.join("\n")} label="Copy recovery codes" /><button className="btn btn-primary" onClick={() => { setStage("idle"); setRecoveryCodes([]); onChanged(); }}>Done</button></div>
           </div>

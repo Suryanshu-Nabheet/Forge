@@ -624,9 +624,54 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Confirm & enable" }).click();
     await expect(page.getByText("Two-factor authentication is now enabled.")).toBeVisible();
     await expect(twoFactorSection.locator(".account-settings-recovery-codes > code")).toHaveCount(8);
-    const recoveryCodes = (await twoFactorSection.locator(".account-settings-recovery-codes > code").allTextContents()).map((value) => value.trim());
+    let recoveryCodes = (await twoFactorSection.locator(".account-settings-recovery-codes > code").allTextContents()).map((value) => value.trim());
     expect(recoveryCodes[0]).toMatch(/^[a-f\d]{4}-[a-f\d]{4}$/i);
     await page.getByRole("button", { name: "Done" }).click();
+
+    await page.getByRole("button", { name: "Regenerate recovery codes" }).click();
+    const recoveryRotationCode = totp(secret);
+    await page.getByLabel("Authenticator code to regenerate recovery codes").fill(recoveryRotationCode);
+    await page.getByRole("button", { name: "Regenerate codes" }).click();
+    await expect(page.getByText("Recovery codes were regenerated.")).toBeVisible();
+    const originalRecoveryCodes = recoveryCodes;
+    recoveryCodes = (await twoFactorSection.locator(".account-settings-recovery-codes > code").allTextContents()).map((value) => value.trim());
+    expect(recoveryCodes).toHaveLength(8);
+    expect(recoveryCodes).not.toEqual(originalRecoveryCodes);
+    const replayedRotation = await page.context().request.post(`${baseURL}/api/2fa`, {
+      data: { action: "rotate-recovery-codes", code: recoveryRotationCode },
+    });
+    expect(replayedRotation.status()).toBe(400);
+    expect(await replayedRotation.json()).toMatchObject({ error: "invalid code" });
+    const revokedCodeResponse = await page.context().request.post(`${baseURL}/api/2fa`, {
+      data: { action: "disable", recoveryCode: originalRecoveryCodes[0] },
+    });
+    expect(revokedCodeResponse.status()).toBe(400);
+    expect(await revokedCodeResponse.json()).toMatchObject({ error: "invalid recovery code" });
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await page.route("**/api/2fa", async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session expired" }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Regenerate recovery codes" }).click();
+    await page.getByLabel("Authenticator code to regenerate recovery codes").fill(totp(secret));
+    await page.getByRole("button", { name: "Regenerate codes" }).click();
+    await expect(page.getByText("Your session ended. Sign in again to continue managing your account.")).toBeVisible();
+    await page.context().request.post(`${baseURL}/api/auth/logout`);
+    await page.unroute("**/api/2fa");
+    await page.goto("/login?next=%2Fsettings");
+    await page.getByLabel("Email").fill(owner.email);
+    await page.getByLabel("Password", { exact: true }).fill(owner.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Two-factor code" })).toBeVisible();
+    await expect.poll(() => totp(secret), { timeout: 40_000, intervals: [500] }).not.toBe(recoveryRotationCode);
+    await page.getByLabel("6-digit code from your authenticator").fill(totp(secret));
+    await page.getByRole("button", { name: "Verify" }).click();
+    await expect(page).toHaveURL(`${baseURL}/settings`);
+    await expect(page.getByRole("button", { name: "Regenerate recovery codes" })).toBeVisible();
 
     await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
     await page.getByLabel("Title", { exact: true }).fill("Browser test laptop");
