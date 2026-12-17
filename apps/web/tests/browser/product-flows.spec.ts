@@ -781,31 +781,99 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByRole("heading", { name: "Search code" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Start with a question or a phrase" })).toBeVisible();
     let failKeyboardSearch = true;
+    let failLiteralSearch = true;
+    let failInvalidRegex = true;
+    let releaseLoadingSearch: () => void = () => {};
+    let resolveLoadingSearchRequest: (() => void) | null = null;
+    const loadingSearchRequest = new Promise<void>((resolve) => { resolveLoadingSearchRequest = resolve; });
     await page.route("**/api/search", async (route) => {
-      const body = route.request().postDataJSON() as { q?: string };
-      if (body.q === "keyboard error query" && failKeyboardSearch) {
+      const body = route.request().postDataJSON() as { q?: string; mode?: string; regex?: boolean };
+      if (body.q === "semantic loading query") {
+        resolveLoadingSearchRequest?.();
+        await new Promise<void>((resolve) => { releaseLoadingSearch = resolve; });
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ results: [], mode: "semantic", embeddingModel: "browser-test", scanned: 0 }),
+        });
+      } else if (body.q === "invalid semantic query") {
+        await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "query failed validation" }) });
+      } else if (body.q === "keyboard error query" && failKeyboardSearch) {
         failKeyboardSearch = false;
-        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "search service temporarily unavailable" }) });
-        return;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "embedding provider temporarily unavailable" }) });
+      } else if (body.q === "literal error query" && failLiteralSearch) {
+        failLiteralSearch = false;
+        await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "literal search temporarily unavailable" }) });
+      } else if (body.q === "invalid regex query" && body.regex && failInvalidRegex) {
+        failInvalidRegex = false;
+        await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "invalid regular expression" }) });
+      } else if (body.mode === "literal") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ matches: [], scannedRepos: 4, hasMoreRepos: false, nextRepoCursor: null }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ results: [], mode: "semantic", embeddingModel: "browser-test", scanned: 0 }),
+        });
       }
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ results: [], mode: "semantic", embeddingModel: "browser-test", scanned: 0 }),
-      });
     });
     const searchQuery = page.getByRole("textbox", { name: "Search code" });
+    const searchSubmit = page.getByRole("button", { name: "Search", exact: true });
+    await searchQuery.fill("semantic loading query");
+    await searchSubmit.click();
+    await loadingSearchRequest;
+    await expect(page.getByRole("button", { name: "Searching…" })).toBeDisabled();
+    await expect(page.getByRole("status", { name: "Search in progress" })).toHaveAttribute("aria-busy", "true");
+    await expect(searchQuery).toHaveValue("semantic loading query");
+    releaseLoadingSearch();
+    await expect(page.getByRole("heading", { name: "No matching code found" })).toBeVisible();
+
+    await searchQuery.fill("invalid semantic query");
+    await searchSubmit.click();
+    await expect(page.locator(".search-error")).toContainText("query failed validation");
+    await expect(searchQuery).toHaveValue("invalid semantic query");
+    await expect(page.getByRole("button", { name: "Semantic", pressed: true })).toBeVisible();
+
     await searchQuery.fill("keyboard empty query");
     await searchQuery.press("Enter");
     await expect(page.getByRole("heading", { name: "No matching code found" })).toBeVisible();
     await searchQuery.fill("keyboard error query");
     await searchQuery.press("Enter");
-    await expect(page.locator(".search-error")).toContainText("search service temporarily unavailable");
+    await expect(page.locator(".search-error")).toContainText("embedding provider temporarily unavailable");
     await expect(searchQuery).toHaveValue("keyboard error query");
+    await expect(page.getByRole("button", { name: "Semantic", pressed: true })).toBeVisible();
     await searchQuery.press("Enter");
     await expect(page.locator(".search-error")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "No matching code found" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Literal / regex" }).click();
+    await expect(page.getByRole("button", { name: "Literal / regex", pressed: true })).toBeVisible();
+    await expect(searchQuery).toHaveValue("keyboard error query");
+    await searchQuery.fill("literal error query");
+    await searchSubmit.click();
+    await expect(page.locator(".search-error")).toContainText("literal search temporarily unavailable");
+    await expect(searchQuery).toHaveValue("literal error query");
+    await expect(page.getByRole("button", { name: "Literal / regex", pressed: true })).toBeVisible();
+    await expect(page.getByLabel("Use regular expression")).not.toBeChecked();
+    await searchSubmit.click();
+    await expect(page.locator(".search-error")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "No matches on the current branch" })).toBeVisible();
+
+    await page.getByLabel("Use regular expression").check();
+    await searchQuery.fill("invalid regex query");
+    await searchSubmit.click();
+    await expect(page.locator(".search-error")).toContainText("invalid regular expression");
+    await expect(searchQuery).toHaveValue("invalid regex query");
+    await expect(page.getByLabel("Use regular expression")).toBeChecked();
+    await searchSubmit.click();
+    await expect(page.locator(".search-error")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "No matches on the current branch" })).toBeVisible();
     await page.unroute("**/api/search");
+    await page.getByRole("button", { name: "Semantic" }).click();
     await searchQuery.fill("rate limiting logic");
     await expect(page.getByLabel("Search code")).toHaveValue("rate limiting logic");
     await page.getByPlaceholder(/rate limiting logic/).fill(sentinel);

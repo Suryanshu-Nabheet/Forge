@@ -287,6 +287,7 @@ Routes:
 - `/[org]/[repo]/issues` and `/issues/[number]` — intent board, keyboard nav, statuses, AI plan
 - `/[org]/[repo]/ask` — semantic codebase Q&A
 - `/search` — global semantic search
+- Global search retains its query when validation or providers fail, and query/mode changes abort and clear stale work. Browser coverage checks the in-progress announcement, semantic and literal empty states, invalid input, provider failures, and retry while preserving mode and regex settings.
 - `/settings` — SSH keys + PATs
 - `/new` — new repo
 
