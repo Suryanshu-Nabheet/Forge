@@ -107,21 +107,23 @@ export default function RepoSettingsPage() {
         {settings.canManageProtection ? (
           <div className="card p-4 space-y-3">
             <label htmlFor="protected-branches" className="text-[13px] text-[var(--text-dim)]">Protected branch names, separated by commas</label>
-            <input
-              id="protected-branches"
-              className="input mono"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="main, release"
-            />
-            <div className="flex items-center gap-3">
-              <button className="btn btn-primary" disabled={busy} onClick={save}>
-                {busy ? "Saving…" : "Save protection rules"}
-              </button>
-              <span className="text-xs text-[var(--text-faint)]">
-                {settings.protectedBranches.length} protected
-              </span>
-            </div>
+            <form onSubmit={(event) => { event.preventDefault(); void save(); }} className="space-y-3">
+              <input
+                id="protected-branches"
+                className="input mono"
+                value={draft}
+                onChange={(e) => { setDraft(e.target.value); setError(null); }}
+                placeholder="main, release"
+              />
+              <div className="flex items-center gap-3">
+                <button className="btn btn-primary" type="submit" disabled={busy}>
+                  {busy ? "Saving…" : "Save protection rules"}
+                </button>
+                <span className="text-xs text-[var(--text-faint)]">
+                  {settings.protectedBranches.length} protected
+                </span>
+              </div>
+            </form>
           </div>
         ) : (
           <div className="card p-4 text-[13px] text-[var(--text-dim)]">

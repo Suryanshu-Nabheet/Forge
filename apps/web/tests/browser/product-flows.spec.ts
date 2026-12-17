@@ -1972,9 +1972,35 @@ test.describe("Forge browser product flows", () => {
     await expect(page.getByText("No webhooks registered.")).toBeVisible();
     await page.unroute(webhookEndpoint);
     await captureResponsiveUi(page, "repository-settings");
-    await page.getByLabel("Protected branch names, separated by commas").fill("main, release");
+    const protectionInput = page.getByLabel("Protected branch names, separated by commas");
+    await protectionInput.fill("main, invalid branch");
+    await protectionInput.press("Enter");
+    await expect(page.getByText("invalid branch name: invalid branch", { exact: true })).toBeVisible();
+    await expect(protectionInput).toHaveValue("main, invalid branch");
+    await protectionInput.fill("main, release");
+    await expect(page.getByText("invalid branch name: invalid branch", { exact: true })).toHaveCount(0);
+    const repoSettingsEndpoint = `**/api/${org}/${repo}/settings`;
+    const rejectedProtectionSaves = [
+      { status: 403, error: "only org admins can change protection" },
+      { status: 503, error: "settings service temporarily unavailable" },
+    ];
+    await page.route(repoSettingsEndpoint, async (route) => {
+      if (route.request().method() === "PUT" && rejectedProtectionSaves.length > 0) {
+        const failure = rejectedProtectionSaves.shift()!;
+        await route.fulfill({ status: failure.status, contentType: "application/json", body: JSON.stringify({ error: failure.error }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Save protection rules" }).click();
+    await expect(page.getByText("only org admins can change protection", { exact: true })).toBeVisible();
+    await expect(protectionInput).toHaveValue("main, release");
+    await page.getByRole("button", { name: "Save protection rules" }).click();
+    await expect(page.getByText("settings service temporarily unavailable", { exact: true })).toBeVisible();
+    await expect(protectionInput).toHaveValue("main, release");
     await page.getByRole("button", { name: "Save protection rules" }).click();
     await expect(page.getByText("2 protected")).toBeVisible();
+    await page.unroute(repoSettingsEndpoint);
 
     const profileFixtureDb = new pg.Client({ connectionString: browserDatabaseUrl() });
     await profileFixtureDb.connect();
@@ -2034,20 +2060,25 @@ test.describe("Forge browser product flows", () => {
       await page.goto(`/u/${owner.handle}`);
       await expect(page.getByRole("heading", { name: owner.name, exact: true })).toBeVisible();
       const profilePublicLinks = page.locator(`a[href^="/${org}/profile-public-"]`);
-      await expect(profilePublicLinks).toHaveCount(28);
+      const profilePageNames = () => profilePublicLinks.evaluateAll((links) => links.map((link) => link.getAttribute("href")!.split("/").at(-1)!));
+      const firstProfilePage = await profilePageNames();
+      expect(firstProfilePage).toContain("profile-public-001");
       await expect(page.locator(`a[href^="/${org}/profile-private-"]`)).toHaveCount(0);
       const profilePages = page.getByRole("navigation", { name: "Profile repository pages" });
       await expect(profilePages.getByRole("link", { name: "Older repositories →" })).toBeVisible();
       await profilePages.getByRole("link", { name: "Older repositories →" }).click();
       await expect(page).toHaveURL(/direction=older&cursor=/);
-      await expect(profilePublicLinks).toHaveCount(3);
-      await expect(profilePublicLinks.filter({ hasText: "profile-public-029" })).toHaveCount(1);
-      await expect(profilePublicLinks.filter({ hasText: "profile-public-030" })).toHaveCount(1);
-      await expect(profilePublicLinks.filter({ hasText: "profile-public-031" })).toHaveCount(1);
+      await expect(profilePublicLinks.filter({ hasText: "profile-public-031" })).toBeVisible();
+      const secondProfilePage = await profilePageNames();
+      expect(secondProfilePage).toContain("profile-public-031");
+      const allProfileRepos = [...firstProfilePage, ...secondProfilePage].sort();
+      expect(new Set(allProfileRepos).size).toBe(31);
+      expect(allProfileRepos).toEqual(Array.from({ length: 31 }, (_, index) => `profile-public-${String(index + 1).padStart(3, "0")}`));
       await expect(page.locator(`a[href^="/${org}/profile-private-"]`)).toHaveCount(0);
       await profilePages.getByRole("link", { name: "← Newer repositories" }).click();
       await expect(page).toHaveURL(/direction=newer&cursor=/);
-      await expect(profilePublicLinks).toHaveCount(28);
+      await expect(profilePublicLinks.first()).toBeVisible();
+      await expect.poll(profilePageNames).toEqual(firstProfilePage);
 
       const profileActivityRows = page.locator(".profile-activity-row");
       await expect(profileActivityRows).toHaveCount(20);
