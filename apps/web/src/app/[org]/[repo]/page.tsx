@@ -119,7 +119,7 @@ export default async function CodePage({ params, searchParams }: PageProps) {
               </div>
             )}
             {(treePath || entries.length > 0) && (
-              <div className="file-tree" role="list">
+              <div className="file-tree" role="list" aria-label="Repository entries">
                 {treePath && <UpDir org={org} repo={repo} branch={branch} treePath={treePath} />}
                 {entries.map((e) => (
                   <TreeRow
@@ -290,7 +290,7 @@ function UpDir({ org, repo, branch, treePath }: { org: string; repo: string; bra
     <div className="file-tree-row" role="listitem">
       <div className="file-tree-name">
         <ChevronUp size={15} aria-hidden="true" className="tree-icon" />
-        <Link href={href} className="mono">..</Link>
+        <Link href={href} className="mono" aria-label="Parent directory">..</Link>
       </div>
       <span className="file-tree-commit">Parent directory</span>
       <span className="file-tree-date">—</span>
@@ -309,7 +309,7 @@ function TreeRow({ org, repo, branch, entry, treePath, lastCommit }: {
     <div className="file-tree-row" role="listitem">
       <div className="file-tree-name">
         <TreeEntryIcon path={name} isDirectory={isTree} />
-        <Link href={href} prefetch={false}>{name}</Link>
+        <Link href={href} prefetch={false} aria-label={`${isTree ? "Folder" : "File"} ${name}`}>{name}</Link>
       </div>
       {lastCommit ? (
         <Link className="file-tree-commit" href={`/${org}/${repo}/commits/${lastCommit.sha}`} title={`${lastCommit.message} by ${lastCommit.authorName}`}>

@@ -119,7 +119,7 @@ Tasks below are ordered by user impact and risk. Keep each change focused, add a
 - [x] Cover a release retry after the tag was created but the browser lost the response, and keep the result clear without duplicating the release.
 - [x] Keep release publishing navigation reliable after normal success and a successful retry when the response was lost; verify the browser route and release list.
 - [x] Verify registration handles and repository slugs use valid browser patterns and reject invalid values in Chromium.
-- [ ] Audit repository tree keyboard and screen-reader behavior, including expanded folders, selected files, and branch changes; add focused Chromium coverage for the accessible interaction contract.
+- [x] Audit repository tree keyboard and screen-reader behavior: the browser is a navigable list, so explicitly name that list and its folder/file/parent links, and verify breadcrumb selection plus branch-path retention with keyboard interaction. The focused Chromium flow and full `pnpm test:browser` passed (26/26); `pnpm build` passed, `pnpm check` passed (411 app tests, 28 recovery tests, 1 skipped), standalone `pnpm typecheck` passed, and root `pnpm test` passed (439 passed, 11 skipped).
 - [ ] Cover the command palette open, search, arrow navigation, selection, Escape, and focus-return lifecycle across route changes and narrow viewports.
 - [ ] Exercise account two-factor setup, recovery-code rotation, disable confirmation, and expired-session recovery in browser tests.
 - [ ] Verify repository settings save, validation, and retry states remain understandable and keyboard-operable after network and authorization failures.
