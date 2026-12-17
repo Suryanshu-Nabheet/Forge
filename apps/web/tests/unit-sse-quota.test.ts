@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import Redis from "ioredis";
 import { describe, expect, it, vi } from "vitest";
-import { createSseQuotaCommands, initializeSseQuotaEpoch, SSE_QUOTA_LEASE_MS, sseQuotaDeploymentKeys } from "../src/server/sse-quota";
+import { createSseQuotaCommands, hasLegacySseQuotaLeases, initializeSseQuotaEpoch, MAX_SSE_QUOTA_LEGACY_SCAN_PAGES, SSE_QUOTA_LEASE_MS, sseQuotaDeploymentKeys } from "../src/server/sse-quota";
 import { createSseFanout, type SseFanoutPublisher } from "../src/server/sse-fanout";
 import { testDbDsn } from "./helpers/db";
 
@@ -19,6 +19,35 @@ describe("SSE Redis deployment isolation", () => {
 
     expect(evalMock.mock.calls[0]?.[2]).toBe("forge:forge-east:sse:connections:42");
     expect(evalMock.mock.calls[1]?.[2]).toBe("forge:forge-west:sse:connections:42");
+  });
+});
+
+describe("legacy SSE quota lease discovery", () => {
+  it("stops as soon as it finds a legacy lease", async () => {
+    const scan = vi.fn()
+      .mockResolvedValueOnce(["42", []])
+      .mockResolvedValueOnce(["0", ["forge:team:sse:connections:17"]]);
+
+    await expect(hasLegacySseQuotaLeases({ scan }, "forge:team:sse:connections:*")).resolves.toBe(true);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(scan).toHaveBeenNthCalledWith(1, "0", "MATCH", "forge:team:sse:connections:*", "COUNT", 100);
+  });
+
+  it("fails closed after the bounded scan budget when no legacy lease was found", async () => {
+    const scan = vi.fn(async (cursor: string) => [String(Number(cursor) + 1), []] as [string, string[]]);
+
+    await expect(hasLegacySseQuotaLeases({ scan }, "forge:team:sse:connections:*"))
+      .rejects.toThrow(`SSE quota startup scan exceeded ${MAX_SSE_QUOTA_LEGACY_SCAN_PAGES} Redis pages`);
+    expect(scan).toHaveBeenCalledTimes(MAX_SSE_QUOTA_LEGACY_SCAN_PAGES);
+  });
+
+  it("returns no legacy leases when a bounded scan completes", async () => {
+    const scan = vi.fn()
+      .mockResolvedValueOnce(["16", []])
+      .mockResolvedValueOnce(["0", []]);
+
+    await expect(hasLegacySseQuotaLeases({ scan }, "forge:team:sse:connections:*")).resolves.toBe(false);
+    expect(scan).toHaveBeenCalledTimes(2);
   });
 });
 

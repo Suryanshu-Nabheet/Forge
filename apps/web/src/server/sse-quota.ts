@@ -4,6 +4,7 @@ import { redisDeploymentPrefix } from "@forge/shared";
 export const SSE_CONNECTIONS_PER_USER = 5;
 export const SSE_QUOTA_LEASE_MS = 60_000;
 export const SSE_QUOTA_RENEW_MS = 15_000;
+export const MAX_SSE_QUOTA_LEGACY_SCAN_PAGES = 100;
 
 export interface SseQuotaRedisClient {
   eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
@@ -117,7 +118,7 @@ export async function initializeSseQuotaEpoch(
       return state.epoch;
     }
 
-    const hasLegacyLeases = await hasRedisKeys(redis, `${prefix}sse:connections:*`);
+    const hasLegacyLeases = await hasLegacySseQuotaLeases(redis, `${prefix}sse:connections:*`);
     const epoch = randomUUID();
     await session.insert(sseRedisEpochs).values({ deploymentId: normalizedId, epoch });
     if (redisEpoch !== null || hasLegacyLeases) {
@@ -138,12 +139,17 @@ async function markQuotaRecovery(
   await redis.set(keys.epoch, expectedEpoch);
 }
 
-async function hasRedisKeys(redis: SseQuotaEpochRedisClient, pattern: string): Promise<boolean> {
+export async function hasLegacySseQuotaLeases(redis: Pick<SseQuotaEpochRedisClient, "scan">, pattern: string): Promise<boolean> {
   let cursor = "0";
+  let pages = 0;
   do {
     const [nextCursor, keys] = await redis.scan(cursor, "MATCH", pattern, "COUNT", 100);
+    pages += 1;
     if (keys.length > 0) return true;
     cursor = nextCursor;
+    if (cursor !== "0" && pages >= MAX_SSE_QUOTA_LEGACY_SCAN_PAGES) {
+      throw new Error(`SSE quota startup scan exceeded ${MAX_SSE_QUOTA_LEGACY_SCAN_PAGES} Redis pages; isolate Forge keys or clean up legacy SSE leases before retrying`);
+    }
   } while (cursor !== "0");
   return false;
 }
