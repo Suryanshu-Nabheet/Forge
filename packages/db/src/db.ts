@@ -6,7 +6,15 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 import { postgresPoolSettings } from "./pool-config";
 
-const pool = new pg.Pool({
+// Next.js bundles route handlers separately from the custom server and worker
+// modules. Keep the pool on the Node process global so those module copies all
+// share the same configured connection budget.
+declare global {
+  // eslint-disable-next-line no-var
+  var __forgeDatabasePool: pg.Pool | undefined;
+}
+
+const pool = globalThis.__forgeDatabasePool ??= new pg.Pool({
   connectionString: process.env.DATABASE_URL ?? `postgresql://${process.env.USER ?? "postgres"}@localhost:5432/forge`,
   ...postgresPoolSettings(process.env),
   application_name: "forge",
@@ -14,9 +22,11 @@ const pool = new pg.Pool({
 
 // Postgres restarts / failovers error on idle clients; without a listener
 // that surfaces as an uncaught exception in the shared web+worker process.
-pool.on("error", (err) => {
-  console.error("[db] idle client error:", err.message);
-});
+if (pool.listenerCount("error") === 0) {
+  pool.on("error", (err) => {
+    console.error("[db] idle client error:", err.message);
+  });
+}
 
 export const db = drizzle(pool, { schema });
 export { schema };

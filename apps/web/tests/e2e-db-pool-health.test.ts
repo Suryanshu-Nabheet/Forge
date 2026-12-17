@@ -16,7 +16,6 @@ const DB_URL = testDbDsn(TEST_DB);
 const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const DATA = path.join(ROOT, `data-pool-health-test-${process.pid}`);
-const NEXT_DIST = `.next-pool-health-test-${process.pid}`;
 
 let server: ChildProcess | null = null;
 let database: pg.Client;
@@ -72,11 +71,12 @@ beforeAll(async () => {
     detached: true,
     env: {
       ...process.env,
+      NODE_ENV: "production",
       DATABASE_URL: DB_URL,
       FORGE_PORT: String(PORT),
       FORGE_SSH_PORT: "0",
       FORGE_STORAGE_ROOT: DATA,
-      FORGE_NEXT_DIST_DIR: NEXT_DIST,
+      FORGE_NEXT_DIST_DIR: ".next",
       FORGE_DB_POOL_MAX: "1",
       FORGE_DB_CONNECTION_TIMEOUT_MS: "1000",
       FORGE_DB_IDLE_TIMEOUT_MS: "1000",
@@ -101,13 +101,67 @@ afterAll(async () => {
   await admin.connect();
   await admin.query(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`).catch(() => {});
   await admin.end();
-  await Promise.all([
-    rm(DATA, { recursive: true, force: true }).catch(() => {}),
-    rm(path.join(ROOT, NEXT_DIST), { recursive: true, force: true }).catch(() => {}),
-  ]);
+  await rm(DATA, { recursive: true, force: true }).catch(() => {});
 }, 60_000);
 
 describe("database pool exhaustion health behavior", () => {
+  it("shares the configured connection budget with production Next route bundles", async () => {
+    const suffix = `${process.pid}`;
+    await database.query("BEGIN");
+    await database.query("LOCK TABLE repositories IN ACCESS EXCLUSIVE MODE");
+    const hook = fetch(`${BASE}/internal/hooks/post-receive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forge-hook-token": "pool-health-hook-token" },
+      body: JSON.stringify({ org: "missing", repo: "missing", updates: [] }),
+      signal: AbortSignal.timeout(30_000),
+    }).then(async (response) => ({ status: response.status, body: await response.text() }));
+
+    try {
+      await waitFor(async () => {
+        const result = await observer.query<{ blocked: boolean }>(`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE application_name = 'forge'
+              AND datname = current_database()
+              AND wait_event_type = 'Lock'
+              AND query ILIKE '%repositories%'
+          ) AS blocked
+        `);
+        return result.rows[0]?.blocked ?? false;
+      }, Boolean, "production hook to hold the configured database connection");
+
+      let signupSettled = false;
+      const signup = fetch(`${BASE}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: `pool-${suffix}@example.test`,
+          handle: `poolhealth${suffix}`,
+          name: "Pool health integration",
+          password: "pool-health-test-password",
+        }),
+      }).then((response) => {
+        signupSettled = true;
+        return response;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(signupSettled).toBe(false);
+
+      const result = await observer.query<{ count: string }>(`
+        SELECT count(*)::text AS count FROM pg_stat_activity
+        WHERE application_name = 'forge' AND datname = current_database()
+      `);
+      expect(Number(result.rows[0]?.count ?? 0)).toBe(1);
+
+      await database.query("ROLLBACK");
+      await hook;
+      expect((await signup).status).toBe(200);
+    } finally {
+      await database.query("ROLLBACK").catch(() => {});
+      await hook.catch(() => {});
+    }
+  }, 30_000);
+
   it("degrades readiness quickly while preserving liveness and shutdown", async () => {
     await database.query("BEGIN");
     await database.query("LOCK TABLE repositories IN ACCESS EXCLUSIVE MODE");
