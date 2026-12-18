@@ -2767,6 +2767,17 @@ test.describe("Forge browser product flows", () => {
     await expect(reviewerPage.getByText(`⚠ ${reviewer.name}`, { exact: true })).toHaveCount(0);
     await reviewerPage.unroute(approvalEndpoint);
 
+    // The intentionally delayed change request did reach the original PR.
+    // Restore the review before exercising its protected merge workflow.
+    await reviewerPage.goto(`/${org}/${repo}/pulls/1`);
+    const restoredApprovalResponse = reviewerPage.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/pulls/1/approvals`),
+    );
+    await reviewerPage.getByRole("button", { name: "Approve" }).click();
+    const restoredApproval = await restoredApprovalResponse;
+    expect(restoredApproval.ok()).toBe(true);
+    await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toBeVisible();
+
     await expect(page.getByRole("region", { name: "Pull request checks" })).toBeVisible();
     const buildLogs = page.locator("details.live-logs");
     await expect(buildLogs.locator("summary")).toContainText("Build and job logs");
@@ -3054,7 +3065,14 @@ test.describe("Forge browser product flows", () => {
     await page.getByRole("button", { name: "Merge pull request" }).click();
     await expect(prActionAlert).toHaveText("merge service temporarily unavailable");
     await expect(page.getByRole("button", { name: "Merge pull request" })).toBeVisible();
+    const successfulMergeResponse = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/${org}/${repo}/pulls/1/merge`),
+    );
     await page.getByRole("button", { name: "Merge pull request" }).click();
+    const mergeResponse = await successfulMergeResponse;
+    const mergeResult = await mergeResponse.json() as { merged?: string; status?: string };
+    expect(mergeResponse.ok(), `merge endpoint returned ${mergeResponse.status()}: ${JSON.stringify(mergeResult)}`).toBe(true);
+    expect(mergeResult.status).toBe("merged");
     await expect(page.getByText("This PR is merged.", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(".pr-status-badge")).toContainText("merged");
     await expect(page.locator(".repo-tab-count-announcement")).toHaveText("Open pull request count is now 0.");
@@ -3106,6 +3124,23 @@ test.describe("Forge browser product flows", () => {
     // After signing in, the browser must make the owner review and confirm the
     // destructive action again instead of replaying it automatically.
     await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:feature-browser"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    const recreatedBranchDb = new pg.Client({ connectionString: browserDatabaseUrl() });
+    await recreatedBranchDb.connect();
+    try {
+      await expect.poll(async () => {
+        const branchResult = await recreatedBranchDb.query<{ commitSha: string }>(
+          `SELECT b.commit_sha AS "commitSha"
+           FROM branches b
+           JOIN repositories r ON r.id = b.repo_id
+           JOIN organizations o ON o.id = r.org_id
+           WHERE o.slug = $1 AND r.name = $2 AND b.name = 'feature-browser'`,
+          [org, repo],
+        );
+        return branchResult.rows[0]?.commitSha;
+      }, { timeout: 30_000 }).toBe(movedTip);
+    } finally {
+      await recreatedBranchDb.end();
+    }
     const branchesPath = `/${org}/${repo}/branches`;
     const expiredBranchRow = page.locator('.branch-list-row[data-branch-name="feature-browser"]');
     await page.goto(branchesPath);
@@ -3929,10 +3964,17 @@ async function expectClientRouteTransition(
   } finally {
     page.off("request", trackDocumentNavigation);
     if (expectRepositoryProgress) {
-      await page.evaluate(() => {
-        (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver?.disconnect();
-        delete document.documentElement.dataset.forgeRepoProgressSeen;
-      });
+      try {
+        await page.evaluate(() => {
+          (window as Window & { forgeRepoProgressObserver?: MutationObserver }).forgeRepoProgressObserver?.disconnect();
+          delete document.documentElement.dataset.forgeRepoProgressSeen;
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.includes("Execution context was destroyed") && !message.includes("Cannot find context with specified id")) {
+          throw error;
+        }
+      }
     }
   }
 }
