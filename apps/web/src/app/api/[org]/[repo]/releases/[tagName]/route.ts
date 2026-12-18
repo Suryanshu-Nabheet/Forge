@@ -2,9 +2,9 @@
 // remain immutable; metadata can be edited and deletion removes the Git ref.
 
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, releases, recordAudit } from "@forge/db";
-import { createTag, deleteTag, repoGitDir } from "@forge/git";
+import { createTag, deleteTagIfMatches, repoGitDir, revParse } from "@forge/git";
 import { requireWritableRepo } from "@/server/authz";
 
 type RouteContext = { params: Promise<{ org: string; repo: string; tagName: string }> };
@@ -54,10 +54,13 @@ export async function PATCH(req: Request, { params }: RouteContext) {
     return NextResponse.json({ error: "provide name, notes, or prerelease to update" }, { status: 400 });
   }
 
-  const [release] = await db.update(releases)
-    .set(update)
-    .where(and(eq(releases.repoId, gate.repo.repoId), eq(releases.tagName, tagName)))
-    .returning({ id: releases.id });
+  const [release] = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${gate.repo.repoId}, hashtext(${"forge:release:" + tagName}))`);
+    return tx.update(releases)
+      .set(update)
+      .where(and(eq(releases.repoId, gate.repo.repoId), eq(releases.tagName, tagName)))
+      .returning({ id: releases.id });
+  });
   if (!release) return NextResponse.json({ error: "release not found" }, { status: 404 });
 
   await recordAudit({
@@ -76,34 +79,54 @@ export async function DELETE(_req: Request, { params }: RouteContext) {
   const gate = await requireWritableRepo(org, repo);
   if (!gate.ok) return gate.response;
 
-  const where = and(eq(releases.repoId, gate.repo.repoId), eq(releases.tagName, tagName));
-  const release = (await db.select({ id: releases.id, name: releases.name, targetSha: releases.targetSha })
-    .from(releases).where(where).limit(1))[0];
-  if (!release) return NextResponse.json({ error: "release not found" }, { status: 404 });
-
   const gitDir = repoGitDir(org, repo);
+  const removedTag: { value: { name: string; targetSha: string } | null } = { value: null };
+  let deletion: "deleted" | "already-deleted" | "missing" | "tag-missing" | "tag-changed";
   try {
-    await deleteTag(gitDir, tagName);
+    deletion = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${gate.repo.repoId}, hashtext(${"forge:release:" + tagName}))`);
+      const where = and(eq(releases.repoId, gate.repo.repoId), eq(releases.tagName, tagName));
+      const release = (await tx.select({ id: releases.id, name: releases.name, targetSha: releases.targetSha })
+        .from(releases).where(where).limit(1))[0];
+      if (!release) return "missing";
+
+      const tagRefSha = await revParse(gitDir, `refs/tags/${tagName}`);
+      if (!tagRefSha) return "tag-missing";
+      const tagTargetSha = await revParse(gitDir, `refs/tags/${tagName}^{commit}`);
+      if (tagTargetSha !== release.targetSha) return "tag-changed";
+      try {
+        await deleteTagIfMatches(gitDir, tagName, tagRefSha);
+      } catch {
+        return "tag-changed";
+      }
+      removedTag.value = { name: release.name, targetSha: release.targetSha };
+
+      const [deleted] = await tx.delete(releases).where(where).returning({ id: releases.id });
+      return deleted ? "deleted" : "already-deleted";
+    });
   } catch {
-    return NextResponse.json({ error: "release tag could not be deleted from Git" }, { status: 409 });
+    // Git refs cannot participate in the database transaction. Restore the
+    // release tag only after the row transaction rolls back; createTag refuses
+    // to overwrite a concurrently-created ref.
+    if (removedTag.value) {
+      try {
+        if (!(await revParse(gitDir, `refs/tags/${tagName}`))) {
+          await createTag(gitDir, tagName, removedTag.value.targetSha, `Release ${removedTag.value.name}`, {
+            name: gate.user.name,
+            email: `${gate.user.handle}@forge.users`,
+          });
+        }
+      } catch (restoreError) {
+        console.error(`[release] failed to restore ${org}/${repo}@${tagName} after database rollback:`, restoreError);
+      }
+    }
+    return NextResponse.json({ error: "release could not be deleted; refresh the release list before retrying" }, { status: 500 });
   }
 
-  try {
-    const [deleted] = await db.delete(releases).where(where).returning({ id: releases.id });
-    if (!deleted) {
-      // Another request already removed the row. Keep the tag deleted too;
-      // restoring it here would leave an orphan ref with no release record.
-      return NextResponse.json({ ok: true, tagName, alreadyDeleted: true });
-    }
-  } catch {
-    // Git refs cannot participate in a PostgreSQL transaction. If the row
-    // deletion fails, restore a tag to the same release commit before returning.
-    await createTag(gitDir, tagName, release.targetSha, `Release ${release.name}`, {
-      name: gate.user.name,
-      email: `${gate.user.handle}@forge.users`,
-    }).catch(() => {});
-    return NextResponse.json({ error: "release could not be deleted; the Git tag was restored when possible" }, { status: 500 });
-  }
+  if (deletion === "missing") return NextResponse.json({ error: "release not found" }, { status: 404 });
+  if (deletion === "tag-missing") return NextResponse.json({ error: "release tag is missing from Git; the release was not deleted" }, { status: 409 });
+  if (deletion === "tag-changed") return NextResponse.json({ error: "release tag changed during deletion; refresh and retry" }, { status: 409 });
+  if (deletion === "already-deleted") return NextResponse.json({ ok: true, tagName, alreadyDeleted: true });
 
   await recordAudit({
     actorId: gate.user.id,

@@ -482,6 +482,12 @@ export async function deleteTag(gitDir: string, name: string): Promise<void> {
   await gitIn(gitDir, ["tag", "-d", "--", name]);
 }
 
+/** Delete a tag only if its ref still points at the value observed by the caller. */
+export async function deleteTagIfMatches(gitDir: string, name: string, expectedRefSha: string): Promise<void> {
+  if (!/^[0-9a-f]{40,64}$/i.test(expectedRefSha)) throw new Error("expected tag ref must be a full object ID");
+  await gitIn(gitDir, ["update-ref", "-d", `refs/tags/${name}`, expectedRefSha]);
+}
+
 /** Mergeability check without touching the working tree (merge-tree). */
 export async function isMergeable(gitDir: string, baseSha: string, headSha: string): Promise<boolean> {
   try {

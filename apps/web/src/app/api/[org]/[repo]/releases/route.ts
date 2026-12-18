@@ -3,9 +3,9 @@
 // row in one step. Reads follow repo visibility; mutations require write access.
 
 import { NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db, releases, activities, recordAudit } from "@forge/db";
-import { createTag, revParse, repoGitDir } from "@forge/git";
+import { createTag, deleteTagIfMatches, revParse, repoGitDir } from "@forge/git";
 import { findVisibleRepo, requireWritableRepo } from "@/server/authz";
 import { dispatchWebhookEvent } from "@forge/jobs";
 
@@ -70,56 +70,79 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
 
   // A browser may lose the successful response and retry the same request.
   // Report that exact release as success without repeating its side effects.
-  const existing = (await db
-    .select({
-      id: releases.id,
-      targetSha: releases.targetSha,
-      name: releases.name,
-      notes: releases.notes,
-      isPrerelease: releases.isPrerelease,
-    })
-    .from(releases)
-    .where(and(eq(releases.repoId, r.repoId), eq(releases.tagName, tagName)))
-    .limit(1))[0];
-  if (existing) {
-    const sameRelease = existing.targetSha === targetSha
-      && existing.name === name
-      && existing.notes === notes
-      && existing.isPrerelease === isPrerelease;
-    if (sameRelease) {
-      return NextResponse.json({ ok: true, id: existing.id, tagName, alreadyPublished: true });
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${r.repoId}, hashtext(${"forge:release:" + tagName}))`);
+    const existing = (await tx
+      .select({
+        id: releases.id,
+        targetSha: releases.targetSha,
+        name: releases.name,
+        notes: releases.notes,
+        isPrerelease: releases.isPrerelease,
+      })
+      .from(releases)
+      .where(and(eq(releases.repoId, r.repoId), eq(releases.tagName, tagName)))
+      .limit(1))[0];
+    if (existing) {
+      const sameRelease = existing.targetSha === targetSha
+        && existing.name === name
+        && existing.notes === notes
+        && existing.isPrerelease === isPrerelease;
+      return sameRelease ? { kind: "existing" as const, id: existing.id } : { kind: "conflict" as const };
     }
-    return NextResponse.json({ error: "release already exists for this tag" }, { status: 409 });
-  }
 
-  try {
-    await createTag(gitDir, tagName, targetSha, `Release ${name}`, {
-      name: user.name,
-      email: `${user.handle}@forge.users`,
-    });
-  } catch {
-    return NextResponse.json({ error: "tag creation failed — does the tag already exist?" }, { status: 409 });
-  }
+    try {
+      await createTag(gitDir, tagName, targetSha, `Release ${name}`, {
+        name: user.name,
+        email: `${user.handle}@forge.users`,
+      });
+    } catch {
+      return { kind: "tag-conflict" as const };
+    }
 
-  const [release] = await db
-    .insert(releases)
-    .values({
-      repoId: r.repoId,
-      tagName,
-      targetSha,
-      name,
-      notes,
-      isPrerelease,
-      authorId: user.id,
-    })
-    .returning({ id: releases.id, tagName: releases.tagName });
+    const tagRefSha = await revParse(gitDir, `refs/tags/${tagName}`);
+    const tagTargetSha = await revParse(gitDir, `refs/tags/${tagName}^{commit}`);
+    if (!tagRefSha || tagTargetSha !== targetSha) return { kind: "tag-changed" as const };
 
-  await db.insert(activities).values({
-    repoId: r.repoId,
-    userId: user.id,
-    type: "release_published",
-    data: { tag: tagName, name },
+    try {
+      const [release] = await tx
+        .insert(releases)
+        .values({
+          repoId: r.repoId,
+          tagName,
+          targetSha,
+          name,
+          notes,
+          isPrerelease,
+          authorId: user.id,
+        })
+        .returning({ id: releases.id });
+
+      await tx.insert(activities).values({
+        repoId: r.repoId,
+        userId: user.id,
+        type: "release_published",
+        data: { tag: tagName, name },
+      });
+      return { kind: "created" as const, id: release!.id };
+    } catch (error) {
+      try {
+        const currentTargetSha = await revParse(gitDir, `refs/tags/${tagName}^{commit}`);
+        if (currentTargetSha === targetSha) await deleteTagIfMatches(gitDir, tagName, tagRefSha);
+      } catch (cleanupError) {
+        console.error(`[release] failed to remove ${org}/${repo}@${tagName} after database rollback:`, cleanupError);
+      }
+      throw error;
+    }
   });
+
+  if (result.kind === "existing") {
+    return NextResponse.json({ ok: true, id: result.id, tagName, alreadyPublished: true });
+  }
+  if (result.kind === "conflict") return NextResponse.json({ error: "release already exists for this tag" }, { status: 409 });
+  if (result.kind === "tag-conflict") return NextResponse.json({ error: "tag creation failed — does the tag already exist?" }, { status: 409 });
+  if (result.kind === "tag-changed") return NextResponse.json({ error: "tag changed while publishing; no release was created" }, { status: 409 });
+  const releaseId = result.id;
 
   await recordAudit({ actorId: user.id, actorHandle: user.handle, action: "release.create", targetType: "release", targetId: `${org}/${repo}@${tagName}` });
   void dispatchWebhookEvent(r.repoId, {
@@ -128,5 +151,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ org: st
     sender: { handle: user.handle, name: user.name },
     release: { tag: tagName, name, targetSha },
   }).catch(() => {});
-  return NextResponse.json({ ok: true, id: release!.id, tagName });
+  return NextResponse.json({ ok: true, id: releaseId, tagName });
 }

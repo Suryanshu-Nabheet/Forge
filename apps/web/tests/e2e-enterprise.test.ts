@@ -1828,6 +1828,46 @@ describe("releases", () => {
     const anon = await fetch(`${BASE}/corp/grep-repo/releases`);
     expect(anon.ok).toBe(true);
   });
+
+  it("serializes concurrent release edits, deletes, and retries without orphaning tags", async () => {
+    const tagName = "v1.1.0";
+    const releasePath = "/api/corp/grep-repo/releases";
+    const create = (notes: string) => sfetch(releasePath, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tagName, targetRef: "main", name: "Version 1.1", notes, prerelease: false }),
+    });
+    const initial = await create("initial notes");
+    expect(initial.ok).toBe(true);
+
+    const [edited, deleted, retried] = await Promise.all([
+      sfetch(`${releasePath}/${tagName}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes: "concurrent edit" }),
+      }),
+      sfetch(`${releasePath}/${tagName}`, { method: "DELETE" }),
+      create("initial notes"),
+    ]);
+    expect([200, 404]).toContain(edited.status);
+    expect(deleted.status).toBe(200);
+    expect([200, 409]).toContain(retried.status);
+
+    const row = await db.query<{ target_sha: string }>(
+      `SELECT r.target_sha FROM releases r
+       JOIN repositories p ON p.id = r.repo_id
+       JOIN organizations o ON o.id = p.org_id
+       WHERE o.slug = 'corp' AND p.name = 'grep-repo' AND r.tag_name = $1`,
+      [tagName],
+    );
+    const tagTarget = await git(["--git-dir", path.join(DATA, "repos", "corp", "grep-repo.git"), "rev-parse", `refs/tags/${tagName}^{commit}`])
+      .then((result) => result.stdout.trim(), () => null);
+    if (row.rows[0]) {
+      expect(tagTarget).toBe(row.rows[0].target_sha);
+    } else {
+      expect(tagTarget).toBeNull();
+    }
+  });
 });
 
 describe("intent management", () => {
