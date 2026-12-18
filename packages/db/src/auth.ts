@@ -5,6 +5,7 @@
 import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { redisDeploymentPrefix } from "@forge/shared";
 import { and, eq, gt, lt, sql, desc } from "drizzle-orm";
+import { checkSharedSlidingWindowRateLimit, type LocalRateLimitAttempt } from "./shared-rate-limit";
 import { db, type DbSession } from "./db";
 import { users, sessions, personalAccessTokens, sshKeys, auditLog, type AuditAction } from "./schema";
 
@@ -170,8 +171,8 @@ const loginAttempts = new Map<string, LoginAttempt[]>();
 const lockoutAuditUntil = new Map<string, number>();
 const SIGNUP_RATE_LIMIT = positiveIntegerSetting("FORGE_SIGNUP_RATE_LIMIT", 20, 100_000);
 const SIGNUP_RATE_WINDOW_MS = positiveIntegerSetting("FORGE_SIGNUP_RATE_WINDOW_SECONDS", 900, 86_400) * 1000;
-const signupAttempts = new Map<string, number[]>();
-const loginIpAttempts = new Map<string, number[]>();
+const signupAttempts = new Map<string, LocalRateLimitAttempt[]>();
+const loginIpAttempts = new Map<string, LocalRateLimitAttempt[]>();
 
 function positiveIntegerSetting(name: string, fallback: number, maximum: number): number {
   const value = Number(process.env[name]);
@@ -180,9 +181,9 @@ function positiveIntegerSetting(name: string, fallback: number, maximum: number)
 
 // ---------- Redis-backed limiter (multi-replica deployments) ----------
 // Feature-detected: REDIS_URL set → shared sliding window across replicas.
-// Absent → the in-memory Map below (single-process topology). Same API,
-// same semantics; Redis failures degrade to in-memory rather than
-// locking people out.
+// Absent → the in-memory Map below (single-process topology). Redis failures
+// fall back locally, then replay those attempts into the shared window when
+// Redis recovers so an outage cannot reset an active abuse boundary.
 
 interface RedisLike {
   set(key: string, value: string, ...args: Array<string | number>): Promise<string | null>;
@@ -238,95 +239,28 @@ export interface RateLimitDecision {
 export type SignupRateLimitDecision = RateLimitDecision;
 export type LoginIpRateLimitDecision = RateLimitDecision;
 
-function localSlidingWindowRateLimit(
-  attemptsByKey: Map<string, number[]>,
-  key: string,
-  limit: number,
-  windowMs: number,
-  now = Date.now(),
-): RateLimitDecision {
-  const cutoff = now - windowMs;
-  const attempts = (attemptsByKey.get(key) ?? []).filter((timestamp) => timestamp > cutoff);
-  if (attempts.length >= limit) {
-    attemptsByKey.set(key, attempts);
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.max(1, Math.ceil((attempts[0]! + windowMs - now) / 1000)),
-    };
-  }
-
-  if (!attemptsByKey.has(key) && attemptsByKey.size >= MAX_TRACKED_KEYS) {
-    for (const [bucket, values] of attemptsByKey) {
-      const fresh = values.filter((timestamp) => timestamp > cutoff);
-      if (fresh.length === 0) attemptsByKey.delete(bucket);
-      else attemptsByKey.set(bucket, fresh);
-    }
-    if (attemptsByKey.size >= MAX_TRACKED_KEYS) {
-      const oldest = attemptsByKey.keys().next().value;
-      if (oldest !== undefined) attemptsByKey.delete(oldest);
-    }
-  }
-  attempts.push(now);
-  attemptsByKey.set(key, attempts);
-  return { allowed: true, retryAfterSeconds: 0 };
-}
-
-const SHARED_RATE_LIMIT_SCRIPT = `
-local key = KEYS[1]
-local time = redis.call('TIME')
-local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-local window = tonumber(ARGV[1])
-local limit = tonumber(ARGV[2])
-redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
-local count = redis.call('ZCARD', key)
-if count >= limit then
-  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
-  local retry = window - (now - tonumber(oldest[2]))
-  redis.call('PEXPIRE', key, window + 1000)
-  return {0, math.max(1, math.ceil(retry / 1000))}
-end
-redis.call('ZADD', key, now, ARGV[3])
-redis.call('PEXPIRE', key, window + 1000)
-return {1, 0}
-`;
-
-async function checkSharedSlidingWindowRateLimitAsync(
-  key: string,
-  attemptsByKey: Map<string, number[]>,
-  bucket: string,
-  limit: number,
-  windowMs: number,
-): Promise<RateLimitDecision> {
-  const r = await getRedis();
-  if (r) {
-    try {
-      const result = await r.eval(
-        SHARED_RATE_LIMIT_SCRIPT,
-        1,
-        key,
-        String(windowMs),
-        String(limit),
-        randomBytes(16).toString("hex"),
-      );
-      if (!Array.isArray(result) || result.length < 2) throw new Error("invalid Redis rate limit response");
-      return { allowed: Number(result[0]) === 1, retryAfterSeconds: Math.max(0, Number(result[1]) || 0) };
-    } catch { /* use the bounded local fallback while Redis is unavailable */ }
-  }
-  return localSlidingWindowRateLimit(attemptsByKey, bucket, limit, windowMs);
-}
-
 /** Consume one signup attempt, shared between replicas when Redis is configured. */
 export async function checkSignupRateLimitAsync(clientIp: string): Promise<SignupRateLimitDecision> {
-  return checkSharedSlidingWindowRateLimitAsync(
-    signupRateKey(clientIp), signupAttempts, clientIp, SIGNUP_RATE_LIMIT, SIGNUP_RATE_WINDOW_MS,
-  );
+  return checkSharedSlidingWindowRateLimit({
+    redis: getRedis,
+    key: signupRateKey(clientIp),
+    attemptsByKey: signupAttempts,
+    bucket: clientIp,
+    limit: SIGNUP_RATE_LIMIT,
+    windowMs: SIGNUP_RATE_WINDOW_MS,
+  });
 }
 
 /** Bound login work across different account names from the same client IP. */
 export async function checkLoginIpRateLimitAsync(clientIp: string): Promise<LoginIpRateLimitDecision> {
-  return checkSharedSlidingWindowRateLimitAsync(
-    loginIpRateKey(clientIp), loginIpAttempts, clientIp, LOGIN_IP_RATE_LIMIT, WINDOW_MS,
-  );
+  return checkSharedSlidingWindowRateLimit({
+    redis: getRedis,
+    key: loginIpRateKey(clientIp),
+    attemptsByKey: loginIpAttempts,
+    bucket: clientIp,
+    limit: LOGIN_IP_RATE_LIMIT,
+    windowMs: WINDOW_MS,
+  });
 }
 
 async function redisClear(email: string, ip: string): Promise<void> {
