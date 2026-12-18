@@ -3625,6 +3625,9 @@ test.describe("Forge browser product flows", () => {
     });
     await page.getByRole("button", { name: "Switch to light theme" }).click();
     await expect(page.locator("html")).toHaveClass(/light/);
+    // Theme colors transition briefly after the root class changes. Wait for
+    // the surface token to settle before sampling the complete palette below.
+    await expect(page.locator(".card").first()).toHaveCSS("background-color", "rgb(250, 250, 250)");
     const lightThemeColors = await page.evaluate(() => {
       const mark = document.querySelector(".forge-mark rect");
       const card = document.querySelector(".card");
