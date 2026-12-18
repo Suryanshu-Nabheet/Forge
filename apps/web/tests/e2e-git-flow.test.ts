@@ -133,7 +133,9 @@ async function startGitFlowServer(): Promise<void> {
   const logFd = openSync("/tmp/forge-e2e-server.log", "a");
   runningServer.stdout?.on("data", (data) => writeSync(logFd, data));
   runningServer.stderr?.on("data", (data) => writeSync(logFd, data));
-  runningServer.once("exit", () => closeSync(logFd));
+  // `exit` can fire while stdio still has buffered `data` events. Closing here
+  // races those writes; ChildProcess `close` runs only after both streams end.
+  runningServer.once("close", () => closeSync(logFd));
   await waitForServer();
 }
 
