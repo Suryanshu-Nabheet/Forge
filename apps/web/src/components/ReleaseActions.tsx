@@ -29,6 +29,7 @@ export function ReleaseActions({ org, repo, tagName, name: initialName, notes: i
   const [displayName, setDisplayName] = useState(initialName);
   const [displayNotes, setDisplayNotes] = useState(initialNotes);
   const [displayPrerelease, setDisplayPrerelease] = useState(initialPrerelease);
+  const [deleted, setDeleted] = useState(false);
   const endpoint = `/api/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/releases/${encodeURIComponent(tagName)}`;
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -66,6 +67,7 @@ export function ReleaseActions({ org, repo, tagName, name: initialName, notes: i
       const response = await fetch(endpoint, { method: "DELETE" });
       const data = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(data.error ?? `Could not delete release (${response.status}).`);
+      setDeleted(true);
       setConfirming(false);
       router.refresh();
     } catch (cause) {
@@ -76,6 +78,8 @@ export function ReleaseActions({ org, repo, tagName, name: initialName, notes: i
       setBusy(false);
     }
   }
+
+  if (deleted) return null;
 
   return (
     <article className="card p-4" data-release-tag={tagName}>
