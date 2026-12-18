@@ -125,6 +125,8 @@ Branch update and deletion callbacks are serialized with a PostgreSQL advisory l
 
 At startup, Forge compares each repository's live branch refs with its database rows and sends only mismatches through the same locked reconciliation path. This repairs refs whose post-receive callback was missed and removes rows for deleted refs; aligned branches are left untouched.
 
+A Git ref update is already accepted before its post-receive callback runs. If SIGTERM starts while that callback is waiting on a database lock, bounded HTTP draining may return a sanitized error or close the hook connection; it cannot roll the ref back. Replaying the callback is safe, and a restarted server repairs missed callbacks from the live refs during startup reconciliation. The pool-health integration case covers the bounded shutdown outcome, and the Git-flow recovery case covers repair after restart.
+
 API-driven branch deletion writes a durable `branch_delete_reconcile` job before removing the Git ref. If the request cannot commit branch metadata, activity, and audit together, the worker retries that transaction under the same branch lock. A recovery ID makes request retries and worker retries idempotent; if the ref still exists, the job safely completes without recording a deletion.
 
 Advisory lock acquisition uses nonblocking attempts and returns pooled connections between waits. Awaited database work inside a held lock uses that same connection, preventing queued lock requests from starving the work that must release the lock; external webhook delivery remains fire-and-forget.
