@@ -5,6 +5,17 @@ export interface LocalRateLimitAttempt {
   timestamp: number;
 }
 
+export interface LocalLoginAttempt {
+  id: string;
+  timestamp: number;
+  status: "pending" | "failed";
+}
+
+export interface SharedLoginAttemptDecision {
+  allowed: boolean;
+  retryAfterSeconds: number;
+}
+
 export interface RateLimitDecision {
   allowed: boolean;
   retryAfterSeconds: number;
@@ -12,6 +23,78 @@ export interface RateLimitDecision {
 
 export interface SharedRateLimitRedis {
   eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
+}
+
+const SHARED_LOGIN_ATTEMPT_SCRIPT = `
+local key = KEYS[1]
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local recovered = cjson.decode(ARGV[3])
+for _, attempt in ipairs(recovered) do
+  local suffix = attempt.status == 'failed' and ':f' or ':p'
+  redis.call('ZADD', key, now, attempt.id .. suffix)
+end
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  local retry = window - (now - tonumber(oldest[2]))
+  redis.call('PEXPIRE', key, window + 1000)
+  return {0, math.max(1, math.ceil(retry / 1000))}
+end
+redis.call('ZADD', key, now, ARGV[4] .. ':p')
+redis.call('PEXPIRE', key, window + 1000)
+return {1, 0}
+`;
+
+/** Merge attempts recorded during a Redis outage before reserving a new login check. */
+export async function reserveSharedLoginAttempt(options: {
+  redis: SharedRateLimitRedis;
+  key: string;
+  attemptsByKey: Map<string, LocalLoginAttempt[]>;
+  bucket: string;
+  reservationId: string;
+  limit: number;
+  windowMs: number;
+}): Promise<SharedLoginAttemptDecision | null> {
+  const { redis, key, attemptsByKey, bucket, reservationId, limit, windowMs } = options;
+  const cutoff = Date.now() - windowMs;
+  const existing = attemptsByKey.get(bucket) ?? [];
+  const recovered = existing.filter((attempt) => attempt.timestamp > cutoff);
+  if (recovered.length !== existing.length) {
+    if (recovered.length === 0) attemptsByKey.delete(bucket);
+    else attemptsByKey.set(bucket, recovered);
+  }
+
+  try {
+    const result = await redis.eval(
+      SHARED_LOGIN_ATTEMPT_SCRIPT,
+      1,
+      key,
+      String(windowMs),
+      String(limit),
+      JSON.stringify(recovered.map(({ id, status }) => ({ id, status }))),
+      reservationId,
+    );
+    if (!Array.isArray(result) || result.length < 2) throw new Error("invalid Redis login limiter response");
+
+    if (recovered.length > 0) {
+      const mergedIds = new Set(recovered.map((attempt) => attempt.id));
+      const remaining = (attemptsByKey.get(bucket) ?? []).filter((attempt) => !mergedIds.has(attempt.id));
+      if (remaining.length === 0) attemptsByKey.delete(bucket);
+      else attemptsByKey.set(bucket, remaining);
+    }
+
+    return {
+      allowed: Number(result[0]) === 1,
+      retryAfterSeconds: Math.max(0, Number(result[1]) || 0),
+    };
+  } catch {
+    // Keep local attempts intact so the next successful Redis call can replay them.
+    return null;
+  }
 }
 
 const MAX_TRACKED_KEYS = 10_000;

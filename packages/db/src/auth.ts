@@ -5,7 +5,12 @@
 import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { redisDeploymentPrefix } from "@forge/shared";
 import { and, eq, gt, lt, sql, desc } from "drizzle-orm";
-import { checkSharedSlidingWindowRateLimit, type LocalRateLimitAttempt } from "./shared-rate-limit";
+import {
+  checkSharedSlidingWindowRateLimit,
+  reserveSharedLoginAttempt,
+  type LocalLoginAttempt,
+  type LocalRateLimitAttempt,
+} from "./shared-rate-limit";
 import { db, type DbSession } from "./db";
 import { users, sessions, personalAccessTokens, sshKeys, auditLog, type AuditAction } from "./schema";
 
@@ -166,8 +171,7 @@ const MAX_FAILURES = 5;
 const WINDOW_MS = 60_000;
 const MAX_TRACKED_KEYS = 10_000;
 const LOGIN_IP_RATE_LIMIT = positiveIntegerSetting("FORGE_LOGIN_IP_RATE_LIMIT", 300, 100_000);
-type LoginAttempt = { id: string; timestamp: number; status: "pending" | "failed" };
-const loginAttempts = new Map<string, LoginAttempt[]>();
+const loginAttempts = new Map<string, LocalLoginAttempt[]>();
 const lockoutAuditUntil = new Map<string, number>();
 const SIGNUP_RATE_LIMIT = positiveIntegerSetting("FORGE_SIGNUP_RATE_LIMIT", 20, 100_000);
 const SIGNUP_RATE_WINDOW_MS = positiveIntegerSetting("FORGE_SIGNUP_RATE_WINDOW_SECONDS", 900, 86_400) * 1000;
@@ -271,25 +275,6 @@ async function redisClear(email: string, ip: string): Promise<void> {
   } catch { /* degrade */ }
 }
 
-const LOGIN_ATTEMPT_RESERVE_SCRIPT = `
-local key = KEYS[1]
-local time = redis.call('TIME')
-local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-local window = tonumber(ARGV[1])
-local limit = tonumber(ARGV[2])
-local token = ARGV[3]
-redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
-local count = redis.call('ZCARD', key)
-if count >= limit then
-  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
-  local retry = window - (now - tonumber(oldest[2]))
-  return {0, math.max(1, math.ceil(retry / 1000))}
-end
-redis.call('ZADD', key, now, token .. ':p')
-redis.call('PEXPIRE', key, window + 1000)
-return {1, 0}
-`;
-
 const LOGIN_ATTEMPT_COMPLETE_SCRIPT = `
 local key = KEYS[1]
 local token = ARGV[1]
@@ -321,6 +306,20 @@ function pruneLocalLoginAttempts(now: number): void {
   }
 }
 
+function trackLocalLoginAttempt(email: string, ip: string, reservationId: string, now = Date.now()): void {
+  const key = loginAttemptBucket(email, ip);
+  const attempts = (loginAttempts.get(key) ?? []).filter((attempt) => now - attempt.timestamp < WINDOW_MS);
+  if (!loginAttempts.has(key) && loginAttempts.size >= MAX_TRACKED_KEYS) {
+    pruneLocalLoginAttempts(now);
+    if (loginAttempts.size >= MAX_TRACKED_KEYS) {
+      const oldest = loginAttempts.keys().next().value;
+      if (oldest !== undefined) loginAttempts.delete(oldest);
+    }
+  }
+  attempts.push({ id: reservationId, timestamp: now, status: "pending" });
+  loginAttempts.set(key, attempts);
+}
+
 function reserveLocalLoginAttempt(email: string, ip: string, reservationId: string, now = Date.now()): LoginAttemptDecision {
   const key = loginAttemptBucket(email, ip);
   const attempts = (loginAttempts.get(key) ?? []).filter((attempt) => now - attempt.timestamp < WINDOW_MS);
@@ -332,15 +331,7 @@ function reserveLocalLoginAttempt(email: string, ip: string, reservationId: stri
     };
   }
 
-  if (!loginAttempts.has(key) && loginAttempts.size >= MAX_TRACKED_KEYS) {
-    pruneLocalLoginAttempts(now);
-    if (loginAttempts.size >= MAX_TRACKED_KEYS) {
-      const oldest = loginAttempts.keys().next().value;
-      if (oldest !== undefined) loginAttempts.delete(oldest);
-    }
-  }
-  attempts.push({ id: reservationId, timestamp: now, status: "pending" });
-  loginAttempts.set(key, attempts);
+  trackLocalLoginAttempt(email, ip, reservationId, now);
   return { allowed: true, retryAfterSeconds: 0, reservationId };
 }
 
@@ -349,24 +340,19 @@ export async function reserveLoginAttemptAsync(email: string, ip: string): Promi
   const reservationId = randomBytes(16).toString("hex");
   const r = await getRedis();
   if (r) {
-    try {
-      const key = loginAttemptKey(email, ip);
-      const result = await r.eval(
-        LOGIN_ATTEMPT_RESERVE_SCRIPT,
-        1,
-        key,
-        String(WINDOW_MS),
-        String(MAX_FAILURES),
-        reservationId,
-      );
-      if (!Array.isArray(result) || result.length < 2) throw new Error("invalid Redis login limiter response");
-      const allowed = Number(result[0]) === 1;
-      return {
-        allowed,
-        retryAfterSeconds: Math.max(0, Number(result[1]) || 0),
-        ...(allowed ? { reservationId } : {}),
-      };
-    } catch { /* use bounded process-local fallback while Redis is unavailable */ }
+    const shared = await reserveSharedLoginAttempt({
+      redis: r,
+      key: loginAttemptKey(email, ip),
+      attemptsByKey: loginAttempts,
+      bucket: loginAttemptBucket(email, ip),
+      reservationId,
+      limit: MAX_FAILURES,
+      windowMs: WINDOW_MS,
+    });
+    if (shared) {
+      if (shared.allowed) trackLocalLoginAttempt(email, ip, reservationId);
+      return { ...shared, ...(shared.allowed ? { reservationId } : {}) };
+    }
   }
   return reserveLocalLoginAttempt(email, ip, reservationId);
 }
