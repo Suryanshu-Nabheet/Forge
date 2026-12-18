@@ -783,7 +783,7 @@ describe("release visibility and role authorization", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tagName: "v1.1.0" }),
     });
-    expect(strangerMutation.status).toBe(403);
+    expect(strangerMutation.status).toBe(404);
     const readMutation = await jarFetch(reader)(privateReleases, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -824,7 +824,7 @@ describe("release visibility and role authorization", () => {
     const anonymousEdit = await fetch(`${BASE}${releasePath("v1.0.0")}`, json("PATCH", { name: "Unauthorized" }));
     expect(anonymousEdit.status).toBe(401);
     const outsiderEdit = await jarFetch(stranger)(releasePath("v1.0.0"), json("PATCH", { name: "Unauthorized" }));
-    expect(outsiderEdit.status).toBe(403);
+    expect(outsiderEdit.status).toBe(404);
     const readerEdit = await jarFetch(reader)(releasePath("v1.0.0"), json("PATCH", { name: "Unauthorized" }));
     expect(readerEdit.status).toBe(403);
 
@@ -851,7 +851,7 @@ describe("release visibility and role authorization", () => {
     const readerDelete = await jarFetch(reader)(releasePath("v1.1.0"), { method: "DELETE" });
     expect(readerDelete.status).toBe(403);
     const outsiderDelete = await jarFetch(stranger)(releasePath("v1.1.0"), { method: "DELETE" });
-    expect(outsiderDelete.status).toBe(403);
+    expect(outsiderDelete.status).toBe(404);
 
     const deleted = await jarFetch(writer)(releasePath("v1.1.0"), { method: "DELETE" });
     expect(deleted.status).toBe(200);
