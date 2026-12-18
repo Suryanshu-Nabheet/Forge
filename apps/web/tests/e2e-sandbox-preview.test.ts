@@ -83,6 +83,8 @@ describe("isolated Docker live preview", () => {
   it.skipIf(!dockerAvailable)("isolates preview tokens and cookies, expires access, blocks egress, and reaps runtimes", async () => {
     const temp = await mkdtemp(path.join(tmpdir(), "forge-live-preview-"));
     const previewId = Math.floor(Date.now() % 1_000_000_000) + 1;
+    const secondPreviewId = previewId + 1;
+    const expiryPreviewId = previewId + 2;
     const { gitDir, commitSha } = await createRepository(temp);
     const hostWorkRoot = path.join(temp, "docker-visible-work");
     const containerWorkRoot = path.join(temp, "forge-container-work");
@@ -95,8 +97,11 @@ describe("isolated Docker live preview", () => {
     process.env.FORGE_PREVIEW_EXTERNAL_URL = "http://127.0.0.1:3000";
     process.env.FORGE_PREVIEW_PROTOCOL = "http";
     const logs: string[] = [];
-    // Leave enough time to create the second runtime before asserting cookie isolation.
+    // Keep the isolation runtimes alive through setup; expiry is exercised by
+    // a short-lived third runtime after those assertions complete.
     const previewTtlMs = 180_000;
+    let secondPreviewUrl: string | undefined;
+    let secondPreviewAccessCookie: string | undefined;
 
     try {
       const preview = await runSandboxPreview({
@@ -141,52 +146,42 @@ describe("isolated Docker live preview", () => {
       expect(appSetCookie).toContain(`forge_preview_${previewId}_app_session=isolated`);
       expect(await cookiesResponse.text()).toBe("no-cookie");
 
-      const secondPreviewId = previewId + 1;
       const secondPreview = await runSandboxPreview({
         gitDir,
         commitSha,
         previewId: secondPreviewId,
-        ttlMs: previewTtlMs,
+        ttlMs: previewTtlMs + 120_000,
         onLog: () => {},
       });
       if (!secondPreview.ok || !secondPreview.url) {
         throw new Error(`second preview start failed: ${secondPreview.output}`);
       }
-      try {
-        expect(secondPreview.tokenHash).not.toBe(preview.tokenHash);
-        const secondGrant = await fetch(secondPreview.url, { redirect: "manual" });
-        expect(secondGrant.status).toBe(303);
-        const secondAccessCookie = (secondGrant.headers.get("set-cookie") ?? "").split(";")[0]!;
-        expect(secondAccessCookie.startsWith(`forge_preview_${secondPreviewId}_access=`)).toBe(true);
+      expect(secondPreview.tokenHash).not.toBe(preview.tokenHash);
+      secondPreviewUrl = secondPreview.url;
+      const secondGrant = await fetch(secondPreview.url, { redirect: "manual" });
+      expect(secondGrant.status).toBe(303);
+      secondPreviewAccessCookie = (secondGrant.headers.get("set-cookie") ?? "").split(";")[0]!;
+      expect(secondPreviewAccessCookie.startsWith(`forge_preview_${secondPreviewId}_access=`)).toBe(true);
 
-        const crossPreviewAccess = await fetch(new URL("/", secondPreview.url), {
-          headers: { cookie: accessCookie },
-        });
-        expect(crossPreviewAccess.status).toBe(401);
+      const crossPreviewAccess = await fetch(new URL("/", secondPreview.url), {
+        headers: { cookie: accessCookie },
+      });
+      expect(crossPreviewAccess.status).toBe(401);
 
-        const sharedCookieJar = [
-          accessCookie,
-          secondAccessCookie,
-          `forge_preview_${previewId}_app_session=first-app`,
-          `forge_preview_${secondPreviewId}_app_session=second-app`,
-        ].join("; ");
-        const firstAppCookies = await fetch(new URL("/cookies", preview.url), { headers: { cookie: sharedCookieJar } });
-        const secondAppCookies = await fetch(new URL("/cookies", secondPreview.url), { headers: { cookie: sharedCookieJar } });
-        expect(await firstAppCookies.text()).toBe("app_session=first-app");
-        expect(await secondAppCookies.text()).toBe("app_session=second-app");
+      const sharedCookieJar = [
+        accessCookie,
+        secondPreviewAccessCookie,
+        `forge_preview_${previewId}_app_session=first-app`,
+        `forge_preview_${secondPreviewId}_app_session=second-app`,
+      ].join("; ");
+      const firstAppCookies = await fetch(new URL("/cookies", preview.url), { headers: { cookie: sharedCookieJar } });
+      const secondAppCookies = await fetch(new URL("/cookies", secondPreview.url), { headers: { cookie: sharedCookieJar } });
+      expect(await firstAppCookies.text()).toBe("app_session=first-app");
+      expect(await secondAppCookies.text()).toBe("app_session=second-app");
 
-        await reapDockerPreviews([previewId, secondPreviewId]);
-        await docker(["inspect", preview.runtimeName!]);
-        await docker(["inspect", secondPreview.runtimeName!]);
-
-        await new Promise((resolve) => setTimeout(resolve, Math.max(0, preview.expiresAt!.getTime() - Date.now() + 50)));
-        const expired = await fetch(preview.url, { redirect: "manual" });
-        expect(expired.status).toBe(410);
-        const secondStillLive = await fetch(new URL("/", secondPreview.url), { headers: { cookie: secondAccessCookie } });
-        expect(secondStillLive.status).toBe(200);
-      } finally {
-        await stopDockerPreview(secondPreviewId);
-      }
+      await reapDockerPreviews([previewId, secondPreviewId]);
+      await docker(["inspect", preview.runtimeName!]);
+      await docker(["inspect", secondPreview.runtimeName!]);
 
       const runtimeInspect = await docker(["inspect", "--format", "{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.NetworkMode}}", preview.runtimeName!]);
       expect(runtimeInspect.stdout.trim()).toBe(`1073741824 128 true forge-preview-net-${previewId}`);
@@ -202,10 +197,35 @@ describe("isolated Docker live preview", () => {
       const internal = await docker(["network", "inspect", "--format", "{{.Internal}}", preview.networkName!]);
       expect(internal.stdout.trim()).toBe("true");
 
+      const expiryPreview = await runSandboxPreview({
+        gitDir,
+        commitSha,
+        previewId: expiryPreviewId,
+        ttlMs: 60_000,
+        onLog: () => {},
+      });
+      if (!expiryPreview.ok || !expiryPreview.url) {
+        throw new Error(`expiry preview start failed: ${expiryPreview.output}`);
+      }
+      const expiryGrant = await fetch(expiryPreview.url, { redirect: "manual" });
+      expect(expiryGrant.status).toBe(303);
+      expect(expiryGrant.headers.get("set-cookie")).toContain("HttpOnly");
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, expiryPreview.expiresAt!.getTime() - Date.now() + 50)));
+      const expired = await fetch(expiryPreview.url, { redirect: "manual" });
+      expect(expired.status).toBe(410);
+      if (secondPreviewUrl && secondPreviewAccessCookie) {
+        const secondStillLive = await fetch(new URL("/", secondPreviewUrl), {
+          headers: { cookie: secondPreviewAccessCookie },
+        });
+        expect(secondStillLive.status).toBe(200);
+      }
+
       await reapDockerPreviews([]);
       await expect(docker(["inspect", preview.runtimeName!])).rejects.toThrow();
     } finally {
       await stopDockerPreview(previewId);
+      await stopDockerPreview(previewId + 1);
+      await stopDockerPreview(expiryPreviewId);
       await rm(temp, { recursive: true, force: true });
     }
   }, 300_000);
