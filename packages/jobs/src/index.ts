@@ -6,5 +6,5 @@ export { parseBranchDeletionRecovery } from "./branch-deletion";
 export type { BranchDeletionRecovery } from "./branch-deletion";
 export { InvalidQueuedJobError, JOB_QUEUE_NAMES, isJobQueueName, jobRunType, parseQueuedJob } from "./queued-job";
 export type { JobQueueName, QueuedJob } from "./queued-job";
-export { dispatchWebhookEvent, redeliverWebhook, signPayload, pingPayload, resolveWebhookTarget } from "./webhooks";
+export { dispatchWebhookEvent, redeliverWebhook, recoverInterruptedWebhookDeliveries, signPayload, pingPayload, resolveWebhookTarget } from "./webhooks";
 export { codeownersReviewers } from "./codeowners";

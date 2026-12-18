@@ -1,17 +1,18 @@
 // Webhook delivery: fan out signed events (push / pull_request / pr_merged)
-// to the repo's registered hooks. Runs as a queue job (webhook_delivery).
+// inline to registered hooks, and recover pending rows abandoned by a crash.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { eq } from "drizzle-orm";
-import { db, webhooks, webhookDeliveries } from "@forge/db";
+import { and, eq, lt } from "drizzle-orm";
+import { db, webhooks, webhookDeliveries, type DbSession } from "@forge/db";
 import type { WebhookPayload } from "@forge/shared";
 import { webhookEgressConfig } from "./webhook-config";
 
 const TIMEOUT_MS = 10_000;
+const INTERRUPTED_DELIVERY_AGE_MS = 60_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const MAX_FAILURE_MESSAGE_CHARS = 512;
 const privateNetworks = new BlockList();
@@ -25,6 +26,20 @@ for (const [network, prefix] of [
   ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
   ["2001:db8::", 32], ["2002::", 16],
 ] as const) privateNetworks.addSubnet(network, prefix, "ipv6");
+
+/** Mark deliveries abandoned by a crashed process as retryable failures. */
+export async function recoverInterruptedWebhookDeliveries(database: DbSession = db): Promise<number> {
+  const olderThan = new Date(Date.now() - INTERRUPTED_DELIVERY_AGE_MS);
+  const rows = await database.update(webhookDeliveries).set({
+    status: "failed",
+    error: "delivery was interrupted before completion; retry it from webhook settings",
+  }).where(and(
+    eq(webhookDeliveries.status, "pending"),
+    lt(webhookDeliveries.createdAt, olderThan),
+  )).returning({ id: webhookDeliveries.id });
+  return rows.length;
+}
+
 const ipv4MappedAddresses = new BlockList();
 ipv4MappedAddresses.addSubnet("::ffff:0:0", 96, "ipv6");
 

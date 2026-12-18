@@ -231,6 +231,10 @@ receiver may finish after deletion, but its final status update only targets the
 deleted row and cannot recreate hook or delivery state; the redelivery API can
 no longer find that delivery. Deletion does not cancel a network request that
 has already started.
+The worker marks pending delivery rows older than 60 seconds as failed on
+startup and during its janitor pass. Webhook DNS and HTTP attempts are bounded
+to 10 seconds each, so this recovery window avoids racing a live attempt while
+making rows abandoned by a process restart available for explicit redelivery.
 At web and worker startup, `FORGE_WEBHOOK_EGRESS` is validated as `public` (the
 default), `private-allow`, or `allowlist`. The legacy
 `FORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=1` enables `private-allow` only when the new

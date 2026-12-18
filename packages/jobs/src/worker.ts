@@ -17,6 +17,7 @@ import { configureWebhookEgress } from "./webhook-config";
 import { createConcurrencyGate } from "./provider-gate";
 import { workerMetrics, type MalformedJobStage } from "./metrics";
 import { finalizePreviewBuild } from "./preview-completion";
+import { recoverInterruptedWebhookDeliveries } from "./webhooks";
 
 const WORKER_ID = `worker-${process.pid}`;
 const POLL_MS = 500;
@@ -56,6 +57,12 @@ export async function startWorker(publish?: SsePublishFn): Promise<void> {
   if (running) return;
   configureWebhookEgress(process.env);
   if (publish) ssePublish = publish;
+  try {
+    const recovered = await recoverInterruptedWebhookDeliveries();
+    if (recovered > 0) console.log(`[worker:${WORKER_ID}] marked ${recovered} interrupted webhook delivery(s) retryable`);
+  } catch (err) {
+    console.error(`[worker:${WORKER_ID}] webhook recovery failed:`, err);
+  }
   running = true;
   console.log(`[worker:${WORKER_ID}] started`);
   void pollLoop();
@@ -102,6 +109,7 @@ async function pollLoop(): Promise<void> {
 
 /** Purge expired data: sessions past expiry, done/failed queue rows + runs. */
 async function janitor(): Promise<void> {
+  await recoverInterruptedWebhookDeliveries();
   await db.execute(sql`DELETE FROM sessions WHERE expires_at < now()`);
   await db.execute(sql`
     DELETE FROM personal_access_tokens

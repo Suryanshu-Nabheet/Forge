@@ -13,6 +13,7 @@ import path from "node:path";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { schema } from "@forge/db";
+import { recoverInterruptedWebhookDeliveries } from "../../../packages/jobs/src/webhooks";
 import { adminDsn, testDbDsn } from "./helpers/db";
 import { finalizePreviewBuild } from "../../../packages/jobs/src/preview-completion";
 import { freePort } from "./free-port";
@@ -765,6 +766,66 @@ describe("webhook failure delivery", () => {
 });
 
 describe("bounded webhook failures", () => {
+  it("recovers interrupted deliveries as bounded, redeliverable failures after a worker restart", async () => {
+    const suffix = `${process.pid}-${Date.now()}`;
+    const owner = await db.query<{ id: number }>(
+      `INSERT INTO users (email, name, handle, password_hash)
+       VALUES ($1, 'Webhook Recovery', $2, 'test-hash') RETURNING id`,
+      [`webhook-recovery-${suffix}@example.test`, `webhook-recovery-${suffix}`],
+    );
+    const organization = await db.query<{ id: number }>(
+      `INSERT INTO organizations (slug, name, owner_id) VALUES ($1, 'Webhook Recovery', $2) RETURNING id`,
+      [`webhook-recovery-${suffix}`, owner.rows[0]!.id],
+    );
+    const repository = await db.query<{ id: number }>(
+      `INSERT INTO repositories (org_id, name) VALUES ($1, 'fixture') RETURNING id`,
+      [organization.rows[0]!.id],
+    );
+    const hook = await db.query<{ id: number }>(
+      `INSERT INTO webhooks (repo_id, url, secret, events)
+       VALUES ($1, 'http://127.0.0.1:1/interrupted', 'restart-test-secret', '["push"]'::jsonb)
+       RETURNING id`,
+      [repository.rows[0]!.id],
+    );
+    const hookId = hook.rows[0]?.id;
+    if (hookId === undefined) throw new Error("webhook recovery fixture could not be created");
+
+    try {
+      const stale = await db.query<{ id: number }>(
+        `INSERT INTO webhook_deliveries (webhook_id, event, status, payload, created_at)
+         VALUES ($1, 'push', 'pending', '{"event":"push"}'::jsonb, now() - interval '2 minutes')
+         RETURNING id`,
+        [hookId],
+      );
+      const current = await db.query<{ id: number }>(
+        `INSERT INTO webhook_deliveries (webhook_id, event, status, payload)
+         VALUES ($1, 'push', 'pending', '{"event":"push"}'::jsonb)
+         RETURNING id`,
+        [hookId],
+      );
+
+      const recoveredCount = await recoverInterruptedWebhookDeliveries(drizzle(db, { schema }));
+      expect(recoveredCount).toBeGreaterThanOrEqual(1);
+      const recovered = await db.query<{ status: string; error: string | null }>(
+        "SELECT status, error FROM webhook_deliveries WHERE id = $1",
+        [stale.rows[0]!.id],
+      );
+      expect(recovered.rows[0]).toMatchObject({ status: "failed" });
+      expect(recovered.rows[0]!.error).toContain("interrupted");
+      expect(recovered.rows[0]!.error!.length).toBeLessThanOrEqual(512);
+      const active = await db.query<{ status: string }>(
+        "SELECT status FROM webhook_deliveries WHERE id = $1",
+        [current.rows[0]!.id],
+      );
+      expect(active.rows[0]?.status).toBe("pending");
+    } finally {
+      await db.query("DELETE FROM webhooks WHERE id = $1", [hookId]);
+      await db.query("DELETE FROM repositories WHERE id = $1", [repository.rows[0]!.id]);
+      await db.query("DELETE FROM organizations WHERE id = $1", [organization.rows[0]!.id]);
+      await db.query("DELETE FROM users WHERE id = $1", [owner.rows[0]!.id]);
+    }
+  });
+
   it("records timeout and oversized-response failures within the diagnostic limit and permits redelivery", async () => {
     const port = await freePort();
     const modes = new Map<string, "timeout" | "oversized" | "redirect" | "success">([
