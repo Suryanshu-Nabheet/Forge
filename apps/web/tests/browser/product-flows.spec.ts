@@ -3528,8 +3528,9 @@ test.describe("Forge browser product flows", () => {
 
     await page.goto("/search");
     const searchSubmit = page.getByRole("button", { name: "Search", exact: true });
-    await expect(searchSubmit).toHaveCSS("color", "rgb(255, 255, 255)");
-    await expect(searchSubmit).toHaveCSS("background-color", "rgb(31, 111, 235)");
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(searchSubmit).toHaveCSS("color", "rgb(9, 9, 11)");
+    await expect(searchSubmit).toHaveCSS("background-color", "rgb(250, 250, 250)");
     const searchWidth = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
     expect(searchWidth.document, `search overflow at ${searchWidth.viewport}px`).toBeLessThanOrEqual(searchWidth.viewport + 1);
     const olderRepoCursor = "cursor-older-repository-window";
