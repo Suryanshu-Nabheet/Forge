@@ -2,45 +2,45 @@
 
 :root {
   color-scheme: dark;
-  --bg: #000000;
-  --bg-raised: #161b22;
-  --bg-hover: #21262d;
-  --bg-subtle: #000000;
-  --border: #30363d;
-  --border-strong: #3d444d;
-  --text: #e6edf3;
-  --text-dim: #b1bac4;
-  --text-faint: #8b949e;
-  --accent: #4493f8;
-  --accent-button: #1f6feb;
-  --accent-dim: #1f3b60;
-  --accent-on: #ffffff;
+  --bg: #09090b;
+  --bg-raised: #111113;
+  --bg-hover: #18181b;
+  --bg-subtle: #09090b;
+  --border: #27272a;
+  --border-strong: #3f3f46;
+  --text: #fafafa;
+  --text-dim: #a1a1aa;
+  --text-faint: #71717a;
+  --accent: #e4e4e7;
+  --accent-button: #fafafa;
+  --accent-dim: #27272a;
+  --accent-on: #09090b;
   --green: #56d364;
   --yellow: #e3b341;
   --red: #ff7b72;
-  --purple: #d2a8ff;
+  --purple: #a1a1aa;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
 }
 
 .light {
   color-scheme: light;
   --bg: #ffffff;
-  --bg-raised: #ffffff;
-  --bg-hover: #f3f4f6;
+  --bg-raised: #fafafa;
+  --bg-hover: #f6f8fa;
   --bg-subtle: #ffffff;
-  --border: #d1d9e0;
-  --border-strong: #afb8c1;
-  --text: #1f2328;
-  --text-dim: #59636e;
-  --text-faint: #687384;
-  --accent: #0969da;
-  --accent-button: #0969da;
-  --accent-dim: #ddf4ff;
+  --border: #e4e4e7;
+  --border-strong: #d0d7de;
+  --text: #09090b;
+  --text-dim: #52525b;
+  --text-faint: #71717a;
+  --accent: #18181b;
+  --accent-button: #09090b;
+  --accent-dim: #e4e4e7;
   --accent-on: #ffffff;
   --green: #1a7f37;
   --yellow: #9a6700;
   --red: #cf222e;
-  --purple: #8250df;
+  --purple: #52525b;
 }
 
 .dark {
@@ -75,7 +75,6 @@ body {
   width: 35%;
   height: 100%;
   background: var(--accent);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
   animation: repo-navigation-progress 1s ease-in-out infinite;
 }
 @keyframes repo-navigation-progress {
@@ -83,7 +82,7 @@ body {
   to { transform: translateX(310%); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .repo-navigation-progress-bar { width: 100%; animation: none !important; box-shadow: none; opacity: 0.75; }
+  .repo-navigation-progress-bar { width: 100%; animation: none !important; opacity: 0.75; }
 }
 
 * {
@@ -161,11 +160,10 @@ body {
   content: "";
   position: absolute;
   inset: 0;
-  transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 6%, transparent), transparent);
-  animation: shimmer 1.6s infinite;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  animation: skeleton-pulse 1.6s ease-in-out infinite alternate;
 }
-@keyframes shimmer { 100% { transform: translateX(100%); } }
+@keyframes skeleton-pulse { to { opacity: 0.35; } }
 
 /* smooth, subtle motion */
 @media (prefers-reduced-motion: no-preference) {
@@ -187,7 +185,7 @@ body {
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  border-radius: 999px;
+  border-radius: 4px;
   padding: 2px 8px;
   border: 1px solid var(--border-strong);
   color: var(--text-dim);
@@ -387,7 +385,6 @@ body {
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--bg-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, #000 30%, transparent);
 }
 .account-menu-popover[hidden] { display: none; }
 .account-menu-identity { display: flex; flex-direction: column; gap: 3px; padding: 13px 14px 11px; border-bottom: 1px solid var(--border); }
@@ -546,7 +543,7 @@ body {
 .branch-switcher-trigger > span { min-width: 0; flex: 1; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .branch-switcher-trigger > svg:last-child { flex: none; color: var(--text-faint); }
 .branch-switcher-trigger[aria-expanded="true"] { border-color: var(--border-strong); }
-.branch-switcher-popover { position: absolute; z-index: 50; top: calc(100% + 8px); left: 0; width: min(340px, calc(100vw - 32px)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-raised); box-shadow: 0 14px 32px color-mix(in srgb, #000 28%, transparent); }
+.branch-switcher-popover { position: absolute; z-index: 50; top: calc(100% + 8px); left: 0; width: min(340px, calc(100vw - 32px)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-raised); }
 .branch-switcher-search-row { display: flex; align-items: center; gap: 9px; min-height: 45px; padding: 0 11px; border-bottom: 1px solid var(--border); color: var(--text-faint); }
 .branch-switcher-search-row > svg { flex: none; }
 .branch-switcher-search-row input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 12px; }
@@ -573,7 +570,6 @@ body {
   justify-content: center;
   padding: 12vh 16px 24px;
   background: color-mix(in srgb, #000 62%, transparent);
-  backdrop-filter: blur(3px);
 }
 .file-finder-dialog {
   width: min(620px, 100%);
@@ -582,7 +578,6 @@ body {
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--bg-raised);
-  box-shadow: 0 24px 70px color-mix(in srgb, #000 42%, transparent);
 }
 .file-finder-search-row { display: flex; align-items: center; gap: 11px; min-height: 54px; padding: 0 14px; border-bottom: 1px solid var(--border); color: var(--text-faint); }
 .file-finder-search-row > svg { flex: none; }
@@ -780,7 +775,6 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--bg-raised);
-  box-shadow: 0 12px 28px color-mix(in srgb, #000 24%, transparent);
 }
 .code-menu-popover h2 { margin: 0 0 14px; font-size: 13px; font-weight: 650; }
 .clone-url-label { display: block; margin-bottom: 6px; color: var(--text-faint); font-size: 12px; font-weight: 600; }
@@ -808,7 +802,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .repo-list-filter-count { min-width: 19px; padding: 2px 5px; border-radius: 999px; background: var(--bg-hover); color: var(--text-faint); font: 12px var(--font-mono); text-align: center; }
 .repo-list-filter.is-active .repo-list-filter-count { background: color-mix(in srgb, var(--accent) 13%, var(--bg)); color: var(--accent); }
 .repo-list-search { display: flex; align-items: center; gap: 7px; width: min(100%, 320px); min-width: 220px; min-height: 36px; padding: 3px 4px 3px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg); color: var(--text-faint); }
-.repo-list-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+.repo-list-search:focus-within { border-color: var(--accent); }
 .repo-list-search input { flex: 1; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 12px; }
 .repo-list-search input:focus-visible { outline: 0; }
 .repo-list-search input::placeholder { color: var(--text-faint); }
@@ -951,7 +945,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .workspace-text-link { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--accent); font-size: 12px; font-weight: 500; text-decoration: none; }
 .workspace-text-link:hover { text-decoration: underline; }
 .workspace-repository-list { display: flex; flex-direction: column; gap: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); }
-.workspace-repository { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 82px; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; background: transparent; color: var(--text); text-decoration: none; transition: background .12s ease; }
+.workspace-repository { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 82px; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--text); text-decoration: none; transition: background .12s ease; }
 .workspace-repository:last-child { border-bottom: 0; }
 .workspace-repository:hover { background: var(--bg-hover); text-decoration: none; }
 .workspace-repository-icon, .workspace-repository-arrow { display: none; }
@@ -1015,7 +1009,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .search-mode-button.is-selected { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--bg-raised)); color: var(--accent); font-weight: 650; }
 .search-query-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .search-query-field { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 43px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg); color: var(--text-faint); }
-.search-query-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent); }
+.search-query-field:focus-within { border-color: var(--accent); }
 .search-query-input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 12px; }
 .search-query-input::placeholder { color: var(--text-faint); }
 .search-query-input:focus-visible { outline: 0; }
@@ -1378,7 +1372,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .inbox-notification-line { color: var(--text-dim); font-size: 12px; line-height: 1.45; }
 .inbox-notification-line strong { color: var(--text); font-weight: 650; }
 .inbox-notification-row.is-unread .inbox-notification-line strong { color: var(--text); }
-.inbox-unread-dot { width: 7px; height: 7px; margin-top: 11px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+.inbox-unread-dot { width: 7px; height: 7px; margin-top: 11px; border-radius: 50%; background: var(--accent); }
 .inbox-row-arrow { margin-top: 8px; color: var(--text-faint); }
 .inbox-notification-row:hover .inbox-row-arrow { color: var(--accent); }
 .inbox-loading { display: flex; flex-direction: column; }
@@ -1415,7 +1409,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .account-settings-status { display: inline-flex; align-items: center; gap: 6px; color: var(--text-faint); font-size: 11px; white-space: nowrap; }
 .account-settings-status > span { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
 .account-settings-status.is-enabled { color: var(--green); }
-.account-settings-status.is-enabled > span { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 13%, transparent); }
+.account-settings-status.is-enabled > span { background: var(--green); }
 .account-settings-card, .account-settings-twofa { overflow: hidden; }
 .account-settings-empty { display: flex; align-items: flex-start; gap: 11px; padding: 16px; color: var(--text-faint); }
 .account-settings-empty > svg { flex: none; margin-top: 1px; color: var(--text-dim); }
@@ -1534,7 +1528,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .new-intent-kind-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .new-intent-kind-option { display: grid; grid-template-columns: 14px 24px minmax(0, 1fr); align-items: start; gap: 7px; min-width: 0; min-height: 72px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .new-intent-kind-option:hover { border-color: var(--border-strong); background: var(--bg-hover); }
-.new-intent-kind-option.is-selected { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--bg-raised)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent); }
+.new-intent-kind-option.is-selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--bg-raised)); }
 .new-intent-kind-option input { width: 14px; height: 14px; margin: 5px 0 0; accent-color: var(--accent); cursor: pointer; }
 .new-intent-kind-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .new-intent-kind-icon { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); color: var(--text-dim); }
@@ -1765,7 +1759,7 @@ a.file-tree-commit:hover { color: var(--accent); text-decoration: none; }
 .new-repo-visibility-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 2px; }
 .new-repo-visibility-option { display: grid; grid-template-columns: 14px 25px minmax(0, 1fr); align-items: start; gap: 7px; min-width: 0; min-height: 66px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; }
 .new-repo-visibility-option:hover { border-color: var(--border-strong); background: var(--bg-hover); }
-.new-repo-visibility-option.is-selected { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--bg-raised)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 13%, transparent); }
+.new-repo-visibility-option.is-selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--bg-raised)); }
 .new-repo-visibility-option input { width: 14px; height: 14px; margin: 4px 0 0; accent-color: var(--accent); cursor: pointer; }
 .new-repo-visibility-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .new-repo-visibility-icon { display: grid; width: 25px; height: 25px; place-items: center; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); color: var(--text-dim); }

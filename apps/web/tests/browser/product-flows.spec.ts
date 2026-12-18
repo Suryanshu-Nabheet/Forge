@@ -28,6 +28,7 @@ const sentinel = "forge-browser-search-sentinel";
 
 let ownerPat = "";
 let workDir = "";
+let approvalScopeDir = "";
 let browserSshKeyDir = "";
 let reviewerContext: BrowserContext | null = null;
 
@@ -2713,6 +2714,59 @@ test.describe("Forge browser product flows", () => {
     await expect(reviewerPage.getByRole("status").filter({ hasText: "Your review was recorded as approved." }))
       .toHaveText("Your review was recorded as approved.");
 
+    const approvalScopeRepo = "approval-scope";
+    const approvalScopeCreation = await page.context().request.post(`${baseURL}/api/repos`, {
+      data: { orgSlug: org, name: approvalScopeRepo, description: "Approval state isolation fixture", visibility: "public" },
+    });
+    expect(approvalScopeCreation.ok(), `approval scope repository returned HTTP ${approvalScopeCreation.status()}`).toBe(true);
+    approvalScopeDir = await mkdtemp(path.join(tmpdir(), "forge-browser-approval-scope-"));
+    await exec("git", ["init", "-b", "main", approvalScopeDir]);
+    await writeFile(path.join(approvalScopeDir, "README.md"), "Approval scope fixture.\n");
+    await exec("git", ["-C", approvalScopeDir, "add", "README.md"]);
+    await exec("git", ["-C", approvalScopeDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Initialize approval scope fixture"]);
+    const approvalScopeUrl = authenticatedGitUrl(approvalScopeRepo);
+    await exec("git", ["-C", approvalScopeDir, "push", approvalScopeUrl, "HEAD:main"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    await exec("git", ["-C", approvalScopeDir, "checkout", "-b", "review-target"]);
+    await writeFile(path.join(approvalScopeDir, "review-target.txt"), "A separate repository has an independent approval.\n");
+    await exec("git", ["-C", approvalScopeDir, "add", "review-target.txt"]);
+    await exec("git", ["-C", approvalScopeDir, "-c", "user.name=Browser Owner", "-c", "user.email=browser-owner@example.test", "commit", "-m", "Add review target"]);
+    await exec("git", ["-C", approvalScopeDir, "push", approvalScopeUrl, "HEAD:review-target"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    const approvalScopePull = await page.context().request.post(`${baseURL}/api/${org}/${approvalScopeRepo}/pulls/new`, {
+      data: { head: "review-target", base: "main", title: "Independent approval scope" },
+    });
+    expect(approvalScopePull.ok(), `approval scope pull request returned HTTP ${approvalScopePull.status()}`).toBe(true);
+    expect(await approvalScopePull.json()).toMatchObject({ number: 1 });
+    let releaseDelayedApproval: () => void = () => {};
+    let notifyDelayedApprovalStarted: () => void = () => {};
+    const delayedApprovalGate = new Promise<void>((resolve) => { releaseDelayedApproval = resolve; });
+    const delayedApprovalStarted = new Promise<void>((resolve) => { notifyDelayedApprovalStarted = resolve; });
+    await reviewerPage.route(approvalEndpoint, async (route) => {
+      if (route.request().method() === "POST" && route.request().postDataJSON()?.state === "changes_requested") {
+        notifyDelayedApprovalStarted();
+        await delayedApprovalGate;
+      }
+      await route.continue();
+    });
+    const delayedApprovalResponse = reviewerPage.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith(`/api/${org}/${repo}/pulls/1/approvals`),
+    );
+    await reviewerPage.getByRole("button", { name: "Request changes" }).click();
+    await delayedApprovalStarted;
+    await reviewerPage.getByRole("button", { name: "Open command palette" }).click();
+    const approvalScopePalette = reviewerPage.getByPlaceholder(/Jump to/);
+    await approvalScopePalette.fill(approvalScopeRepo);
+    await reviewerPage.getByRole("option", { name: new RegExp(`${org}/${approvalScopeRepo}`) }).click();
+    await expect(reviewerPage).toHaveURL(new RegExp(`/${org}/${approvalScopeRepo}$`));
+    await reviewerPage.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: /Pull requests/ }).click();
+    await reviewerPage.locator(".pull-list-row").filter({ hasText: "Independent approval scope" }).click();
+    await expect(reviewerPage).toHaveURL(new RegExp(`/${org}/${approvalScopeRepo}/pulls/1$`));
+    await expect(reviewerPage.getByText(`✓ ${reviewer.name}`, { exact: true })).toHaveCount(0);
+    releaseDelayedApproval();
+    const delayedApproval = await delayedApprovalResponse;
+    expect(delayedApproval.ok()).toBe(true);
+    await expect(reviewerPage.getByText(`⚠ ${reviewer.name}`, { exact: true })).toHaveCount(0);
+    await reviewerPage.unroute(approvalEndpoint);
+
     await expect(page.getByRole("region", { name: "Pull request checks" })).toBeVisible();
     const buildLogs = page.locator("details.live-logs");
     await expect(buildLogs.locator("summary")).toContainText("Build and job logs");
@@ -3523,9 +3577,13 @@ test.describe("Forge browser product flows", () => {
 
     const darkThemeColors = await page.evaluate(() => {
       const mark = document.querySelector(".forge-mark rect");
+      const card = document.querySelector(".card");
       return {
         background: getComputedStyle(document.body).backgroundColor,
         foreground: getComputedStyle(document.body).color,
+        surface: card ? getComputedStyle(card).backgroundColor : "",
+        border: card ? getComputedStyle(card).borderTopColor : "",
+        buttonShadow: getComputedStyle(document.querySelector(".btn")!).boxShadow,
         mark: mark ? getComputedStyle(mark).fill : "",
       };
     });
@@ -3533,14 +3591,24 @@ test.describe("Forge browser product flows", () => {
     await expect(page.locator("html")).toHaveClass(/light/);
     const lightThemeColors = await page.evaluate(() => {
       const mark = document.querySelector(".forge-mark rect");
+      const card = document.querySelector(".card");
       return {
         background: getComputedStyle(document.body).backgroundColor,
         foreground: getComputedStyle(document.body).color,
+        surface: card ? getComputedStyle(card).backgroundColor : "",
+        border: card ? getComputedStyle(card).borderTopColor : "",
+        buttonShadow: getComputedStyle(document.querySelector(".btn")!).boxShadow,
         mark: mark ? getComputedStyle(mark).fill : "",
       };
     });
-    expect(darkThemeColors.background).toBe("rgb(0, 0, 0)");
+    expect(darkThemeColors.background).toBe("rgb(9, 9, 11)");
+    expect(darkThemeColors.surface).toBe("rgb(17, 17, 19)");
+    expect(darkThemeColors.border).toBe("rgb(39, 39, 42)");
+    expect(darkThemeColors.buttonShadow).toBe("none");
     expect(lightThemeColors.background).toBe("rgb(255, 255, 255)");
+    expect(lightThemeColors.surface).toBe("rgb(250, 250, 250)");
+    expect(lightThemeColors.border).toBe("rgb(228, 228, 231)");
+    expect(lightThemeColors.buttonShadow).toBe("none");
     expect(lightThemeColors.foreground).not.toBe(darkThemeColors.foreground);
     expect(lightThemeColors.mark).not.toBe(darkThemeColors.mark);
     await page.reload();
@@ -3920,6 +3988,7 @@ async function captureResponsiveUi(page: Page, screen: string): Promise<void> {
 test.afterAll(async () => {
   if (reviewerContext) await reviewerContext.close();
   if (workDir) await rm(workDir, { recursive: true, force: true });
+  if (approvalScopeDir) await rm(approvalScopeDir, { recursive: true, force: true });
   if (browserSshKeyDir) await rm(browserSshKeyDir, { recursive: true, force: true });
 });
 
@@ -4393,8 +4462,8 @@ async function pushFeatureBranch(): Promise<void> {
   await exec("git", ["-C", workDir, "push", authenticatedGitUrl(), "HEAD:feature-browser"], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
 }
 
-function authenticatedGitUrl(): string {
-  const url = new URL(`/git/${org}/${repo}.git`, baseURL);
+function authenticatedGitUrl(repository = repo): string {
+  const url = new URL(`/git/${org}/${repository}.git`, baseURL);
   url.username = owner.handle;
   url.password = ownerPat;
   return url.toString();
