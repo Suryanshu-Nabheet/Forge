@@ -2755,7 +2755,7 @@ test.describe("Forge browser product flows", () => {
     await reviewerPage.getByRole("button", { name: "Open command palette" }).click();
     const approvalScopePalette = reviewerPage.getByPlaceholder(/Jump to/);
     await approvalScopePalette.fill(approvalScopeRepo);
-    await reviewerPage.getByRole("option", { name: new RegExp(`${org}/${approvalScopeRepo}`) }).click();
+    await reviewerPage.getByRole("option", { name: new RegExp(`^${org}/${approvalScopeRepo} code$`) }).click();
     await expect(reviewerPage).toHaveURL(new RegExp(`/${org}/${approvalScopeRepo}$`));
     await reviewerPage.getByRole("navigation", { name: "Repository navigation" }).getByRole("link", { name: /Pull requests/ }).click();
     await reviewerPage.locator(".pull-list-row").filter({ hasText: "Independent approval scope" }).click();
