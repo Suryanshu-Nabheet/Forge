@@ -2,6 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Markdown } from "@/components/Markdown";
 
 interface ReleaseActionsProps {
   org: string;
@@ -10,9 +12,12 @@ interface ReleaseActionsProps {
   name: string;
   notes: string | null;
   prerelease: boolean;
+  targetSha: string;
+  createdAt: string;
+  canManage: boolean;
 }
 
-export function ReleaseActions({ org, repo, tagName, name: initialName, notes: initialNotes, prerelease: initialPrerelease }: ReleaseActionsProps) {
+export function ReleaseActions({ org, repo, tagName, name: initialName, notes: initialNotes, prerelease: initialPrerelease, targetSha, createdAt, canManage }: ReleaseActionsProps) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -21,6 +26,9 @@ export function ReleaseActions({ org, repo, tagName, name: initialName, notes: i
   const [name, setName] = useState(initialName);
   const [notes, setNotes] = useState(initialNotes ?? "");
   const [prerelease, setPrerelease] = useState(initialPrerelease);
+  const [displayName, setDisplayName] = useState(initialName);
+  const [displayNotes, setDisplayNotes] = useState(initialNotes);
+  const [displayPrerelease, setDisplayPrerelease] = useState(initialPrerelease);
   const endpoint = `/api/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/releases/${encodeURIComponent(tagName)}`;
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -36,6 +44,9 @@ export function ReleaseActions({ org, repo, tagName, name: initialName, notes: i
       });
       const data = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(data.error ?? `Could not update release (${response.status}).`);
+      setDisplayName(name.trim());
+      setDisplayNotes(notes.trim() || null);
+      setDisplayPrerelease(prerelease);
       setEditing(false);
       router.refresh();
     } catch (cause) {
@@ -67,7 +78,20 @@ export function ReleaseActions({ org, repo, tagName, name: initialName, notes: i
   }
 
   return (
-    <div className="release-actions mt-3 border-t border-[var(--border)] pt-3">
+    <article className="card p-4" data-release-tag={tagName}>
+      <div className="flex items-baseline gap-3 flex-wrap">
+        <span className="font-semibold">{displayName}</span>
+        <span className="mono text-xs text-[var(--accent)]">{tagName}</span>
+        {displayPrerelease && <span className="text-[10px] uppercase border border-[var(--yellow)] text-[var(--yellow)] rounded-full px-1.5 py-px">pre-release</span>}
+        <span className="flex-1" />
+        <Link href={`/${org}/${repo}/commits/${targetSha}`}
+          className="mono text-xs text-[var(--text-faint)] hover:text-[var(--accent)]">
+          {targetSha.slice(0, 7)}
+        </Link>
+        <span className="text-xs text-[var(--text-faint)]">{new Date(createdAt).toLocaleDateString()}</span>
+      </div>
+      {displayNotes && <div className="mt-3 text-[13px] leading-relaxed"><Markdown text={displayNotes} /></div>}
+      {canManage && <div className="release-actions mt-3 border-t border-[var(--border)] pt-3">
       {!editing && !confirming && (
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn text-xs" type="button" onClick={() => { setError(null); setEditing(true); }}
@@ -132,6 +156,7 @@ export function ReleaseActions({ org, repo, tagName, name: initialName, notes: i
           </div>
         </div>
       )}
-    </div>
+      </div>}
+    </article>
   );
 }

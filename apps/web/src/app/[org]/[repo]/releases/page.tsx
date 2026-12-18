@@ -4,7 +4,6 @@ import { findVisibleRepo } from "@/server/authz";
 import { db, releases } from "@forge/db";
 import { desc, eq } from "drizzle-orm";
 import Link from "next/link";
-import { Markdown } from "@/components/Markdown";
 import { ReleaseActions } from "@/components/ReleaseActions";
 import { currentUser } from "@/server/session";
 import { canWriteRepo } from "@/server/authz";
@@ -38,27 +37,9 @@ export default async function ReleasesPage({ params }: { params: Promise<{ org: 
         </div>
       ) : (
         <div className="space-y-4">
-          {rows.map((r) => (
-            <article key={r.id} className="card p-4" data-release-tag={r.tagName}>
-              <div className="flex items-baseline gap-3 flex-wrap">
-                <span className="font-semibold">{r.name}</span>
-                <span className="mono text-xs text-[var(--accent)]">{r.tagName}</span>
-                {r.isPrerelease && <span className="text-[10px] uppercase border border-[var(--yellow)] text-[var(--yellow)] rounded-full px-1.5 py-px">pre-release</span>}
-                <span className="flex-1" />
-                <Link href={`/${org}/${repo}/commits/${r.targetSha}`}
-                  className="mono text-xs text-[var(--text-faint)] hover:text-[var(--accent)]">
-                  {r.targetSha.slice(0, 7)}
-                </Link>
-                <span className="text-xs text-[var(--text-faint)]">{new Date(r.createdAt).toLocaleDateString()}</span>
-              </div>
-              {r.notes && (
-                <div className="mt-3 text-[13px] leading-relaxed">
-                  <Markdown text={r.notes} />
-                </div>
-              )}
-              {canManageReleases && <ReleaseActions org={org} repo={repo} tagName={r.tagName} name={r.name} notes={r.notes} prerelease={r.isPrerelease} />}
-            </article>
-          ))}
+          {rows.map((r) => <ReleaseActions key={r.id} org={org} repo={repo} tagName={r.tagName}
+            name={r.name} notes={r.notes} prerelease={r.isPrerelease} targetSha={r.targetSha}
+            createdAt={r.createdAt.toISOString()} canManage={canManageReleases} />)}
         </div>
       )}
     </div>
