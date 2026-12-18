@@ -154,6 +154,14 @@ describe("authorization perimeter", () => {
     const res = await jarFetch(mallory)("/secorg/secret");
     const text = await res.text();
     expect(text).toContain('name="next-error" content="not-found"');
+
+    const fetchHooks = jarFetch(mallory);
+    const privateRepo = await fetchHooks("/api/secorg/secret/hooks");
+    const missingRepo = await fetchHooks("/api/secorg/does-not-exist/hooks");
+    expect(privateRepo.status).toBe(404);
+    expect(await privateRepo.json()).toEqual({ error: "repo not found" });
+    expect(missingRepo.status).toBe(privateRepo.status);
+    expect(await missingRepo.json()).toEqual({ error: "repo not found" });
   });
 
   it("org owner can view the private repo page", async () => {

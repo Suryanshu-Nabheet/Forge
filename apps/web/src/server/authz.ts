@@ -84,6 +84,12 @@ export async function requireWritableRepo(orgSlug: string, repoName: string): Pr
   if (!user) return { ok: false, response: json(401, "authentication required") };
   const repo = await findRepoBySlug(orgSlug, repoName);
   if (!repo) return { ok: false, response: json(404, "repo not found") };
+  // Do not let an authenticated outsider distinguish a private repository
+  // from a missing one through write endpoints. Members with read access may
+  // still receive 403 when they try an operation that requires write access.
+  if (repo.visibility === "private" && !(await canReadRepo(repo.repoId, repo.orgId, repo.visibility, user.id))) {
+    return { ok: false, response: json(404, "repo not found") };
+  }
   if (!(await canWriteRepo(repo.orgId, user.id))) {
     return { ok: false, response: json(403, "no write access to this org") };
   }
