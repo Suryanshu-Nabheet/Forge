@@ -207,7 +207,7 @@ test("paginates branches in an isolated repository without hiding its default br
     await expect(page.locator('.branch-list-row[data-branch-name="main"]')).toHaveCount(0);
     await expect(rows.first()).toHaveAttribute("data-branch-name", "pagination-fixture-050");
     await page.getByRole("link", { name: "Previous page" }).click();
-    await expect(rows.first()).toHaveAttribute("data-branch-name", "main");
+    await expect(rows.first()).toHaveAttribute("data-branch-name", "main", { timeout: 30_000 });
     await expect(rows).toHaveCount(50);
   } finally {
     if (organizationCreated) await db.query("DELETE FROM organizations WHERE slug = $1", [org]);

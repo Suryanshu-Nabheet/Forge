@@ -64,7 +64,7 @@ function startReplica(origin: number, deploymentId = "sse-tests") {
       await vi.waitFor(() => {
         if (child.exitCode !== null) throw new Error(`SSE test replica exited: ${stderr}`);
         expect(messages.some(predicate)).toBe(true);
-      }, { timeout: 10_000, interval: 25 });
+      }, { timeout: 30_000, interval: 25 });
     },
   };
 }

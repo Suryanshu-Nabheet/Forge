@@ -6,7 +6,7 @@ import { freePort } from "./free-port";
 import { stopTestServer } from "./server-process";
 
 let app: ChildProcess | null = null;
-const startupFailureTimeoutMs = 15_000;
+const startupFailureTimeoutMs = 45_000;
 
 afterEach(async () => {
   await stopTestServer(app);

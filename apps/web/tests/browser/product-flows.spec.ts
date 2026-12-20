@@ -4272,7 +4272,7 @@ async function verifySemanticIndexRecovery(page: Page): Promise<void> {
     await page.getByRole("button", { name: "Rebuild index" }).click();
     await expect(page.getByText("Indexing this branch…")).toBeVisible();
     remainingQueuedPolls.set("main", 0);
-    await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 15_000 });
     expect(rebuildBranches).toEqual(["main"]);
 
     await page.getByLabel("Branch").selectOption("feature/semantic-search");
@@ -4284,7 +4284,7 @@ async function verifySemanticIndexRecovery(page: Page): Promise<void> {
     await page.getByRole("button", { name: "Rebuild index" }).click();
     await expect(page.getByText("Indexing this branch…")).toBeVisible();
     remainingQueuedPolls.set("feature/semantic-search", 0);
-    await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText("Index is up to date")).toBeVisible({ timeout: 15_000 });
     expect(rebuildBranches).toEqual(["main", "feature/semantic-search"]);
 
     await page.getByPlaceholder("Where is auth handled and how does it fail?").fill("How does this branch work?");

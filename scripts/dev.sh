@@ -7,6 +7,8 @@ cd "$(dirname "$0")/.."
 export DATABASE_URL
 export FORGE_PORT="${FORGE_PORT:-3000}"
 export FORGE_STORAGE_ROOT="${FORGE_STORAGE_ROOT:-$PWD/apps/web/data}"
+# Keep Next's mutable development output separate from production builds.
+export FORGE_NEXT_DIST_DIR="${FORGE_NEXT_DIST_DIR:-.next-dev}"
 
 if ! psql "$DATABASE_URL" -tAc "SELECT 1" >/dev/null 2>&1; then
   echo "[dev] database unreachable — create it first:" >&2

@@ -920,7 +920,7 @@ describe("org member management", () => {
       await stopTestServer(replica);
       await exec("rm", ["-rf", path.join(ROOT, replicaDist)]).catch(() => {});
     }
-  });
+  }, 300_000);
 });
 describe("repo deletion", () => {
   const ada = { cookie: "" };

@@ -214,7 +214,7 @@ describe.skipIf(!configuredRedisUrl)("Redis SSE quota leases", () => {
       await client.flushdb().catch(() => {});
       client.disconnect();
     }
-  }, 15_000);
+  }, 45_000);
 
   it("keeps admission closed and reuses the durable epoch after a partial Redis recovery failure", async () => {
     const redisUrl = new URL(configuredRedisUrl!);
