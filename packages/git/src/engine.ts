@@ -17,7 +17,7 @@ const exec = promisify(execFile);
  * from the repo root and `FORGE_STORAGE_ROOT=data` from apps/web land on the
  * same directory regardless of the process cwd.
  */
-function resolveStorageRoot(): string {
+export function storageRoot(): string {
   const raw = process.env.FORGE_STORAGE_ROOT ?? "data";
   const abs = path.resolve(raw);
   if (path.isAbsolute(raw)) return abs;
@@ -38,12 +38,12 @@ function resolveStorageRoot(): string {
 
 /** Where all bare repos live: $FORGE_STORAGE_ROOT/repos (default ./data/repos). */
 export function reposRoot(): string {
-  return path.join(resolveStorageRoot(), "repos");
+  return path.join(storageRoot(), "repos");
 }
 
 /** Where sandbox checkouts live: $FORGE_STORAGE_ROOT/sandboxes. */
 export function sandboxesRoot(): string {
-  return path.join(resolveStorageRoot(), "sandboxes");
+  return path.join(storageRoot(), "sandboxes");
 }
 
 export function repoGitDir(orgSlug: string, repoName: string): string {

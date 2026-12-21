@@ -189,11 +189,16 @@ export function revoke(userId: number, rawInput: string) {
   ));
   const { token } = await createPat(ada.id, "seed", ["repo:read", "repo:write"]);
 
+  const baseUrl = (process.env.FORGE_EXTERNAL_URL ?? `http://localhost:${process.env.FORGE_PORT ?? 3000}`).replace(/\/+$/, "");
+  const cloneUrl = new URL("/git/acme/iris.git", `${baseUrl}/`);
+  cloneUrl.username = "ada";
+  cloneUrl.password = token;
+
   console.log("[seed] done.");
   console.log(`  users:    ada@acme.dev / ${process.env.FORGE_DEMO_PASSWORD ? "FORGE_DEMO_PASSWORD" : "password123"}, grace@acme.dev / ${process.env.FORGE_DEMO_PASSWORD ? "FORGE_DEMO_PASSWORD" : "password123"}`);
-  console.log(`  repo:     http://localhost:3000/acme/iris`);
+  console.log(`  repo:     ${baseUrl}/acme/iris`);
   console.log(`  PAT:      ${token}`);
-  console.log(`  git:      git clone http://ada:${token}@localhost:3000/git/acme/iris.git`);
+  console.log(`  git:      git clone ${cloneUrl.toString()}`);
 }
 
 main().then(() => process.exit(0)).catch((err) => {

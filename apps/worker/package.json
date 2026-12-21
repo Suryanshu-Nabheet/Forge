@@ -9,12 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@forge/ai": "workspace:*",
     "@forge/db": "workspace:*",
-    "@forge/git": "workspace:*",
     "@forge/jobs": "workspace:*",
-    "@forge/sandbox": "workspace:*",
-    "@forge/shared": "workspace:*",
     "tsx": "^4.20.0"
   },
   "devDependencies": {

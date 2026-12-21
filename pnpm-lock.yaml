@@ -189,9 +189,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@anthropic-ai/sdk':
-        specifier: ^0.70.0
-        version: 0.70.1(zod@4.6.7)
       '@forge/ai':
         specifier: workspace:*
         version: link:../../packages/ai
@@ -210,9 +207,6 @@ importers:
       '@forge/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      clsx:
-        specifier: ^2.1.1
-        version: 2.1.1
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@types/pg@8.23.1)(kysely@0.29.9)(pg@8.23.1)
@@ -286,24 +280,12 @@ importers:
 
   apps/worker:
     dependencies:
-      '@forge/ai':
-        specifier: workspace:*
-        version: link:../../packages/ai
       '@forge/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@forge/git':
-        specifier: workspace:*
-        version: link:../../packages/git
       '@forge/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
-      '@forge/sandbox':
-        specifier: workspace:*
-        version: link:../../packages/sandbox
-      '@forge/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       tsx:
         specifier: ^4.20.0
         version: 4.23.15
@@ -352,9 +334,6 @@ importers:
       '@types/pg':
         specifier: ^8.15.6
         version: 8.23.1
-      drizzle-kit:
-        specifier: ^0.31.11
-        version: 0.31.11
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -405,9 +384,6 @@ importers:
       '@forge/git':
         specifier: workspace:*
         version: link:../git
-      '@forge/shared':
-        specifier: workspace:*
-        version: link:../shared
     devDependencies:
       '@types/node':
         specifier: ^22
@@ -1753,10 +1729,6 @@ packages:
 
   client-only@0.0.1:
     resolution: {integrity: sha512-IV3Ou0jSMzZrd3pZ48nLkT9DA7Ag1pnPzaiQhpW7c3RbcqqzvzzVu+L8gfqMp/8IM2MQtSiqaCxrrcfu8I8rMA==}
-
-  clsx@2.1.1:
-    resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
-    engines: {node: '>=6'}
 
   color-convert@2.0.1:
     resolution: {integrity: sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ==}
@@ -4316,8 +4288,6 @@ snapshots:
   character-entities-legacy@3.0.0: {}
 
   client-only@0.0.1: {}
-
-  clsx@2.1.1: {}
 
   color-convert@2.0.1:
     dependencies:

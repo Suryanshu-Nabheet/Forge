@@ -3,9 +3,32 @@
 # Pause the web and worker processes for a consistent cross-store snapshot.
 #
 # Usage: FORGE_STORAGE_ROOT=/data DATABASE_URL=... ./scripts/backup.sh [outdir]
+#        pnpm backup [--] [outdir]
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/env.sh
+source "$SCRIPT_DIR/lib/env.sh"
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  cat <<'EOF'
+Usage: pnpm backup [outdir]
+       ./scripts/backup.sh [outdir]
+
+Create a consistent paired backup of the PostgreSQL database and
+FORGE_STORAGE_ROOT (bare repositories + SSH host key). Stop web/worker
+processes first so the two halves match. Values from .env are loaded
+automatically; exported environment variables take precedence.
+EOF
+  exit 0
+fi
+
+forge_load_env "$FORGE_ROOT"
+
 STORAGE_ROOT="${FORGE_STORAGE_ROOT:?FORGE_STORAGE_ROOT must be set}"
+STORAGE_ROOT="$(forge_resolve_storage_root)"
 DATABASE_URL="${DATABASE_URL:?DATABASE_URL must be set}"
 OUTDIR="${1:-./backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -37,7 +60,7 @@ COMPLETE_FILE="backup-$STAMP.complete"
 echo "[backup] dumping database…"
 pg_dump --no-owner --no-privileges "$DATABASE_URL" | gzip > "$STAGING_DIR/$DB_FILE"
 
-echo "[backup] archiving repositories and SSH host key from $STORAGE_ROOT…"
+echo "[backup] archiving repositories and SSH host key from ${STORAGE_ROOT}…"
 STORAGE_ENTRIES=(repos)
 for entry in ssh_host_ed25519_key ssh_host_ed25519_key.pub; do
   if [[ -f "$STORAGE_ROOT/$entry" ]]; then

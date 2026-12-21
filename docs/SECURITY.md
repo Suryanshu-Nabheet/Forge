@@ -166,6 +166,5 @@ event, preventing blocked retries from growing this table without bound.
 ## Reporting
 
 Open an issue labeled `security` (or contact the maintainer directly for
-sensitive reports). The repo's history of fixed findings is in
-ARCHITECTURE.md §11c — reports are triaged with the same autonomous
-labeling the product uses.
+sensitive reports). See ARCHITECTURE.md §11c for the repository's audit
+history.

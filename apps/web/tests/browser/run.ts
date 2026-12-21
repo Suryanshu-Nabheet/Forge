@@ -51,6 +51,7 @@ try {
     if (exitCode === 0) exitCode = 1;
   }
   await writeFile(tsconfigPath, originalTsconfig);
+  await rm(path.join(process.cwd(), "tsconfig.next.json"), { force: true });
   await rm(storageRoot, { recursive: true, force: true });
   await rm(path.join(process.cwd(), ".next-browser-e2e"), { recursive: true, force: true });
 }

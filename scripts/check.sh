@@ -2,7 +2,15 @@
 # Full quality gate: lint, typecheck, production build, dependency audit,
 # application tests, and the separately reported recovery suite.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/env.sh
+source "$SCRIPT_DIR/lib/env.sh"
+
+forge_load_env "$FORGE_ROOT"
+cd "$FORGE_ROOT"
 
 echo "== lint =="
 pnpm lint

@@ -66,10 +66,12 @@ export async function validateEnv(isProduction: boolean): Promise<EnvProblems> {
     }
   }
 
-  if (process.env.FORGE_STORAGE_ROOT && !path.isAbsolute(process.env.FORGE_STORAGE_ROOT)) {
+  const storageRoot = process.env.FORGE_STORAGE_ROOT;
+  if (storageRoot && !path.isAbsolute(storageRoot) && !/^(apps|packages)\//.test(storageRoot)) {
     warnings.push(
-      `FORGE_STORAGE_ROOT=${process.env.FORGE_STORAGE_ROOT} is cwd-relative — processes started ` +
-      "from different directories (web vs standalone worker) would use different storage trees.",
+      `FORGE_STORAGE_ROOT=${storageRoot} is cwd-relative — processes started ` +
+      "from different directories (web vs standalone worker) would use different storage trees. " +
+      "Use an absolute path or a workspace-relative value such as apps/web/data.",
     );
   }
 

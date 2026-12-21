@@ -359,7 +359,6 @@ export function findDuplicateIssues(
   existing: Array<{ number: number; title: string; description: string | null; embedding: number[] }>,
   opts?: { threshold?: number; max?: number },
 ): Array<{ number: number; similarity: number }> {
-  
   const threshold = opts?.threshold ?? 0.42;
   const max = opts?.max ?? 3;
   const qv = embedLocal(`${candidate.title}\n${candidate.description ?? ""}`, null);

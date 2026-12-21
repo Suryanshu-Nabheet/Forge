@@ -1,10 +1,16 @@
 node_modules
 **/node_modules
-.next
+.next*
 **/dist
 **/.turbo
 data*
+backups
 apps/web/data*
 .git
 .env
+.env.backup
+tsconfig.next.json*
 *.log
+*.tsbuildinfo
+playwright-report
+test-results

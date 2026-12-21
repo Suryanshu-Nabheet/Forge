@@ -52,7 +52,7 @@ VOLUME /data
 
 EXPOSE 3000 2222
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD node -e 'fetch("http://localhost:3000/healthz").then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))'
+  CMD node -e 'fetch(`http://localhost:${process.env.FORGE_PORT ?? 3000}/healthz`).then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))'
 
 # Custom server: Next UI + git HTTP + SSH + hooks + worker in one process.
 # Run tsx directly so startup works without Corepack or a network download.

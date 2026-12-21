@@ -20,6 +20,12 @@ DATABASE_URL=postgresql://forge:forge@localhost:5432/forge \
 FORGE_STORAGE_ROOT=/data ./scripts/backup.sh
 ```
 
+`pnpm backup` (or `./scripts/backup.sh`) also loads `.env` automatically when
+present; exported variables like the ones above take precedence. Monorepo
+relative values such as `FORGE_STORAGE_ROOT=apps/web/data` are resolved from
+the repository root, while plain relative values resolve under `apps/web`,
+matching the application's default working directory.
+
 The host needs `pg_dump`, `gzip`, and `tar`. Run backups daily with the app
 paused for the backup window. For large installs, prefer volume-level
 snapshots of both halves taken while the app is paused.

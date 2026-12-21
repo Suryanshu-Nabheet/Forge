@@ -16,7 +16,7 @@ import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { db, sshKeys, organizations, repositories, orgMembers, users, sshFingerprintFromBlob } from "@forge/db";
-import { repoGitDir } from "@forge/git";
+import { repoGitDir, storageRoot } from "@forge/git";
 import { roleCanRead, roleCanWrite } from "./role-policy";
 import ssh2 from "ssh2";
 import type { Connection, ParsedKey, Server, ServerChannel } from "ssh2";
@@ -119,10 +119,10 @@ async function authorizeRepo(
 
 /** Generate the ed25519 host key on first boot; reuse afterwards. */
 function ensureHostKey(): string {
-  const keyPath = path.join(
-    path.resolve(process.env.FORGE_STORAGE_ROOT ?? "data"),
-    "ssh_host_ed25519_key",
-  );
+  const configured = process.env.FORGE_SSH_HOST_KEY;
+  const keyPath = configured
+    ? (path.isAbsolute(configured) ? configured : path.resolve(configured))
+    : path.join(storageRoot(), "ssh_host_ed25519_key");
   if (!existsSync(keyPath)) {
     mkdirSync(path.dirname(keyPath), { recursive: true });
     execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", keyPath, "-C", "forge-host"]);

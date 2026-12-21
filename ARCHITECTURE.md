@@ -12,40 +12,57 @@
 ## 2. Monorepo layout (Turborepo + pnpm workspaces)
 
 ```
-origin/                         # repo root, pnpm workspace + turborepo
+forge/                          # repo root, pnpm workspace + turborepo
 ├── ARCHITECTURE.md
-├── TASKS.md
 ├── README.md
 ├── turbo.json
 ├── package.json
 ├── pnpm-workspace.yaml
 ├── tsconfig.base.json          # shared TS compiler options
+├── .env.example                # environment template (documented defaults)
 ├── .gitignore
+├── .github/workflows/ci.yml    # quality and browser-suite CI
+├── scripts/                    # setup, doctor, dev, check, and backup scripts
+│   ├── setup.sh                # bootstrap local .env, DB, migrations, and seed
+│   ├── doctor.sh               # prerequisite/config/database diagnostics
+│   ├── with-env.sh             # run a command with .env loaded
+│   └── lib/                    # shared shell helpers
 ├── apps/
 │   ├── web/                    # Next.js (App Router) UI + custom server
-│   │   ├── src/app/            # routes (repo explorer, PRs, issues, search, admin)
-│   │   │   ├── (auth)/         # login
-│   │   │   ├── (dash)/         # home dashboard
-│   │   │   └── [org]/[repo]/   # repo pages: code, pulls, issues, settings
+│   │   ├── src/app/            # routes (dashboard, repos, PRs, issues, search, settings, API)
 │   │   ├── src/server/         # server-only modules
 │   │   │   ├── authz.ts        # authorization (org membership, visibility gates)
-│   │   │   ├── db.ts           # Drizzle client (pg driver)
-│   │   │   ├── env.ts          # zod-validated env
-│   │   │   ├── trpc.ts         # tRPC setup + routers
+│   │   │   ├── api.ts          # server data access for pages
 │   │   │   ├── git-transport.ts# git http-backend CGI bridge + auth
 │   │   │   ├── ssh-server.ts   # git-over-SSH transport (ssh2, key auth)
-│   │   │   ├── server.ts       # custom Node http server (Next + /git + /trpc)
-│   │   │   └── hooks/          # post-receive hook handler
+│   │   │   └── server.ts       # custom Node http server (Next + /git)
 │   │   ├── src/components/      # UI: file tree, diff viewer, palette, etc.
+│   │   ├── scripts/seed.ts     # demo data seeding (`pnpm seed`)
 │   │   ├── drizzle/            # generated SQL migrations
 │   │   ├── drizzle.config.ts
-│   │   └── next.config.ts
-│   ├── worker/                # standalone background worker entry
-│   │   └── src/index.ts       # polls job queue, runs review/QA/plan/preview jobs
-│   └── seed/                  # (scripts live in apps/web/scripts/seed.ts)
+│   │   ├── next.config.mjs
+│   │   └── tests/              # Vitest integration tests and Playwright flows
+│   │       ├── e2e-git-flow.test.ts # real Git clone/push against the booted server
+│   │       └── browser/        # production-built Chromium workflows
+│   └── worker/                 # standalone background worker entry
+│       └── src/
+│           ├── index.ts        # polls job queue, runs review/QA/plan/preview jobs
+│           └── metrics-server.ts
 ├── packages/
 │   ├── shared/                # domain types shared client+server
 │   │   └── src/index.ts       # Intent, ReviewComment, DiffFile, job payloads…
+│   ├── db/                    # Drizzle schema, migrations, auth, and rate limits
+│   │   └── src/
+│   │       ├── schema.ts      # tables and relations
+│   │       ├── db.ts          # Drizzle client (pg driver)
+│   │       ├── env.ts         # boot-time environment validation
+│   │       ├── migrate.ts     # migration runner
+│   │       └── auth.ts        # sessions, PATs, and password helpers
+│   ├── jobs/                  # queue worker, push pipeline, previews, webhooks
+│   │   └── src/
+│   │       ├── worker.ts      # job claim loop and retry handling
+│   │       ├── post-receive.ts# push event processing
+│   │       └── webhooks.ts    # signed outbound webhook delivery
 │   ├── ai/                    # AI layer
 │   │   └── src/
 │   │       ├── client.ts      # feature-detect ANTHROPIC_API_KEY → real | fallback
@@ -65,9 +82,6 @@ origin/                         # repo root, pnpm workspace + turborepo
 │           ├── docker.ts      # docker CLI adapter
 │           ├── process.ts     # child_process adapter with limits
 │           └── scanner.ts    # package.json lifecycle-script prescan
-└── apps/web/tests/            # Vitest integration tests and Playwright flows
-    ├── e2e-git-flow.test.ts   # real Git clone/push against the booted server
-    └── browser/               # production-built Chromium workflows
 ```
 
 ## 3. Why a custom Node server (not pure Next)
@@ -137,32 +151,39 @@ The PostgreSQL pool is process-local and defaults to 20 connections, a 30-second
 
 | table | purpose | key columns |
 |---|---|---|
-| `users` | identity | id, email, name, handle, avatarUrl |
-| `sessions` | web sessions | token, userId, expiresAt |
-| `accounts` | auth-provider links | provider, providerAccountId, userId |
-| `verification_tokens` | email tokens | identifier, token, expiresAt |
-| `ssh_keys` | user SSH keys | userId, title, fingerprint, publicKey, createdAt |
-| `personal_access_tokens` | git/API tokens | userId, name, tokenHash (sha256), prefix, scopes, lastUsedAt |
-| `organizations` | owners of repos | id, slug, name, ownerId |
-| `repositories` | repo registry | orgId, name, description, visibility, defaultBranch, gitDir |
-| `branches` | ref cache | repoId, name, commitSha, isDefault |
-| `commits` | commit cache | repoId, sha, message, author, dates, parentShas |
-| `pull_requests` | PRs | repoId, number, title, base/head, status, authorId, riskScore, riskSummary, mergedCommitSha |
-| `review_comments` | PR comments | prId, commitSha, path, line, side, body, kind (ai_review/human/ai_plan), authorId |
-| `intents` | issues/specs/intents | repoId, number, title, description, status, kind, labels, authorId, branchName, linkedPrId, aiState |
-| `intent_links` | spec↔code lineage | intentId, prId?, commitSha?, kind |
-| `embeddings` | semantic index | repoId, branch, path, lineStart, lineEnd, symbol, content, embedding real[] |
-| `embedding_index_staging` | job-scoped vectors staged in bounded batches before an atomic branch-index swap | jobId, repoId, branch, path, line range, content, embedding real[] |
-| `job_queue` | Postgres queue fallback | queue, payload, status, runAt, attempts, lockedBy |
-| `job_runs` | observability of jobs | type, repoId, prId, status, payload, result, error |
-| `job_events` | streamed job logs | jobId, level, message, createdAt |
-| `previews` | ephemeral environments | repoId, prId, branch, commitSha, status, buildLogId, containerName, url |
-| `activities` | activity feed | repoId, userId, type, data |
-| `stars` | repo stars | repoId, userId (unique pair) |
-| `watchers` | repo watchers | repoId, userId (unique pair) |
-| `forked_repos` | fork lineage | repoId (unique), forkedFromRepoId |
-| `webhooks` | per-repo hooks | repoId, url, secret, events jsonb, active |
-| `webhook_deliveries` | delivery log | webhookId, event, status, responseStatus, durationMs, payload |
+| `users` | identity | id, email, name, handle, password_hash, avatar_url, totp_secret, totp_enabled_at, recovery_codes |
+| `sessions` | web sessions | token, user_id, expires_at |
+| `ssh_keys` | user SSH keys | user_id, title, fingerprint, public_key |
+| `personal_access_tokens` | git/API tokens | user_id, name, token_hash (sha256), prefix, scopes, expires_at, revoked_at |
+| `organizations` | owners of repos | id, slug, name, description, owner_id |
+| `org_members` | org membership | org_id, user_id, role |
+| `repositories` | repo registry | org_id, name, description, visibility, default_branch, protected_branches |
+| `branches` | ref cache | repo_id, name, commit_sha, is_default |
+| `commits` | commit cache | repo_id, sha, message, author_name, author_email, authored_at, parent_shas |
+| `pull_requests` | PRs | repo_id, number, title, base_branch, head_branch, head_sha, status, author_id, risk_score, merged_commit_sha, intent_id, review_mode |
+| `pr_approvals` | PR approvals | pr_id, user_id, state |
+| `pr_review_requests` | requested reviewers | pr_id, user_id, source |
+| `review_comments` | PR comments | pr_id, commit_sha, path, line, side, body, kind (ai_review/human/ai_plan), author_id, resolved_at |
+| `intents` | issues/specs/intents | repo_id, number, title, description, status, kind, labels, author_id, branch_name, linked_pr_id, plan, plan_state, priority, triage_mode |
+| `intent_assignees` | issue assignees | intent_id, user_id |
+| `intent_links` | spec↔code lineage | intent_id, kind, value |
+| `releases` | tagged releases | repo_id, tag_name, target_sha, name, notes, is_draft, is_prerelease |
+| `embeddings` | semantic index | repo_id, branch, path, line_start, line_end, symbol, content, embedding real[], search_embedding (generated cube projection) |
+| `embedding_indexes` | per-branch index profile | repo_id, branch, commit_sha, provider_key, model, dimension, status, error, job_id |
+| `embedding_index_staging` | job-scoped vectors staged in bounded batches before an atomic branch-index swap | job_id, repo_id, branch, path, line range, content, embedding real[] |
+| `job_queue` | Postgres queue | queue, payload, status, run_at, attempts, locked_by |
+| `job_runs` | observability of jobs | job_queue_id, type, repo_id, pr_id, status, payload, result, error |
+| `job_events` | streamed job logs | job_run_id, level, message |
+| `previews` | ephemeral build checks and environments | repo_id, pr_id, branch, commit_sha, status, adapter, build_log, url, expires_at |
+| `activities` | activity feed | repo_id, user_id, type, data |
+| `stars` | repo stars | repo_id, user_id (unique pair) |
+| `watchers` | repo watchers | repo_id, user_id (unique pair) |
+| `forked_repos` | fork lineage | repo_id (unique), forked_from_repo_id |
+| `webhooks` | per-repo hooks | repo_id, url, secret, events jsonb, active |
+| `webhook_deliveries` | delivery log | webhook_id, event, status, response_status, duration_ms, payload, dedupe_key |
+| `audit_log` | append-only security audit | actor_id, actor_handle, action, target_type, target_id, ip, data |
+| `ai_usage_daily` | per-user AI budgets | user_id, usage_date, request_count, estimated_tokens |
+| `sse_redis_epochs` | durable SSE lease epoch per deployment | deployment_id, epoch |
 
 ### 4.1 Indexed vector retrieval
 
@@ -307,13 +328,17 @@ PR merges are serialized by repository and target branch. The handler rereads th
 ## 10. Migrations & running
 
 - Schema changes are versioned under `apps/web/drizzle`. Generate with `pnpm db:generate`, review the SQL and metadata, then apply with `pnpm db:migrate` (also run by the server at startup). `pnpm db:push` is available for local schema work; production upgrades should use the versioned migration runner. Push-era databases are adopted only when the runner can verify their existing objects; unsafe drift fails with an actionable error.
-- `pnpm dev` — boots the custom server (Next + Git HTTP + in-process worker).
+- `pnpm bootstrap` — bootstraps a checkout: installs dependencies, creates `.env`, creates the database, applies migrations, seeds demo data, and can install Chromium (`--with-browser`).
+- `pnpm check:env` — checks Node.js, pnpm, `.env`, PostgreSQL/schema, storage, and optional Redis/Docker/Chromium.
+- `pnpm dev` — boots the custom server (Next + Git HTTP + in-process worker) and loads `.env` through `scripts/dev.sh`.
 - `pnpm worker` — standalone worker process (production split).
 - `pnpm seed` — demo org, users, repos, issues, open PRs (one with a deliberately vulnerable diff so the AI reviewer has something to catch).
+- `pnpm db:migrate` / `pnpm db:generate` / `pnpm backup` — schema and backup commands; `scripts/with-env.sh` loads `.env` for commands that need it, and exported environment variables take precedence over `.env`.
+- `scripts/README.md` documents the helper scripts and their flags.
 
 ## 11. Security notes
 
-- Bare repos live under `FORGE_STORAGE_ROOT` (default `./data/repos`), outside any static route exposure.
+- Bare repos live under `FORGE_STORAGE_ROOT` (default `apps/web/data` from the repository root, or `data` when running from `apps/web`), outside any static route exposure.
 - `PATH_INFO` is validated (`^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9_.-]{0,99}\.git$`) **and** checked against the DB before `git http-backend` spawns — no path traversal, no unauthenticated listing.
 - Push requires PAT with `repo:write`; pulls require `repo:read` or public visibility.
 - All SQL through Drizzle's parameterized builder; raw SQL only for the cosine function definition and queue claims (parameterized).

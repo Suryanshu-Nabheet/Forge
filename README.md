@@ -32,26 +32,25 @@ Forge brings Git repositories, code review, issues, team workflows, and optional
 - pnpm 12.21.0
 - PostgreSQL 17 is used by the Compose setup; custom installations need the `cube` extension available
 
-For a local development setup, create a database and start Forge from the repository root:
+For a local development setup, clone the repository and run the setup script:
 
 ```bash
 git clone https://github.com/Suryanshu-Nabheet/Forge.git
 cd Forge
-pnpm install
-createdb forge
-export DATABASE_URL="postgresql://${USER}@localhost:5432/forge"
-pnpm db:migrate
+pnpm bootstrap
 ```
 
-Seed the demo organization and repository, then run the development server:
+`pnpm bootstrap` installs dependencies, creates `.env` from `.env.example` using your local PostgreSQL user, creates the `forge` database, applies migrations, and seeds the demo organization and repository. It is safe to rerun and skips work that is already complete. Start PostgreSQL first; the script uses the `psql` client. Pass `--with-browser` to also install Chromium for the browser tests, or `--help` to list all options.
+
+Start the development server:
 
 ```bash
-export FORGE_DEMO_PASSWORD="choose-a-local-demo-password"
-pnpm seed
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The seeded repository is `acme/iris`; sign in as `ada@acme.dev` or `grace@acme.dev` using the password set in `FORGE_DEMO_PASSWORD`. If you omit that variable, the local demo password defaults to `password123`. Demo seeding is disabled in production.
+`pnpm dev` loads `.env` automatically, and `pnpm check:env` verifies your local prerequisites, configuration, database migrations, and optional services. Open [http://localhost:3000](http://localhost:3000). The seeded repository is `acme/iris`; sign in as `ada@acme.dev` or `grace@acme.dev`. Set `FORGE_DEMO_PASSWORD` before running `pnpm bootstrap` (or `pnpm seed`) to choose a different demo password; otherwise it defaults to `password123`. Demo seeding is disabled in production.
+
+To configure the local database manually instead, run `pnpm install`, `createdb forge`, `cp .env.example .env`, then `pnpm db:migrate && pnpm seed` (the repository scripts expand the `$USER` placeholder automatically).
 
 To exercise Git over HTTP, clone the demo repository, create a branch named for an existing issue, and push it:
 
@@ -114,6 +113,8 @@ Useful commands from the repository root:
 
 | Command | Description |
 | --- | --- |
+| `pnpm bootstrap` | Bootstrap the checkout: install dependencies, write `.env`, create/migrate/seed the database (`--with-browser` installs Chromium) |
+| `pnpm check:env` | Verify Node.js, pnpm, PostgreSQL, migrations, storage, and optional services |
 | `pnpm dev` | Start the web app, Git transports, and in-process worker |
 | `pnpm check` | Run the project quality gate |
 | `pnpm lint` | Lint web application source, scripts, and tests |
@@ -125,8 +126,11 @@ Useful commands from the repository root:
 | `pnpm db:generate` | Generate a migration from schema changes |
 | `pnpm db:migrate` | Apply pending migrations |
 | `pnpm seed` | Create or repair local demo data |
+| `pnpm demo:reset` | Drop and rebuild the local demo database, then reseed it |
 | `pnpm worker` | Run the worker as a separate process |
 | `pnpm backup` | Create paired database and repository backups |
+
+The root scripts live in `scripts/` and load `.env` automatically when present; exported environment variables take precedence.
 
 The test suites create and drop isolated databases named `forge_*`. Use a
 disposable PostgreSQL instance and set `FORGE_TEST_DATABASE_URL` to an admin
